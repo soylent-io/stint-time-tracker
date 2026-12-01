@@ -28,15 +28,11 @@ pub struct RunningView {
 
 /// "Project · Client · Activity", or "No project".
 pub fn title(entry: &TimeEntry) -> String {
-    let parts: Vec<&str> = [&entry.project, &entry.client, &entry.activity]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    if parts.is_empty() {
+    let names = super::history::names(entry, true);
+    if names.is_empty() {
         "No project".to_owned()
     } else {
-        parts.join(" · ")
+        names
     }
 }
 

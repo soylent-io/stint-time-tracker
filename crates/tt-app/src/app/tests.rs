@@ -711,7 +711,9 @@ fn status_bar_retry_and_auth_click() {
             ..state(vec![])
         },
     );
-    let (icon, text) = ui::status::label(&app.core_state().connectivity, ui::status::local_time);
+    let (icon, text) = ui::status::label(&app.core_state().connectivity, |t| {
+        ui::TimeFormat::default().clock(t)
+    });
     click(&mut app, id, &format!("{icon} {text}"));
     assert_eq!(next_command(&mut rx), Command::RetryNow);
 }
@@ -850,7 +852,7 @@ fn start_and_stop_from_the_main_window_reach_core() {
 #[test]
 fn form_input_uses_the_current_time() {
     let (mut app, _dir) = app();
-    // Nothing runs, so no ticks: `now` would otherwise stay at the last snapshot.
+    // Between minute ticks `now` would otherwise lag behind.
     app.now = jiff::Timestamp::UNIX_EPOCH;
     app.update(Message::StartForm(ui::start_form::Msg::Description(
         "x".into(),
@@ -891,4 +893,30 @@ fn stop_at_input_closes_when_the_running_entry_changes() {
         },
     );
     assert!(app.running_view.stop_at.is_none());
+}
+
+#[test]
+fn running_entry_stays_above_the_history() {
+    let (mut app, _dir) = app();
+    app.settings.onboarding_done = true;
+    let id = open(&mut app);
+    let now = app.now;
+    let mut done = tt_core::model::TimeEntry::started(now - jiff::SignedDuration::from_mins(90));
+    done.end = Some(now - jiff::SignedDuration::from_mins(60));
+    done.description = "finished one".into();
+    let mut running = tt_core::model::TimeEntry::started(now - jiff::SignedDuration::from_mins(5));
+    running.description = "running one".into();
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(running),
+            history: std::sync::Arc::new(vec![done]),
+            ..state(vec![])
+        },
+    );
+    let mut ui = iced_test::simulator(app.view(id));
+    let running_y = ui.find("running one").unwrap().bounds().y;
+    let finished_y = ui.find("finished one").unwrap().bounds().y;
+    assert!(running_y < finished_y, "running entry first");
+    assert!(ui.find("0:05:00").is_ok(), "elapsed time shown");
 }

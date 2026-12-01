@@ -3,6 +3,7 @@
 pub mod about;
 pub mod catch_up;
 pub mod connect;
+pub mod history;
 pub mod running_entry;
 pub mod settings;
 pub mod start_form;
@@ -11,8 +12,8 @@ pub mod style;
 pub mod time_input;
 pub mod welcome;
 
-use iced::widget::{button, center, column, opaque, row, rule, scrollable, space, stack, text};
-use iced::{Element, Length};
+use iced::Element;
+use iced::widget::{button, center, column, opaque, row, rule, space, stack, text};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tt_core::worker::AppState;
@@ -20,11 +21,43 @@ use tt_core::worker::AppState;
 use crate::app::Message;
 use style::STYLE;
 
-/// `t` in the system time zone, formatted with `strftime` directives.
-pub fn local_time(t: Timestamp, format: &str) -> String {
-    t.to_zoned_datetime(TimeZone::system())
-        .strftime(format)
-        .to_string()
+/// How times are shown: 24-hour or with AM/PM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeFormat {
+    pub h24: bool,
+}
+
+impl Default for TimeFormat {
+    fn default() -> Self {
+        Self { h24: true }
+    }
+}
+
+impl TimeFormat {
+    /// The user's clock setting (read once at startup).
+    pub fn system() -> Self {
+        Self {
+            h24: tt_platform::clock_format::uses_24_hour_clock(),
+        }
+    }
+
+    /// Hours and minutes of `t` in `tz`.
+    pub fn clock_in(self, t: Timestamp, tz: &TimeZone) -> String {
+        let format = if self.h24 { "%H:%M" } else { "%-I:%M %p" };
+        t.to_zoned_datetime(tz.clone()).strftime(format).to_string()
+    }
+
+    /// Hours and minutes of `t` in the system time zone.
+    pub fn clock(self, t: Timestamp) -> String {
+        self.clock_in(t, &TimeZone::system())
+    }
+
+    /// `YYYY-MM-DD` and the time of `t` in the system time zone.
+    pub fn date_time(self, t: Timestamp) -> String {
+        let tz = TimeZone::system();
+        let date = t.to_zoned_datetime(tz.clone()).date();
+        format!("{date} {}", self.clock_in(t, &tz))
+    }
 }
 
 /// Full app name: window title, About dialog.
@@ -40,7 +73,9 @@ pub struct MainView<'a> {
     pub notice: Option<&'a str>,
     pub start_form: &'a start_form::StartForm,
     pub running_view: &'a running_entry::RunningView,
+    pub history: &'a history::HistoryView,
     pub now: Timestamp,
+    pub time: TimeFormat,
 }
 
 /// A refused command or failure, with a Dismiss button.
@@ -55,7 +90,8 @@ pub fn notice_row(notice: &str) -> Element<'_, Message> {
 }
 
 pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
-    let mut content = column![status::bar(&view.core.connectivity)].spacing(STYLE.spacing);
+    let mut content =
+        column![status::bar(&view.core.connectivity, view.time)].spacing(STYLE.spacing);
     if let Some(error) = &view.core.store_error {
         content = content.push(text(format!("⚠ {error}")).size(STYLE.text_size));
     }
@@ -77,14 +113,13 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
         view.start_form,
         view.core,
         view.now,
+        view.time,
         Message::StartForm,
     ));
     let content = content
-        .push(
-            scrollable(tracking)
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
+        .push(tracking)
+        .push(rule::horizontal(1))
+        .push(history::view(view.history, view.core, Message::History))
         .push(
             row![
                 space::horizontal(),
@@ -104,7 +139,8 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
             opaque(center(catch_up::dialog(
                 offer,
                 view.catch_up_details,
-                view.include_unmatched
+                view.include_unmatched,
+                view.time
             )))
         ]
         .into()

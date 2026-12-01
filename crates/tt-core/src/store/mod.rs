@@ -689,6 +689,14 @@ impl Store {
         )
     }
 
+    /// Finished entries ending at or after `from`, newest end first.
+    pub fn history(&self, from: Timestamp) -> Result<Vec<TimeEntry>> {
+        self.query_entries(
+            "end_ms IS NOT NULL AND end_ms >= ?1 AND deleted = 0 ORDER BY end_ms DESC, start_ms DESC",
+            [ms(from)],
+        )
+    }
+
     /// End of the latest finished entry.
     pub fn last_end(&self) -> Result<Option<Timestamp>> {
         let v: Option<i64> = self

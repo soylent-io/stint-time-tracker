@@ -13,7 +13,7 @@ use tt_core::model::{Catalog, same_name};
 use tt_core::timer::{self, StartRequest, TimeError};
 use tt_core::worker::{AppState, Command, Recent};
 
-use super::local_time;
+use super::TimeFormat;
 use super::style::{STYLE, body, small};
 use super::time_input::{self, TimeInput};
 
@@ -296,11 +296,12 @@ fn time_row<'a, M: Clone + 'a>(
     form: &'a StartForm,
     core: &'a AppState,
     now: Timestamp,
+    time: TimeFormat,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let row = match &form.custom {
         None => row![
-            small(format!("Start: now ({})", local_time(now, "%H:%M"))),
+            small(format!("Start: now ({})", time.clock(now))),
             button(small("Set time")).on_press_maybe(
                 core.capabilities
                     .backdated_start
@@ -319,6 +320,7 @@ pub fn view<'a, M: Clone + 'a>(
     form: &'a StartForm,
     core: &'a AppState,
     now: Timestamp,
+    time: TimeFormat,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let mut selectors = row![
@@ -347,7 +349,7 @@ pub fn view<'a, M: Clone + 'a>(
             .size(STYLE.text_size)
             .on_input(move |d| wrap(Msg::Description(d)))
             .on_submit(wrap(Msg::Start)),
-        time_row(form, core, now, wrap),
+        time_row(form, core, now, time, wrap),
     ]
     .spacing(STYLE.spacing);
     if !core.capabilities.backdated_start {
@@ -360,7 +362,7 @@ pub fn view<'a, M: Clone + 'a>(
     }
     match form.check(core, now) {
         Err(Problem::Time(TimeError::Overlap { previous_end })) => {
-            let at = local_time(previous_end, "%H:%M");
+            let at = time.clock(previous_end);
             col.push(body(format!(
                 "The start overlaps the previous entry, which ended at {at}."
             )))
@@ -649,14 +651,16 @@ mod tests {
             &core,
             at(10, 0),
         );
-        let mut ui = iced_test::simulator(view(&form, &core, at(10, 0), |m| m));
+        let mut ui =
+            iced_test::simulator(view(&form, &core, at(10, 0), TimeFormat::default(), |m| m));
         ui.click("Description").unwrap();
         ui.typewrite("planning");
         let msgs: Vec<Msg> = ui.into_messages().collect();
         for m in msgs {
             form.update(m, &core, at(10, 0));
         }
-        let mut ui = iced_test::simulator(view(&form, &core, at(10, 0), |m| m));
+        let mut ui =
+            iced_test::simulator(view(&form, &core, at(10, 0), TimeFormat::default(), |m| m));
         ui.click("Start").unwrap();
         let msgs: Vec<Msg> = ui.into_messages().collect();
         assert_eq!(msgs, [Msg::Start]);
@@ -674,13 +678,13 @@ mod tests {
         let mut core = state();
         let form = StartForm::default();
         assert!(
-            iced_test::simulator(view(&form, &core, at(10, 0), |m| m))
+            iced_test::simulator(view(&form, &core, at(10, 0), TimeFormat::default(), |m| m))
                 .find("Activity")
                 .is_ok()
         );
         core.capabilities.activities = false;
         assert!(
-            iced_test::simulator(view(&form, &core, at(10, 0), |m| m))
+            iced_test::simulator(view(&form, &core, at(10, 0), TimeFormat::default(), |m| m))
                 .find("Activity")
                 .is_err()
         );

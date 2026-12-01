@@ -16,6 +16,7 @@ pub fn dialog(
     offer: &CatchUpOffer,
     details: bool,
     include_unmatched: bool,
+    time: super::TimeFormat,
 ) -> Element<'_, Message> {
     let size = STYLE.text_size;
     let small = STYLE.small_text_size;
@@ -44,7 +45,7 @@ pub fn dialog(
                 col = col.push(
                     text(format!(
                         "{} — {}",
-                        super::local_time(u.start, "%Y-%m-%d %H:%M"),
+                        time.date_time(u.start),
                         u.names.join(", ")
                     ))
                     .size(small),
@@ -110,13 +111,23 @@ mod tests {
     #[test]
     fn details_show_counts_and_unmatched() {
         let offer = offer();
-        let mut ui = iced_test::simulator(dialog(&offer, false, true));
+        let mut ui = iced_test::simulator(dialog(
+            &offer,
+            false,
+            true,
+            super::super::TimeFormat::default(),
+        ));
         ui.click("Details").unwrap();
         assert!(matches!(
             ui.into_messages().collect::<Vec<_>>().as_slice(),
             [Message::CatchUpDetails]
         ));
-        let mut ui = iced_test::simulator(dialog(&offer, true, true));
+        let mut ui = iced_test::simulator(dialog(
+            &offer,
+            true,
+            true,
+            super::super::TimeFormat::default(),
+        ));
         assert!(ui.find("New: 3 · Updated: 2 · Deleted: 1").is_ok());
         ui.click("Sync").unwrap();
         assert!(matches!(

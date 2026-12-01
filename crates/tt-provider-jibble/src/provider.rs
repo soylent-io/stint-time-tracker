@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
+use tt_core::history::{local_date, start_of_day};
 use tt_core::model::{
     Activity, Catalog, Client as CatalogClient, Identity, Project, RemoteRef, SyncMode, SyncTarget,
     TimeEntry,
@@ -152,17 +153,6 @@ impl Jibble {
         }
     }
 
-    fn local_date(tz: &TimeZone, t: Timestamp) -> Date {
-        t.to_zoned_datetime(tz.clone()).date()
-    }
-
-    /// The first instant of `d` in `tz` (later of two midnights after a DST gap).
-    fn midnight(tz: &TimeZone, d: Date) -> Timestamp {
-        d.to_zoned_datetime(tz.clone())
-            .and_then(|z| z.start_of_day())
-            .map_or_else(|_| Timestamp::default(), |z| z.timestamp())
-    }
-
     /// Idempotent id for one record of one queued operation.
     fn record_id(target: &SyncTarget, role: &str) -> String {
         if target.request_key.is_empty() {
@@ -234,7 +224,7 @@ impl Jibble {
     ) -> Result<Value> {
         let tz = self.policy().await?.tz;
         let mut body = fields(entry, target);
-        body["date"] = json!(Self::local_date(&tz, entry.start).to_string());
+        body["date"] = json!(local_date(entry.start, &tz).to_string());
         body["duration"] = json!(duration::format(end - entry.start));
         Ok(body)
     }
@@ -569,12 +559,10 @@ impl Provider for Jibble {
         let tz = self.policy().await?.tz;
         // belongsToDate and hour-entry dates are local dates in the org's zone:
         // widen by a day each side to cover the whole UTC range.
-        let from = Self::local_date(&tz, range.start)
+        let from = local_date(range.start, &tz)
             .yesterday()
             .unwrap_or(Date::MIN);
-        let to = Self::local_date(&tz, range.end)
-            .tomorrow()
-            .unwrap_or(Date::MAX);
+        let to = local_date(range.end, &tz).tomorrow().unwrap_or(Date::MAX);
         let (punches, hours, frozen) = tokio::join!(
             self.client.get_all::<Punch>(
                 self.tracking("TimeEntries")
@@ -595,7 +583,7 @@ impl Provider for Jibble {
         let mut entries = timeline::entries(&punches?);
         for h in hours? {
             match duration::parse(&h.duration) {
-                Some(d) => entries.push(timeline::hour_entry(&h, Self::midnight(&tz, h.date), d)),
+                Some(d) => entries.push(timeline::hour_entry(&h, start_of_day(h.date, &tz), d)),
                 None => {
                     tracing::warn!(entry = %h.id, duration = %h.duration, "Jibble hour entry with an unreadable duration skipped");
                 }
@@ -603,7 +591,7 @@ impl Provider for Jibble {
         }
         if !frozen.is_empty() {
             for e in &mut entries {
-                let date = Self::local_date(&tz, e.start);
+                let date = local_date(e.start, &tz);
                 e.locked = frozen.iter().any(|p| p.contains(date));
             }
         }
@@ -624,7 +612,7 @@ impl Provider for Jibble {
                 .map_or(TimeZone::UTC, |p| p.tz.clone());
             let len = |s: Timestamp, e: Option<Timestamp>| e.map(|e| (e - s).as_secs());
             return same_fields
-                && Self::local_date(&tz, local.start) == Self::local_date(&tz, remote.start)
+                && local_date(local.start, &tz) == local_date(remote.start, &tz)
                 && len(local.start, local.end) == len(remote.start, remote.end);
         }
         // Punch times have whole seconds.
