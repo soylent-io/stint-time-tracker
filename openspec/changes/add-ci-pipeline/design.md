@@ -2,7 +2,7 @@
 
 ## Context
 
-Workspace layout and platform targets: `openspec/references/architecture.md`. Budgets: `openspec/config.yaml`. Repository is hosted on GitHub. Motivation: see proposal.md.
+Workspace layout and platform targets: `openspec/references/architecture.md`. Footprint targets: `openspec/config.yaml`. Repository is hosted on GitHub. Motivation: see proposal.md.
 
 ## Goals / Non-Goals
 
@@ -45,8 +45,8 @@ UI tests call `update` directly and use `iced_test` (headless simulator with the
 - Advisories: deny vulnerabilities and unmaintained, with reviewed exceptions listed inline.
 - Sources: crates.io only.
 
-### Binary-size budget
-After the release build, a shell step (bash on all runners, `shell: bash`) reads the binary size and fails above 20 MB, printing the size to the job summary. The threshold lives in one env var at the top of `ci.yml`.
+### Binary-size report
+After the release build, a shell step (bash on all runners, `shell: bash`) writes the binary size to the job summary and emits a GitHub `::warning` above the ~20 MB target; it never fails the job. The target lives in one env var at the top of `ci.yml`.
 
 ### Caching and concurrency
 `Swatinem/rust-cache@v2` keyed by OS + target. `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }`. Tools installed with `taiki-e/install-action` (nextest, cargo-deny) for prebuilt binaries.

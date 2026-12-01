@@ -30,4 +30,4 @@ Idle sources differ per platform (see `openspec/references/architecture.md` — 
 - [Backdated stop rejected by a provider] → entry goes to `Failed` sync state with the error; user can fix it in the edit view.
 - [GNOME Wayland without Mutter IdleMonitor access in sandboxed installs] → D-Bus fallback order; `Unavailable` shown honestly in Settings.
 - [Presentations/video calls without input trigger idle; with `ask`/`pause` the entry is split] → the split pieces keep identical attributes; threshold is configurable; the default `ask` lets the user keep the idle time; screen lock can be excluded for people who lock during calls.
-- [Polling every 30 s while running] → ~2 wakeups/min only while tracking; acceptable within footprint budget.
+- [Polling every 30 s while running] → ~2 wakeups/min only while tracking; acceptable for the footprint targets.

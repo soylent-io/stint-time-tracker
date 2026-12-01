@@ -27,6 +27,6 @@
 ## 5. Release workflow
 
 - [ ] 5.1 Add `.github/workflows/release.yml` on `v*` tags with `verify-version` job; verify a mismatched test tag fails before building
-- [ ] 5.2 Add native-runner build matrix producing all artifacts with naming `stint_<version>_<os>_<arch>[-unsigned].<ext>` and the 25 MB size check; verify a test tag on a fork produces five artifacts
+- [ ] 5.2 Add native-runner build matrix producing all artifacts with naming `stint_<version>_<os>_<arch>[-unsigned].<ext>` and a size report against the ~25 MB target (warning only); verify a test tag on a fork produces five artifacts
 - [ ] 5.3 Add `publish` job writing `SHA256SUMS` and creating a draft GitHub Release; verify `sha256sum -c SHA256SUMS` passes on the downloaded assets
 - [ ] 5.4 Document the release procedure (bump version, tag, review draft, publish) and required secrets in `docs/release.md`; verify by doing a `v26.11.0` dry run on a fork

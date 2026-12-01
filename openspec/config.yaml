@@ -4,8 +4,9 @@ context: |
   Greenfield desktop time tracker named "Stint - Time Tracking" (short name `stint`, app id `io.soylent.stint`, binary `stint`), MIT licensed, GitHub `soylent-io/stint`, SemVer starting at 26.11.0 (`LICENSE`, workspace `license = "MIT"`). Native Rust app, no Electron and no webview.
   UI: iced 0.14 (+ iced_aw widgets), `iced::daemon` so the app runs with no window open. Tray/menu bar: tray-icon + muda (macOS, Windows); ksni (Linux StatusNotifierItem).
   Targets: macOS (arm64 + x86_64, 12+), Windows 10/11 x64, Linux x86_64 (deb + rpm; X11 and Wayland).
-  Footprint budgets: release binary <= 20 MB, installer <= 25 MB, RSS <= 40 MB with no window open,
-  <= 100 MB with the main window open, ~0% CPU when nothing changes on screen.
+  Footprint targets (desired, not hard limits; measured and reported, a miss is a warning, never a failed build):
+  release binary ~20 MB, installer ~25 MB, RSS ~50 MB with no window open, ~100 MB with the main window open,
+  ~0% CPU when nothing changes on screen.
   Time-tracking backends ("providers") are pluggable: Jibble first, Clockify second. Provider-specific
   behavior stays behind the provider trait; UI and core never call a provider API directly.
   Secrets (API keys) live only in the OS keychain, never in config files or logs.

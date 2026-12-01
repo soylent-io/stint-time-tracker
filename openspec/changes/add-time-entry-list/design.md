@@ -7,7 +7,7 @@ The UI reads entries only from the local store; the sync engine pulls remote ent
 ## Goals / Non-Goals
 
 **Goals:**
-- Smooth scrolling with thousands of entries and memory within the budget in `openspec/config.yaml`.
+- Smooth scrolling with thousands of entries and memory near the target in `openspec/config.yaml`.
 - The list reflects remote changes for the ranges the user has looked at.
 
 **Non-Goals:**

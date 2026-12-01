@@ -15,7 +15,7 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux. Writt
 - Works offline: changes are queued and synced when the connection returns
 - Optional Pomodoro timer
 - Native installers (`.dmg`, `.msi`, `.deb`, `.rpm`) with automatic updates
-- Small footprint: under 40 MB of memory with no window open
+- Small footprint: aims for about 50 MB of memory with no window open
 
 ## Supported backends
 

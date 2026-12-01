@@ -46,7 +46,7 @@ Binary at `/usr/bin/stint`, desktop entry at `/usr/share/applications/io.soylent
 `release.yml` on `push: tags: ['v*']`:
 1. `verify-version`: tag matches `tt-app` version in Cargo.toml.
 2. Matrix build jobs on native runners (`macos-latest` arm64, `macos-13` x86_64, `windows-latest`, `ubuntu-latest`) reusing `.github/actions/linux-deps`.
-3. Each job checks its artifact against the 25 MB budget and uploads it.
+3. Each job reports its artifact size against the ~25 MB target (GitHub `::warning` when larger) and uploads it.
 4. `publish`: downloads all artifacts, writes `SHA256SUMS`, creates a **draft** GitHub Release with generated notes; a maintainer publishes it.
 
 Artifact names: `stint_<version>_<os>_<arch>[-unsigned].<ext>`.

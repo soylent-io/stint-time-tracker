@@ -10,7 +10,7 @@ The app targets three operating systems and two CPU architectures on macOS; brea
   - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
   - `cargo nextest run --workspace` on macOS (arm64 and x86_64), Windows x64 and Linux x64
   - `cargo-deny` for licenses, advisories, bans and sources
-  - release build plus binary-size budget check (≤ 20 MB, see `openspec/config.yaml`)
+  - release build plus binary-size report against the ~20 MB target (warning only, see `openspec/config.yaml`)
 - Build caching (`Swatinem/rust-cache`) and cancellation of superseded runs.
 - Dependabot for Cargo dependencies and GitHub Actions.
 

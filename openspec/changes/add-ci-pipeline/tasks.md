@@ -12,9 +12,9 @@
 - [ ] 2.3 Add `.config/nextest.toml` (CI profile with retries 1 and JUnit output) and upload the JUnit report as an artifact; verify the report appears on a run
 - [ ] 2.4 Add `Swatinem/rust-cache` and `taiki-e/install-action`; verify a second run on the same branch restores the cache
 
-## 3. Size budget
+## 3. Size report
 
-- [ ] 3.1 Add release build + bash size check with `MAX_BINARY_BYTES` env (20 MB), writing the size to `$GITHUB_STEP_SUMMARY`; verify the job fails when the threshold is temporarily lowered below the actual size
+- [ ] 3.1 Add release build + bash size report with `TARGET_BINARY_BYTES` env (~20 MB), writing the size to `$GITHUB_STEP_SUMMARY` and a `::warning` when larger; verify the job shows the warning and still succeeds when the target is temporarily lowered below the actual size
 
 ## 4. Maintenance
 

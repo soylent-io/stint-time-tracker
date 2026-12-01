@@ -47,12 +47,12 @@ The project SHALL produce `.deb` and `.rpm` packages for x86_64 that install the
 - **WHEN** the user removes the package with the package manager
 - **THEN** the binary, desktop entry and icons are removed
 
-### Requirement: Installer size budget
-Each installer artifact SHALL be at most 25 MB.
+### Requirement: Installer size reported against target
+The release workflow SHALL report each installer artifact's size against the ~25 MB target and warn when it is larger, without failing the release.
 
-#### Scenario: Oversized artifact
-- **WHEN** a release build produces an artifact larger than 25 MB
-- **THEN** the release workflow fails and no release is published
+#### Scenario: Larger than target
+- **WHEN** a release build produces an artifact of 28 MB
+- **THEN** the workflow shows a warning with the size and the release continues
 
 ### Requirement: Signing when credentials exist
 macOS artifacts SHALL be signed and notarized and Windows artifacts SHALL be code-signed whenever signing credentials are configured. Without credentials, artifacts SHALL still be produced and marked `-unsigned` in their file name.

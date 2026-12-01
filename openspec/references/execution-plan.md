@@ -9,7 +9,7 @@ Status legend: ⬜ not started · ⏳ in progress · ✅ done
 | # | Status | Change | Covers | Depends on |
 |---|---|---|---|---|
 | 1 | ⬜ | [add-app-foundation](../changes/add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint budgets | — |
-| 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size budget on macOS/Windows/Linux | 1 |
+| 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 |
 | 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 |
 | 4 | ⬜ | [add-provider-framework](../changes/add-provider-framework/proposal.md) | Provider trait, accounts, keychain secrets, catalog cache, local store, offline sync queue | 1 |
 | 5 | ⬜ | [add-jibble-provider](../changes/add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 |

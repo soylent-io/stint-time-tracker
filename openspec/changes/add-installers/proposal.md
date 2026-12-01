@@ -12,7 +12,7 @@ Users install desktop apps through their platform's native installer, not by cop
   - Windows: `.msi` (x64), signed when secrets are configured.
   - Linux: `.deb` and `.rpm` (x86_64).
 - `.github/workflows/release.yml` triggered by `v*` tags: builds all artifacts on native runners, writes `SHA256SUMS`, creates a GitHub Release (draft until all jobs pass).
-- Installer size budget (≤ 25 MB) checked in the release workflow.
+- Installer size reported against the ~25 MB target in the release workflow (warning, not a failure).
 
 ## Capabilities
 

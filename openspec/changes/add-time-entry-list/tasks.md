@@ -14,7 +14,7 @@
 - [ ] 2.3 Pin the running entry and update its elapsed time; verify UI test that the running row stays first
 - [ ] 2.4 Load the next page when scrolling within 10 rows of the end, show loading and "No older entries"; verify UI test scrolling through 3 pages
 - [ ] 2.5 Add Refresh button and "Start again" row action (edit/delete hooks for change 8, hidden per capabilities); verify UI tests for both actions
-- [ ] 2.6 Measure memory with 5,000 fixture entries scrolled end to end; verify RSS stays within the window-open budget in `openspec/config.yaml` (manual check, result noted in PR); unit-test the 1,000-row cap evicting the oldest loaded pages and reloading them on scroll back
+- [ ] 2.6 Measure memory with 5,000 fixture entries scrolled end to end; record RSS against the window-open target in `openspec/config.yaml` (manual check, result noted in PR); unit-test the 1,000-row cap evicting the oldest loaded pages and reloading them on scroll back
 
 ## 3. Docs
 
