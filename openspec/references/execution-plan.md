@@ -6,23 +6,25 @@ Status legend: ⬜ not started · ⏳ in progress · ✅ done
 
 **Current target: change 1 (done).** Later changes wait until the maintainer moves the target (planned next: M3, changes 1–13).
 
-| # | Status | Change | Covers | Depends on |
-|---|---|---|---|---|
-| 1 | ✅ | [add-app-foundation](../changes/archive/2026-12-01-add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint targets | — |
-| 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 |
-| 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 |
-| 4 | ⬜ | [add-provider-framework](../changes/add-provider-framework/proposal.md) | Provider trait, accounts, keychain secrets, catalog cache, local store, offline sync queue | 1 |
-| 5 | ⬜ | [add-jibble-provider](../changes/add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 |
-| 6 | ⬜ | [add-time-tracking](../changes/add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |
-| 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |
-| 8 | ⬜ | [add-time-entry-editing](../changes/add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |
-| 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 |
-| 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 |
-| 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Idle/sleep/lock detection, stop or pause, resume on return | 6, 10 |
-| 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |
-| 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 |
-| 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 8 |
-| 15 | ⬜ | [add-pomodoro](../changes/add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |
+| # | Status | Change | Covers | Depends on | Port to Lurky |
+|---|---|---|---|---|---|
+| 1 | ✅ | [add-app-foundation](../changes/archive/2026-12-01-add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint targets | — |  |
+| 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 | ↗ |
+| 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 | ↗ |
+| 4 | ⬜ | [add-provider-framework](../changes/add-provider-framework/proposal.md) | Provider trait, accounts, keychain secrets, catalog cache, local store, offline sync queue | 1 |  |
+| 5 | ⬜ | [add-jibble-provider](../changes/add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 |  |
+| 6 | ⬜ | [add-time-tracking](../changes/add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |  |
+| 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |
+| 8 | ⬜ | [add-time-entry-editing](../changes/add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |  |
+| 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 |  |
+| 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 |  |
+| 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Idle/sleep/lock detection, stop or pause, resume on return | 6, 10 |  |
+| 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
+| 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
+| 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 8 |  |
+| 15 | ⬜ | [add-pomodoro](../changes/add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |  |
+
+**Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.
 
 ## Parallel lanes
 

@@ -17,6 +17,7 @@ Native Rust desktop time tracker (iced UI, SQLite, Jibble/Clockify providers). P
 4. Simplify the change's code (reuse, clarity, efficiency), then re-run the tests.
 5. Review the change's diff for bugs. Fix every real finding, re-run the tests, and review again until no findings remain. After 3 rounds, stop and report what remains.
 6. Archive the change (`/opsx:archive <change>`) and mark it ✅ in the execution plan.
+7. If the change is marked ↗ (Port to Lurky) in the execution plan, then after it is merged into `main`, port its reusable parts to the sibling repo `lurky-app-sample` in a separate session: anonymized (no Stint, time-tracking, provider or maintainer references; Lurky names, `com.example.lurky`, author "Lurky contributors <noreply@example.com>"), with tests green, committed there, and pushed only with the maintainer's approval.
 
 ## Parallel work and branches
 
