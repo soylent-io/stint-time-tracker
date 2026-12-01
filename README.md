@@ -1,6 +1,6 @@
 # Stint - Time Tracking
 
-A small, native time tracker for the menu bar on macOS, Windows and Linux. Written in Rust, no Electron or web view.
+A small, native time tracker for the menu bar on macOS, Windows and Linux, built with Rust and [iced](https://iced.rs) (no Electron or web view).
 
 > **Status:** early development. The features below are planned; see [`openspec/references/execution-plan.md`](openspec/references/execution-plan.md) for progress.
 
@@ -14,6 +14,7 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux. Writt
 - Local-only mode: track on this computer without any account, with your own clients, projects and activities
 - Works offline: changes are queued and synced when the connection returns
 - Optional Pomodoro timer
+- Light, dark and system themes
 - Native installers (`.dmg`, `.msi`, `.deb`, `.rpm`) with automatic updates
 - Small footprint: aims for about 50 MB of memory with no window open
 
