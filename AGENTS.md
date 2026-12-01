@@ -38,4 +38,6 @@ Secrets live only in `.env` in the **main clone** (git-ignored; template: `dot.e
 
 ## Testing
 
+When a session launches the app (footprint runs, smoke tests, manual checks), it sets `STINT_BACKGROUND=1` so windows open without taking focus. Open a focused window only when the maintainer has to look at or do something, and say so first. Close every window and quit every app instance you started when done.
+
 Unit tests wherever possible (see "Testing strategy" in `openspec/references/architecture.md`): logic in pure functions or behind traits with fakes; provider APIs via wiremock fixtures, never live services in CI. Manual checks only for OS behavior that cannot be simulated, always alongside a unit test.
