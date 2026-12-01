@@ -41,10 +41,12 @@ A second launch hands over to the running instance (which shows its window) and 
 | OS | Socket |
 |---|---|
 | macOS | `~/Library/Application Support/io.soylent.stint/instance.sock` |
-| Windows | named pipe `\\.\pipe\io.soylent.stint-<user>.sock` |
+| Windows | named pipe `\\.\pipe\io.soylent.stint-<user SID>.sock` |
 | Linux | `$XDG_RUNTIME_DIR/io.soylent.stint.sock`; without `XDG_RUNTIME_DIR` (e.g. some `ssh`/`su` sessions) `~/.local/share/stint/instance.sock`, so such a session does not see an instance running in the desktop session |
 
 A socket file left behind by a crash is detected and replaced on the next start.
+
+On Windows, pipe names are machine-wide. If the pipe belongs to a process of another user, the app ignores it and starts without the single-instance check; the log then contains `single-instance check failed, continuing` with `instance pipe belongs to another user`.
 
 ## Development environment variables
 

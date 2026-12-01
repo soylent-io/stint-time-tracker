@@ -44,7 +44,33 @@ Planning lives in `openspec/` (architecture: `openspec/references/architecture.m
 
 ### Prerequisites
 
-Rust is pinned in `rust-toolchain.toml`; with [rustup](https://rustup.rs) the right toolchain installs automatically on the first `cargo` command.
+Rust is pinned in `rust-toolchain.toml`. Install it with [rustup](https://rustup.rs); the pinned toolchain then installs automatically on the first `cargo` command in the repository:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+If another Rust is installed too (Homebrew, MacPorts, a distribution package), `~/.cargo/bin` must come first in `PATH`, e.g. as the last line of `~/.zprofile` or `~/.bashrc`:
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+```
+
+`which cargo` then prints `~/.cargo/bin/cargo`, and `rustup show` in the repository shows the pinned toolchain as active.
+
+Tools used by the checks and CI (see `docs/ci.md`):
+
+```bash
+cargo install --locked cargo-nextest cargo-deny
+```
+
+Optional: [actionlint](https://github.com/rhysd/actionlint) and [ShellCheck](https://www.shellcheck.net) to lint the GitHub workflows and shell scripts (e.g. `brew install actionlint shellcheck`), and the other platforms' targets to run clippy for them from any OS (check only; building and testing needs that OS or CI). Run it in the repository so the targets go to the pinned toolchain:
+
+```bash
+rustup target add x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin
+```
+
+System packages per OS:
 
 - **macOS** 12+: Xcode Command Line Tools (`xcode-select --install`).
 - **Windows** 10/11: Visual Studio Build Tools with the "Desktop development with C++" workload.
@@ -90,7 +116,7 @@ Footprint against the targets (binary size, memory, idle CPU; runs the app for a
 cargo xtask footprint
 ```
 
-Logs, settings and development environment variables: `docs/troubleshooting.md`. Measured footprint: `docs/footprint.md`.
+Logs, settings and development environment variables: `docs/troubleshooting.md`. Measured footprint: `docs/footprint.md`. CI jobs and their local equivalents: `docs/ci.md`.
 
 ## Contributing
 

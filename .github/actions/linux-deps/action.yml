@@ -1,0 +1,13 @@
+name: Linux build dependencies
+description: Installs the system packages needed to build the app on Ubuntu.
+runs:
+  using: composite
+  steps:
+    - name: Install packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+          libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+          libxss-dev libdbus-1-dev libgl1-mesa-dev
