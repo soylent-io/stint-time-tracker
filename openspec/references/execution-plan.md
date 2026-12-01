@@ -4,6 +4,8 @@ Ordered list of OpenSpec changes. Implement top to bottom; a change starts only 
 
 Status legend: ⬜ not started · ⏳ in progress · ✅ done
 
+**Current target: M3.** Implement changes 1–13; changes 14 and 15 (M4) wait until the maintainer moves the target.
+
 | # | Status | Change | Covers | Depends on |
 |---|---|---|---|---|
 | 1 | ⬜ | [add-app-foundation](../changes/add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint budgets | — |
