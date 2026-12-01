@@ -21,9 +21,9 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux. Writt
 
 | Backend | Status |
 |---|---|
+| Local only | Track on this computer without an account |
 | [Jibble](https://www.jibble.io) | First supported backend: clock in/out or hour entries, breaks |
 | [Clockify](https://clockify.me) | Planned |
-| Local only | Track on this computer without an account |
 
 More backends can be added behind a common provider interface.
 
