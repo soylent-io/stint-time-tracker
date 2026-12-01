@@ -11,6 +11,7 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux. Writt
 - Menu bar / tray icon with the running time (`HH:MM:SS`)
 - Idle detection (inactivity, sleep, screen lock) with ask, notify, pause or stop actions
 - Breaks, recorded as breaks in backends that support them
+- Local-only mode: track on this computer without any account, with your own clients, projects and activities
 - Works offline: changes are queued and synced when the connection returns
 - Optional Pomodoro timer
 - Native installers (`.dmg`, `.msi`, `.deb`, `.rpm`) with automatic updates
