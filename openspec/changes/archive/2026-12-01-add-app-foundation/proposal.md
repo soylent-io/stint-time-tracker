@@ -11,9 +11,9 @@ Every later change needs a running native app to build on: a workspace, a window
 - `tt-app` binary: iced main window shell (`iced::daemon`) following the OS light/dark theme, and the UI↔core command channel skeleton on iced's tokio executor.
 - Closing the main window destroys it; the process keeps running until the user quits.
 - Single instance: a second launch focuses the running instance and exits.
-- TOML settings in the platform config directory with defaults and recovery from a corrupt file; autostart-at-login toggle.
+- TOML settings in the platform config directory with defaults and recovery from a corrupt file; autostart-at-login toggle; theme setting (`system`/`light`/`dark`) with a picker in the main window.
 - `tracing` logging to a rolling file in the platform data directory.
-- Footprint budgets (binary size, RSS, idle CPU) defined as testable requirements.
+- Footprint targets (binary size, RSS, idle CPU), measured and reported by a tool.
 
 ## Capabilities
 

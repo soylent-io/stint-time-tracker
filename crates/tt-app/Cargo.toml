@@ -1,0 +1,35 @@
+[package]
+name = "tt-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Stint - Time Tracking desktop app"
+
+[[bin]]
+name = "stint"
+path = "src/main.rs"
+
+[features]
+# Hardware renderer, only for footprint comparisons (task 4.4); release builds use tiny-skia.
+wgpu = ["iced/wgpu"]
+
+[dependencies]
+tt-core.workspace = true
+tt-platform.workspace = true
+dark-light.workspace = true
+futures.workspace = true
+iced.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+iced_test.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

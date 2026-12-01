@@ -19,7 +19,7 @@ rules:
     - Cover macOS, Windows and Linux differences explicitly when platform behavior differs
   tasks:
     - Every task group lands its own unit/integration tests and docs; no trailing "tests" group
-    - Unit tests wherever possible: put logic in pure functions or behind traits with fakes (clock, provider, idle source, session events, tray, notifier, keychain, filesystem, process launcher) and test it in `cargo test`
+    - "Unit tests wherever possible: put logic in pure functions or behind traits with fakes (clock, provider, idle source, session events, tray, notifier, keychain, filesystem, process launcher) and test it in `cargo test`"
     - Manual verification only for OS behavior that cannot be simulated, and always alongside a unit test of the logic behind it
     - Provider API calls are tested against recorded HTTP fixtures (wiremock), never live services in CI
 

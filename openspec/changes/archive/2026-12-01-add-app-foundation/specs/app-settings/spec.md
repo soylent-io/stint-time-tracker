@@ -38,6 +38,17 @@ Settings writes SHALL be atomic so an interrupted write never leaves a partially
 - **WHEN** the process is killed while saving settings
 - **THEN** the settings file contains either the previous or the new complete content
 
+### Requirement: Theme setting
+The application SHALL offer a theme setting with the values `system` (default, follows the OS light/dark mode), `light` and `dark`, persisted in `settings.toml`. An unknown value SHALL fall back to `system`.
+
+#### Scenario: Default theme
+- **WHEN** the settings file has no theme
+- **THEN** the theme setting is `system`
+
+#### Scenario: Unknown theme value
+- **WHEN** `settings.toml` contains `theme = "sepia"`
+- **THEN** the theme setting is `system` and the remaining settings load normally
+
 ### Requirement: Start at login
 The application SHALL offer a "Start at login" setting, off by default, that registers or removes the app with the OS login items (macOS Login Items/LaunchAgent, Windows Run key, Linux XDG autostart).
 

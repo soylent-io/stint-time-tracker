@@ -4,11 +4,11 @@ Ordered list of OpenSpec changes. Implement top to bottom; a change starts only 
 
 Status legend: ⬜ not started · ⏳ in progress · ✅ done
 
-**Current target: change 1.** Stop after `add-app-foundation` is merged; later changes wait until the maintainer moves the target (planned next: M3, changes 1–13).
+**Current target: change 1 (done).** Later changes wait until the maintainer moves the target (planned next: M3, changes 1–13).
 
 | # | Status | Change | Covers | Depends on |
 |---|---|---|---|---|
-| 1 | ⬜ | [add-app-foundation](../changes/add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint budgets | — |
+| 1 | ✅ | [add-app-foundation](../changes/archive/2026-12-01-add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint targets | — |
 | 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 |
 | 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 |
 | 4 | ⬜ | [add-provider-framework](../changes/add-provider-framework/proposal.md) | Provider trait, accounts, keychain secrets, catalog cache, local store, offline sync queue | 1 |

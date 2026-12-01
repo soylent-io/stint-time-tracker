@@ -1,0 +1,257 @@
+//! User settings persisted as TOML.
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+/// Non-secret user settings. Missing keys take their default; unknown keys are ignored.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Register the app with the OS login items.
+    pub start_at_login: bool,
+    #[serde(deserialize_with = "lenient_theme")]
+    pub theme: ThemePreference,
+}
+
+/// Window theme. Unknown values in the file fall back to [`ThemePreference::System`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    /// Follow the OS light/dark mode.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+}
+
+/// Any value other than `"light"` or `"dark"` (including non-strings) is `System`.
+fn lenient_theme<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ThemePreference, D::Error> {
+    Ok(match toml::Value::deserialize(d)? {
+        toml::Value::String(s) if s == "light" => ThemePreference::Light,
+        toml::Value::String(s) if s == "dark" => ThemePreference::Dark,
+        _ => ThemePreference::System,
+    })
+}
+
+impl std::fmt::Display for ThemePreference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        })
+    }
+}
+
+/// Loads and saves [`Settings`] at a fixed path.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SettingsStore {
+    path: PathBuf,
+}
+
+impl SettingsStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Loads the settings. A missing or unreadable file yields defaults; a file that
+    /// fails to parse is renamed to `settings.toml.corrupt-<unix seconds>` first.
+    pub fn load(&self) -> Settings {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Settings::default(),
+            Err(e) => {
+                tracing::warn!(path = %self.path.display(), error = %e, "cannot read settings, using defaults");
+                return Settings::default();
+            }
+        };
+        let parsed = std::str::from_utf8(&bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|text| toml::from_str(text).map_err(|e| e.to_string()));
+        match parsed {
+            Ok(settings) => settings,
+            Err(e) => {
+                let backup = self.quarantine();
+                tracing::warn!(
+                    path = %self.path.display(),
+                    backup = ?backup.as_ref().map(|p| p.display().to_string()),
+                    error = %e,
+                    "settings file is corrupt, using defaults"
+                );
+                Settings::default()
+            }
+        }
+    }
+
+    /// Writes the settings atomically: a temp file in the same directory is
+    /// fully written and synced, then renamed over the settings file.
+    pub fn save(&self, settings: &Settings) -> io::Result<()> {
+        let dir = self
+            .path
+            .parent()
+            .ok_or_else(|| io::Error::other("settings path has no parent directory"))?;
+        std::fs::create_dir_all(dir)?;
+        let text = toml::to_string_pretty(settings).map_err(io::Error::other)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(text.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&self.path).map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    fn quarantine(&self) -> Option<PathBuf> {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut name = self.path.file_name()?.to_os_string();
+        name.push(format!(".corrupt-{secs}"));
+        let backup = self.path.with_file_name(name);
+        std::fs::rename(&self.path, &backup).ok()?;
+        Some(backup)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, SettingsStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().join("config").join("settings.toml"));
+        (dir, store)
+    }
+
+    fn write_raw(store: &SettingsStore, text: &str) {
+        std::fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+        std::fs::write(store.path(), text).unwrap();
+    }
+
+    fn files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn missing_file_yields_defaults_and_creates_nothing() {
+        let (_dir, store) = store();
+        assert_eq!(store.load(), Settings::default());
+        assert!(!store.path().exists());
+    }
+
+    #[test]
+    fn missing_key_takes_default() {
+        let (_dir, store) = store();
+        write_raw(&store, "");
+        assert_eq!(store.load(), Settings::default());
+    }
+
+    #[test]
+    fn unknown_key_is_ignored() {
+        let (_dir, store) = store();
+        write_raw(&store, "future_option = 3\nstart_at_login = true\n");
+        assert!(store.load().start_at_login);
+    }
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let (_dir, store) = store();
+        let settings = Settings {
+            start_at_login: true,
+            theme: ThemePreference::Dark,
+        };
+        store.save(&settings).unwrap();
+        assert_eq!(store.load(), settings);
+    }
+
+    #[test]
+    fn save_leaves_complete_file_and_no_temp_file() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        store
+            .save(&Settings {
+                start_at_login: true,
+                ..Settings::default()
+            })
+            .unwrap();
+        let dir = store.path().parent().unwrap();
+        assert_eq!(files(dir), ["settings.toml"]);
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert_eq!(text, "start_at_login = true\ntheme = \"system\"\n");
+    }
+
+    #[test]
+    fn corrupt_file_is_kept_aside_and_defaults_used() {
+        let (_dir, store) = store();
+        write_raw(&store, "start_at_login = [not toml");
+        let dir = store.path().parent().unwrap();
+
+        assert_eq!(store.load(), Settings::default());
+
+        let names = files(dir);
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].starts_with("settings.toml.corrupt-"), "{names:?}");
+        let kept = std::fs::read_to_string(dir.join(&names[0])).unwrap();
+        assert_eq!(kept, "start_at_login = [not toml");
+    }
+
+    #[test]
+    fn wrong_type_counts_as_corrupt() {
+        let (_dir, store) = store();
+        write_raw(&store, "start_at_login = \"yes\"");
+        assert_eq!(store.load(), Settings::default());
+        assert!(!store.path().exists());
+    }
+
+    #[test]
+    fn theme_defaults_to_system() {
+        assert_eq!(Settings::default().theme, ThemePreference::System);
+    }
+
+    #[test]
+    fn theme_values_load() {
+        let (_dir, store) = store();
+        for (raw, expected) in [
+            ("light", ThemePreference::Light),
+            ("dark", ThemePreference::Dark),
+            ("system", ThemePreference::System),
+            ("sepia", ThemePreference::System),
+        ] {
+            write_raw(&store, &format!("theme = \"{raw}\""));
+            assert_eq!(store.load().theme, expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn non_string_theme_keeps_other_settings() {
+        let (_dir, store) = store();
+        write_raw(&store, "start_at_login = true\ntheme = 1\n");
+        let settings = store.load();
+        assert!(settings.start_at_login);
+        assert_eq!(settings.theme, ThemePreference::System);
+    }
+
+    #[test]
+    fn non_utf8_file_is_kept_aside() {
+        let (_dir, store) = store();
+        std::fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+        std::fs::write(store.path(), [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(store.load(), Settings::default());
+        let names = files(store.path().parent().unwrap());
+        assert!(names[0].starts_with("settings.toml.corrupt-"), "{names:?}");
+    }
+}

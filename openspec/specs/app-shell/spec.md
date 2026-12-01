@@ -1,10 +1,10 @@
-# Spec Delta
+# app-shell Specification
 
 ## Purpose
 
-Defines the desktop application's lifecycle on macOS, Windows and Linux: launching, showing and closing the main window, quitting, single-instance behavior, logging and resource budgets.
+Defines the desktop application's lifecycle on macOS, Windows and Linux: launching, showing and closing the main window, quitting, single-instance behavior, logging, theme and footprint targets.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Launch shows the main window
 The application SHALL open its main window when launched by the user, on macOS, Windows and Linux.
@@ -53,24 +53,39 @@ The application SHALL write logs to a `logs` directory inside the platform data 
 - **WHEN** more than 7 daily log files would exist
 - **THEN** the oldest files are deleted so at most 7 remain
 
-### Requirement: Footprint budgets
-The release build SHALL stay within these budgets on every supported platform: binary at most 20 MB; resident memory at most 40 MB with no window open and at most 100 MB with the main window open, measured 10 s after reaching that state; near-zero CPU when nothing on screen changes.
+### Requirement: Window theme
+Windows SHALL use the theme chosen in the theme setting. Changing the setting SHALL apply immediately to open windows. With `system`, the application SHALL pick up an OS light/dark switch at the latest when a window opens or gains focus, without a polling timer while no window is open.
+
+#### Scenario: Explicit theme
+- **WHEN** the user picks `dark` in the theme picker
+- **THEN** the open main window switches to the dark theme immediately, whatever the OS mode
+
+#### Scenario: Follow the OS
+- **WHEN** the theme setting is `system` and the user switches the OS to dark mode, then focuses or opens the main window
+- **THEN** the window uses the dark theme
+
+### Requirement: Footprint targets
+The release build's footprint SHALL be measured and reported against these targets on every supported platform: binary ~20 MB; resident memory (RSS) ~50 MB with no window open and ~100 MB with the main window open, measured 10 s after reaching that state; ~0% CPU when nothing on screen changes. The targets are desired values, not hard limits: a miss is reported as a warning and recorded in `docs/footprint.md`, and never fails a test or build.
 
 #### Scenario: Binary size
-- **WHEN** the release binary is built for any supported target
-- **THEN** its size is at most 20 MB
+- **WHEN** the footprint tool runs against a release binary
+- **THEN** it reports the binary size against the ~20 MB target
 
 #### Scenario: Memory with window open
 - **WHEN** the main window has been open and untouched for 10 seconds
-- **THEN** resident memory is at most 100 MB
+- **THEN** the footprint tool reports resident memory against the ~100 MB target
 
 #### Scenario: Memory with no window
 - **WHEN** the main window has been closed for 10 seconds
-- **THEN** resident memory is at most 40 MB
+- **THEN** the footprint tool reports resident memory against the ~50 MB target
 
 #### Scenario: Idle CPU
 - **WHEN** the application runs for 60 seconds with no user input and no changing content on screen
-- **THEN** average CPU usage is below 0.5% of one core
+- **THEN** the footprint tool reports average CPU usage against the ~0% target (warning at 0.5% of one core or more)
+
+#### Scenario: Target missed
+- **WHEN** a measurement misses its target
+- **THEN** the footprint tool prints a warning and still exits with code 0
 
 ### Requirement: Rendering fallback
 The application SHALL fall back to software rendering when hardware-accelerated rendering cannot be initialized.

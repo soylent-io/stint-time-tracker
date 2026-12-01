@@ -1,0 +1,50 @@
+# Footprint
+
+Targets (desired values, not hard limits; from `openspec/config.yaml`): release binary ~20 MB; RSS ~100 MB with the main window open and ~50 MB with no window, each measured 10 s after reaching that state; ~0 % CPU when idle (warning at 0.5 % of one core).
+
+Measure with:
+
+```bash
+cargo xtask footprint
+```
+
+It builds the release binary and launches it with a throwaway profile (`STINT_PROFILE_DIR`) in the background (`STINT_BACKGROUND=1`). It samples RSS after 10 s, idle CPU over 60 s with the window open, closes the window through the single-instance socket, and samples RSS again 10 s later. A missed target prints a warning; the tool still exits 0.
+
+On macOS it also prints the physical footprint (Activity Monitor's "Memory"). macOS RSS counts shared AppKit/system-framework pages that any Cocoa app maps, so the footprint is the better measure of the app's own memory there.
+
+## Release profile
+
+`lto = "thin"`, `codegen-units = 1`, `strip = true`, `opt-level = 3`.
+
+| opt-level | macOS x86_64 binary |
+|---|---|
+| `"s"` | 5,014,040 B |
+| `3` | 5,089,200 B |
+
+The difference is 1.5 %. `3` is used because tiny-skia renders on the CPU.
+
+## Renderer: tiny-skia vs wgpu (task 4.4)
+
+macOS 26.7, Intel Core i5-1038NG7 (MacBook Pro 13" 2020, Iris Plus), main window 480×360 at 2× scale, release builds. The wgpu build is `--features wgpu`: wgpu with tiny-skia as fallback; `ICED_BACKEND=tiny-skia|wgpu` forces one at run time.
+
+| Renderer | Binary | RSS, window open | RSS, no window | Footprint, window open | Footprint, no window | Idle CPU |
+|---|---|---|---|---|---|---|
+| tiny-skia (shipped) | 4.9 MB | 52.4 MB | 52.4 MB | 18.6 MB | 18.5 MB | 0.00 % |
+| wgpu | 8.5 MB | 56.5 MB | 46.4 MB | 35.0 MB | 17.7 MB | 0.00 % |
+
+tiny-skia full-redraw time (headless, includes pixel readback; `cargo test --release -p tt-app --test render_bench -- --ignored --nocapture`):
+
+| Window | Median | Max |
+|---|---|---|
+| 480×360 @2× | 2.5 ms | 7.3 ms |
+| 1920×1080 @2× (4K) | 35.9 ms | 71.1 ms |
+
+Result: tiny-skia stays. Its binary is 3.6 MB smaller and its own memory with the window open is half of wgpu's. The small main window redraws well within a 60 Hz frame. A full-screen 4K window would take ~36 ms per full redraw. iced only redraws on change, so this matters only for future views that animate at full screen size. Revisit wgpu if that happens. wgpu frame time was not measured: there is no headless harness for it.
+
+## Baselines and missed targets
+
+| OS | Binary | RSS, window open | RSS, no window | Idle CPU | Missed targets |
+|---|---|---|---|---|---|
+| macOS 26.7 x86_64 | 4.9 MB | 52.4 MB | 52.4 MB | 0.00 % | RSS with no window: 52.4 MB vs ~50 MB. Shared system frameworks make up ~34 MB of it; the footprint is 18.5 MB. |
+| Windows 11 x64 | — | — | — | — | not measured yet |
+| Linux x86_64 | — | — | — | — | not measured yet |

@@ -1,0 +1,361 @@
+//! One instance per user session, via a local socket (Unix domain socket / Windows named pipe).
+//!
+//! The first instance listens. A later instance connects, sends `activate` and exits.
+//! The socket also accepts `close-window` (used by `cargo xtask footprint`).
+//! Each request is answered with `ok`, or `quitting` once the instance is shutting
+//! down; a new launch then waits until it can become the first instance itself.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use interprocess::local_socket::{Listener, ListenerOptions, Name, Stream, prelude::*};
+
+/// A request sent to the running instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    /// Show and focus the main window.
+    Activate,
+    /// Close the main window, keep running.
+    CloseWindow,
+}
+
+impl Request {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Activate => "activate",
+            Self::CloseWindow => "close-window",
+        }
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        [Self::Activate, Self::CloseWindow]
+            .into_iter()
+            .find(|r| r.as_str() == line.trim_end())
+    }
+}
+
+const REPLY_QUITTING: &str = "quitting";
+/// How long a new launch retries a busy or transient connect error.
+const BUSY_PATIENCE: Duration = Duration::from_secs(1);
+/// How long a new launch waits for a quitting instance to exit.
+const QUIT_PATIENCE: Duration = Duration::from_secs(10);
+const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Answer of the running instance to [`send`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    Accepted,
+    /// The instance is shutting down and ignored the request.
+    Quitting,
+}
+
+/// Marks the serving instance as quitting (see [`InstanceHandle::release`]).
+#[derive(Debug, Clone, Default)]
+pub struct InstanceHandle(Arc<AtomicBool>);
+
+impl InstanceHandle {
+    /// From now on, requests are answered with `quitting` and not delivered.
+    pub fn release(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_released(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Where the instance socket lives.
+#[derive(Debug, Clone)]
+pub struct InstanceKey {
+    #[cfg(unix)]
+    path: std::path::PathBuf,
+    #[cfg(windows)]
+    pipe: String,
+}
+
+impl InstanceKey {
+    /// Per-user key. Linux: `$XDG_RUNTIME_DIR/<app_id>.sock`, else
+    /// `<private_dir>/instance.sock`. macOS: always `<private_dir>/instance.sock`
+    /// (`$TMPDIR` differs between Finder and login-item launches). Windows: a
+    /// named pipe per user.
+    pub fn for_app(app_id: &str, private_dir: &Path) -> Self {
+        #[cfg(unix)]
+        {
+            let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+                .filter(|d| !d.is_empty() && cfg!(not(target_os = "macos")));
+            let path = match runtime_dir {
+                Some(dir) => Path::new(&dir).join(format!("{app_id}.sock")),
+                None => private_dir.join("instance.sock"),
+            };
+            Self { path }
+        }
+        #[cfg(windows)]
+        {
+            let _ = private_dir;
+            let user = std::env::var("USERNAME").unwrap_or_default();
+            Self {
+                pipe: format!("{app_id}-{user}.sock"),
+            }
+        }
+    }
+
+    /// Key private to a profile directory (tests, footprint runs).
+    pub fn in_profile(app_id: &str, dir: &Path) -> Self {
+        #[cfg(unix)]
+        {
+            let _ = app_id;
+            Self {
+                path: dir.join("instance.sock"),
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::hash::DefaultHasher::new();
+            dir.hash(&mut hasher);
+            Self {
+                pipe: format!("{app_id}-{:016x}.sock", hasher.finish()),
+            }
+        }
+    }
+
+    fn name(&self) -> io::Result<Name<'_>> {
+        #[cfg(unix)]
+        {
+            use interprocess::local_socket::GenericFilePath;
+            self.path.as_path().to_fs_name::<GenericFilePath>()
+        }
+        #[cfg(windows)]
+        {
+            use interprocess::local_socket::GenericNamespaced;
+            self.pipe.as_str().to_ns_name::<GenericNamespaced>()
+        }
+    }
+}
+
+/// Outcome of [`acquire`].
+#[derive(Debug)]
+pub enum Instance {
+    /// This process is the first instance.
+    Primary(PrimaryInstance),
+    /// Another instance is running and was asked to activate.
+    Secondary,
+}
+
+/// Owns the listening socket of the first instance.
+#[derive(Debug)]
+pub struct PrimaryInstance {
+    listener: Listener,
+}
+
+impl PrimaryInstance {
+    /// Accepts connections on a background thread and calls `on_request` for each
+    /// request. Each connection is read on its own thread, so a silent client
+    /// cannot block later requests.
+    pub fn serve(
+        self,
+        on_request: impl Fn(Request) + Send + Sync + 'static,
+    ) -> io::Result<InstanceHandle> {
+        let handle = InstanceHandle::default();
+        let released = handle.clone();
+        let on_request = Arc::new(on_request);
+        std::thread::Builder::new()
+            .name("single-instance".into())
+            .spawn(move || {
+                for conn in self.listener.incoming() {
+                    let conn = match conn {
+                        Ok(conn) => conn,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "single-instance accept failed");
+                            continue;
+                        }
+                    };
+                    let on_request = Arc::clone(&on_request);
+                    let released = released.clone();
+                    let reader = std::thread::Builder::new()
+                        .name("single-instance-conn".into())
+                        .spawn(move || handle_connection(conn, &released, &*on_request));
+                    if let Err(e) = reader {
+                        tracing::warn!(error = %e, "single-instance reader failed");
+                    }
+                }
+            })?;
+        Ok(handle)
+    }
+}
+
+/// Recv timeouts are unsupported on Windows named pipes; there reads just wait.
+fn set_timeout(conn: &Stream, timeout: Duration) {
+    let _ = interprocess::local_socket::traits::Stream::set_recv_timeout(conn, Some(timeout));
+}
+
+fn read_line(reader: &mut BufReader<Stream>) -> Option<String> {
+    let mut line = String::new();
+    reader.take(64).read_line(&mut line).ok()?;
+    Some(line)
+}
+
+fn handle_connection(conn: Stream, released: &InstanceHandle, on_request: &dyn Fn(Request)) {
+    set_timeout(&conn, Duration::from_secs(5));
+    let mut reader = BufReader::new(conn);
+    let Some(request) = read_line(&mut reader).as_deref().and_then(Request::parse) else {
+        tracing::debug!("ignored single-instance connection");
+        return;
+    };
+    let quitting = released.is_released();
+    let reply = if quitting { REPLY_QUITTING } else { "ok" };
+    let _ = reader.get_mut().write_all(format!("{reply}\n").as_bytes());
+    if !quitting {
+        on_request(request);
+    }
+}
+
+/// Sends `request` to the running instance. Fails if none is listening.
+pub fn send(key: &InstanceKey, request: Request) -> io::Result<Reply> {
+    let mut conn = Stream::connect(key.name()?)?;
+    conn.write_all(format!("{}\n", request.as_str()).as_bytes())?;
+    conn.flush()?;
+    set_timeout(&conn, REPLY_TIMEOUT);
+    // No answer (older instance, timeout) counts as accepted.
+    let reply = read_line(&mut BufReader::new(conn)).unwrap_or_default();
+    Ok(if reply.trim_end() == REPLY_QUITTING {
+        Reply::Quitting
+    } else {
+        Reply::Accepted
+    })
+}
+
+/// Becomes the first instance, or activates the running one.
+///
+/// A socket left behind by a crashed instance is detected (nobody accepts) and replaced.
+pub fn acquire(key: &InstanceKey) -> io::Result<Instance> {
+    let start = Instant::now();
+    loop {
+        match send(key, Request::Activate) {
+            Ok(Reply::Accepted) => return Ok(Instance::Secondary),
+            Ok(Reply::Quitting) if start.elapsed() > QUIT_PATIENCE => {
+                return Err(io::Error::other("running instance did not finish quitting"));
+            }
+            Err(e) if is_absent(&e) => break,
+            // Busy (e.g. all pipe instances in use) or transient.
+            Err(e) if start.elapsed() > BUSY_PATIENCE => return Err(e),
+            Ok(Reply::Quitting) | Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Nobody listens: replace a stale socket file, never a live listener's.
+    let listener = ListenerOptions::new()
+        .name(key.name()?)
+        .try_overwrite(true)
+        .create_sync()?;
+    Ok(Instance::Primary(PrimaryInstance { listener }))
+}
+
+/// No socket, or a socket nobody accepts on (left behind by a crash).
+fn is_absent(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn second_acquire_activates_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = InstanceKey::in_profile("tt-test", dir.path());
+        let Instance::Primary(primary) = acquire(&key).unwrap() else {
+            panic!("first acquire must be primary");
+        };
+        let (tx, rx) = mpsc::channel();
+        primary.serve(move |r| tx.send(r).unwrap()).unwrap();
+
+        assert!(matches!(acquire(&key).unwrap(), Instance::Secondary));
+        assert_eq!(send(&key, Request::CloseWindow).unwrap(), Reply::Accepted);
+        let timeout = Duration::from_secs(5);
+        assert_eq!(rx.recv_timeout(timeout).unwrap(), Request::Activate);
+        assert_eq!(rx.recv_timeout(timeout).unwrap(), Request::CloseWindow);
+    }
+
+    #[test]
+    fn quitting_instance_turns_requests_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = InstanceKey::in_profile("tt-test", dir.path());
+        let Instance::Primary(primary) = acquire(&key).unwrap() else {
+            panic!("first acquire must be primary");
+        };
+        let (tx, rx) = mpsc::channel();
+        let handle = primary.serve(move |r| tx.send(r).unwrap()).unwrap();
+
+        handle.release();
+        assert_eq!(send(&key, Request::Activate).unwrap(), Reply::Quitting);
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn silent_client_does_not_block_activation() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = InstanceKey::in_profile("tt-test", dir.path());
+        let Instance::Primary(primary) = acquire(&key).unwrap() else {
+            panic!("first acquire must be primary");
+        };
+        let (tx, rx) = mpsc::channel();
+        primary.serve(move |r| tx.send(r).unwrap()).unwrap();
+
+        let _silent = Stream::connect(key.name().unwrap()).unwrap();
+        send(&key, Request::Activate).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(Request::Activate)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn app_key_is_private_unless_runtime_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = InstanceKey::for_app("tt-test", dir.path());
+        let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|d| !d.is_empty() && cfg!(not(target_os = "macos")));
+        let expected = match runtime_dir {
+            Some(runtime) => Path::new(&runtime).join("tt-test.sock"),
+            None => dir.path().join("instance.sock"),
+        };
+        assert_eq!(key.path, expected);
+    }
+
+    #[test]
+    fn send_without_instance_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = InstanceKey::in_profile("tt-test", dir.path());
+        assert!(send(&key, Request::Activate).is_err());
+    }
+
+    #[test]
+    fn parses_requests() {
+        assert_eq!(Request::parse("activate\n"), Some(Request::Activate));
+        assert_eq!(Request::parse("close-window"), Some(Request::CloseWindow));
+        assert_eq!(Request::parse("quit"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_socket_does_not_block_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        // A bound-then-dropped std listener leaves its socket file behind, like a crash.
+        let path = dir.path().join("instance.sock");
+        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        assert!(path.exists());
+
+        let key = InstanceKey::in_profile("tt-test", dir.path());
+        assert!(matches!(acquire(&key).unwrap(), Instance::Primary(_)));
+    }
+}
