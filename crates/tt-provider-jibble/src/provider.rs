@@ -626,6 +626,11 @@ impl Provider for Jibble {
         mode == SyncMode::HourEntry
     }
 
+    /// Punches form one timeline; hour entries may overlap.
+    fn allows_overlap(&self, mode: SyncMode) -> bool {
+        mode != SyncMode::ClockInOut
+    }
+
     fn is_foreign_change(&self, remote: &RemoteEntry) -> bool {
         if remote.locked {
             return true;

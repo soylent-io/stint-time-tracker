@@ -920,3 +920,165 @@ fn running_entry_stays_above_the_history() {
     assert!(running_y < finished_y, "running entry first");
     assert!(ui.find("0:05:00").is_ok(), "elapsed time shown");
 }
+
+/// Commands other than window notices sent so far.
+fn no_commands(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> usize {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|c| !matches!(c, Command::WindowOpened | Command::WindowClosed))
+        .count()
+}
+
+/// The main window with one finished entry in the history.
+fn with_finished_entry(
+    app: &mut App,
+    capabilities: tt_core::provider::Capabilities,
+) -> (window::Id, tt_core::model::TimeEntry) {
+    app.settings.onboarding_done = true;
+    let id = open(app);
+    let now = app.now;
+    let mut done = tt_core::model::TimeEntry::started(now - jiff::SignedDuration::from_mins(90));
+    done.end = Some(now - jiff::SignedDuration::from_mins(60));
+    done.description = "finished one".into();
+    core_state(
+        app,
+        AppState {
+            history: std::sync::Arc::new(vec![done.clone()]),
+            capabilities,
+            provider_name: "Jibble".into(),
+            ..state(vec![])
+        },
+    );
+    (id, done)
+}
+
+#[test]
+fn delete_asks_first() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    click(&mut app, id, "Delete");
+    assert!(find(&app, id, "Delete finished one?"));
+    click(&mut app, id, "Cancel");
+    assert!(!find(&app, id, "Delete finished one?"));
+    assert_eq!(no_commands(&mut rx), 0, "cancel sends nothing");
+    click(&mut app, id, "Delete");
+    app.update(Message::ConfirmDelete(true));
+    assert_eq!(
+        next_command(&mut rx),
+        Command::Change(Change::Delete(done.id))
+    );
+    assert!(!find(&app, id, "Delete finished one?"));
+}
+
+#[test]
+fn edit_and_delete_are_disabled_when_the_provider_cannot() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let caps = tt_core::provider::Capabilities {
+        edit: false,
+        delete: false,
+        ..Default::default()
+    };
+    let (id, _) = with_finished_entry(&mut app, caps);
+    click(&mut app, id, "Edit");
+    click(&mut app, id, "Delete");
+    assert!(!find(&app, id, "Edit entry"), "no dialog");
+    assert!(!find(&app, id, "Delete finished one?"));
+    assert_eq!(no_commands(&mut rx), 0);
+}
+
+#[test]
+fn editing_the_running_start_updates_elapsed_time() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let id = open(&mut app);
+    let start = app.now - jiff::SignedDuration::from_mins(5);
+    let running = tt_core::model::TimeEntry::started(start);
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(running.clone()),
+            ..state(vec![])
+        },
+    );
+    click(&mut app, id, "Edit");
+    assert!(find(&app, id, "Edit entry"));
+    assert!(matches!(next_command(&mut rx), Command::PreviewEdit { .. }));
+    let earlier = ui::time_input::TimeInput::local(start - jiff::SignedDuration::from_mins(15));
+    app.update(Message::Edit(ui::edit_entry::Msg::Start(
+        ui::time_input::Msg::Date(earlier.date),
+    )));
+    app.update(Message::Edit(ui::edit_entry::Msg::Start(
+        ui::time_input::Msg::Time(earlier.time),
+    )));
+    let Command::PreviewEdit { entry, .. } =
+        std::iter::from_fn(|| rx.try_recv().ok()).last().unwrap()
+    else {
+        panic!("no preview")
+    };
+    app.update(Message::Core(worker::Event::EditPreview(
+        tt_core::edit::EditPreview {
+            id: running.id,
+            start: entry.start,
+            end: entry.end,
+            mode: None,
+            linked: vec![],
+            overlap: None,
+        },
+    )));
+    click(&mut app, id, "Save");
+    let Command::Change(Change::Edit { entry: saved, .. }) = next_command(&mut rx) else {
+        panic!("no edit")
+    };
+    assert_eq!((saved.start, saved.end), (entry.start, None));
+    assert!(!find(&app, id, "Edit entry"), "dialog closed");
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(saved.clone()),
+            ..state(vec![])
+        },
+    );
+    app.now = start + jiff::SignedDuration::from_mins(5);
+    let elapsed = tt_core::timer::format_elapsed(saved.start, app.now);
+    assert!(elapsed.starts_with("0:2"), "about 20 minutes: {elapsed}");
+    assert!(find(&app, id, &elapsed));
+}
+
+#[test]
+fn a_refused_edit_reopens_the_dialog() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    click(&mut app, id, "Edit");
+    let Command::PreviewEdit { entry, mode } = next_command(&mut rx) else {
+        panic!("no preview")
+    };
+    app.update(Message::Core(worker::Event::EditPreview(
+        tt_core::edit::EditPreview {
+            id: done.id,
+            start: entry.start,
+            end: entry.end,
+            mode,
+            linked: vec![],
+            overlap: None,
+        },
+    )));
+    click(&mut app, id, "Save");
+    assert!(matches!(
+        next_command(&mut rx),
+        Command::Change(Change::Edit { .. })
+    ));
+    assert!(!find(&app, id, "Edit entry"));
+    app.update(Message::Core(worker::Event::Notice(
+        "Other entries changed meanwhile; check the edit again.".into(),
+    )));
+    assert!(
+        find(&app, id, "Edit entry"),
+        "reopened with the user's values"
+    );
+    // An accepted edit (a new snapshot) does not come back.
+    click(&mut app, id, "Cancel");
+    assert!(!find(&app, id, "Edit entry"));
+}

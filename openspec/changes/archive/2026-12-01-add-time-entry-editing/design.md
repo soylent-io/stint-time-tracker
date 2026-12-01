@@ -31,6 +31,12 @@ Overlaps with other entries show a warning naming the overlapping entry, with "S
 ### Linked changes preview
 Before saving, the editor calls `edit_impact` (add-provider-framework). If it returns changes to other entries (e.g. Jibble entries sharing a switch punch, or an entry split by a new start), the dialog lists them ("Project A will end at 10:15 instead of 10:30") and saving applies all of them together. Such linked changes are not overlaps, so no overlap warning appears for them.
 
+### Implementation notes
+- The provider says which sync modes can overlap (`Provider::allows_overlap`, default yes; Jibble clock in/out no); core refuses an overlapping edit only there.
+- A preview (`PreviewEdit` → `EditPreview`) echoes the times and mode it was computed for, so the dialog uses only a matching one and Save waits for it. Save sends the linked changes the user saw; core refuses if its own plan now differs.
+- A sync-mode change keeps the remote id until the provider confirms the delete; a delete is sent in the mode the record was made in.
+- An edit joins a queued create/start/update not being sent (the store marks items in flight per account); otherwise it queues its own update.
+
 ### Running entry
 The dialog for the running entry hides the end field; changing its start re-validates against the previous entry like a start (change 6).
 

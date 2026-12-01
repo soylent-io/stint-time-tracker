@@ -3,7 +3,9 @@
 pub mod about;
 pub mod catch_up;
 pub mod connect;
+pub mod edit_entry;
 pub mod history;
+pub mod names;
 pub mod running_entry;
 pub mod settings;
 pub mod start_form;
@@ -52,6 +54,11 @@ impl TimeFormat {
         self.clock_in(t, &TimeZone::system())
     }
 
+    /// Like [`Self::clock`]; "now" for a running entry's end.
+    pub fn clock_or_now(self, t: Option<Timestamp>) -> String {
+        t.map_or_else(|| "now".to_owned(), |t| self.clock(t))
+    }
+
     /// `YYYY-MM-DD` and the time of `t` in the system time zone.
     pub fn date_time(self, t: Timestamp) -> String {
         let tz = TimeZone::system();
@@ -74,8 +81,28 @@ pub struct MainView<'a> {
     pub start_form: &'a start_form::StartForm,
     pub running_view: &'a running_entry::RunningView,
     pub history: &'a history::HistoryView,
+    pub edit: Option<&'a edit_entry::EditDialog>,
+    /// Label of the entry the delete question is about.
+    pub confirm_delete: Option<&'a str>,
     pub now: Timestamp,
     pub time: TimeFormat,
+}
+
+/// "Delete this entry?" with Delete and Cancel.
+fn confirm_delete(label: &str) -> Element<'_, Message> {
+    style::dialog(
+        column![
+            style::body(format!("Delete {label}?")),
+            style::small("It is removed here at once and at the provider when it syncs."),
+            row![
+                button(style::body("Delete")).on_press(Message::ConfirmDelete(true)),
+                button(style::body("Cancel")).on_press(Message::ConfirmDelete(false)),
+            ]
+            .spacing(STYLE.spacing),
+        ]
+        .spacing(STYLE.spacing),
+    )
+    .into()
 }
 
 /// A refused command or failure, with a Dismiss button.
@@ -105,6 +132,7 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
                 view.running_view,
                 entry,
                 view.now,
+                view.history.edit_blocked(),
                 Message::Running,
             ))
             .push(rule::horizontal(1));
@@ -131,20 +159,30 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
         )
         .padding(STYLE.padding);
 
-    if view.show_about {
-        stack![content, opaque(center(about::dialog()))].into()
-    } else if let Some(offer) = &view.core.catch_up {
-        stack![
-            content,
-            opaque(center(catch_up::dialog(
+    let dialog: Option<Element<'a, Message>> = if view.show_about {
+        Some(about::dialog())
+    } else if let Some(dialog) = view.edit {
+        Some(edit_entry::view(
+            dialog,
+            view.core,
+            view.now,
+            view.time,
+            Message::Edit,
+        ))
+    } else if let Some(label) = view.confirm_delete {
+        Some(confirm_delete(label))
+    } else {
+        view.core.catch_up.as_ref().map(|offer| {
+            catch_up::dialog(
                 offer,
                 view.catch_up_details,
                 view.include_unmatched,
-                view.time
-            )))
-        ]
-        .into()
-    } else {
-        content.into()
+                view.time,
+            )
+        })
+    };
+    match dialog {
+        Some(dialog) => stack![content, opaque(center(dialog))].into(),
+        None => content.into(),
     }
 }

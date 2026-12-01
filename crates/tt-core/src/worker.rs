@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::clock::{SharedClock, SystemClock};
+use crate::edit::{self, EditPreview, LinkedChange};
 use crate::history;
 use crate::local_only::{self, LocalItem};
 use crate::model::{
@@ -61,7 +62,16 @@ pub enum Change {
         id: EntryId,
         end: Timestamp,
     },
-    Edit(TimeEntry),
+    /// New values for an entry (validated); `mode` changes its sync mode at
+    /// the current provider. Linked changes the provider reports are applied
+    /// with it.
+    Edit {
+        entry: TimeEntry,
+        mode: Option<SyncMode>,
+        /// The linked changes the user saw; the edit is refused if the
+        /// provider now reports others.
+        linked: Vec<LinkedChange>,
+    },
     Delete(EntryId),
 }
 
@@ -132,6 +142,11 @@ pub enum Command {
     },
     /// Start a new entry now with an earlier entry's names and description.
     StartAgain(EntryId),
+    /// What saving this edit would do; answered with [`Event::EditPreview`].
+    PreviewEdit {
+        entry: TimeEntry,
+        mode: Option<SyncMode>,
+    },
     /// Retry a failed entry.
     RetryEntry(EntryId),
 }
@@ -265,6 +280,7 @@ pub enum Event {
     AccountFailed(String),
     /// A command was refused or failed; the message is for the user.
     Notice(String),
+    EditPreview(EditPreview),
     /// The worker handled [`Command::Quit`]; no more events follow.
     Stopped,
 }
@@ -452,6 +468,13 @@ struct EntryCache {
     recent: Recent,
     last_end: Option<Timestamp>,
     history: Arc<Vec<TimeEntry>>,
+}
+
+const ENTRY_GONE: &str = "The entry no longer exists.";
+
+/// The entry unless it was deleted.
+fn live_entry(store: &Store, id: EntryId) -> Result<TimeEntry, Box<dyn std::error::Error>> {
+    Ok(store.entry(id)?.filter(|e| !e.deleted).ok_or(ENTRY_GONE)?)
 }
 
 fn union(a: DateRange, b: DateRange) -> DateRange {
@@ -654,11 +677,26 @@ impl Worker {
             Command::CatchUp { include_unmatched } => self.catch_up(include_unmatched),
             Command::DismissCatchUp => self.catch_up = None,
             Command::Change(change) => self.change(change),
+            Command::PreviewEdit { entry, mode } => {
+                let preview = self.with_store(|s| {
+                    let before = s.entry(entry.id)?.filter(|e| !e.deleted);
+                    before
+                        .map(|before| {
+                            self.plan_edit(s, s.current_account()?, &before, &entry, mode)
+                        })
+                        .transpose()
+                });
+                match preview {
+                    Ok(Some(p)) => self.out.push_back(Event::EditPreview(p)),
+                    Ok(None) => self.notice(ENTRY_GONE),
+                    Err(e) => self.notice(e.to_string()),
+                }
+            }
             Command::Start { request, mode } => self.start(request, mode),
             Command::Stop { end } => self.stop(end),
             Command::StartAgain(id) => match self.with_store(|s| s.entry(id)) {
                 Ok(Some(e)) if !e.deleted => self.start(StartRequest::again(&e), None),
-                Ok(_) => self.notice("The entry no longer exists."),
+                Ok(_) => self.notice(ENTRY_GONE),
                 Err(e) => self.notice(e.to_string()),
             },
             Command::RetryEntry(id) => {
@@ -699,12 +737,7 @@ impl Worker {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let now = self.now();
         let start = request.start.unwrap_or(now);
-        let current_account = store
-            .current_account()?
-            .map(|id| store.account(id))
-            .transpose()?
-            .flatten();
-        let (provider, caps) = self.provider_capabilities(current_account.as_ref());
+        let (provider, caps) = self.provider_capabilities(store.current_account_record()?.as_ref());
         let running = store.running_entry()?;
         timer::check_start(
             &request,
@@ -723,6 +756,114 @@ impl Worker {
             mode,
             now,
         )?;
+        Ok(())
+    }
+
+    /// Linked changes the provider makes for this edit, and the first overlap
+    /// with an entry outside them.
+    fn plan_edit(
+        &self,
+        s: &Store,
+        account: Option<AccountId>,
+        before: &TimeEntry,
+        after: &TimeEntry,
+        mode: Option<SyncMode>,
+    ) -> Result<EditPreview, StoreError> {
+        let now = self.now();
+        let mut edited = after.clone();
+        edited.targets.clone_from(&before.targets);
+        if let (Some(t), Some(m)) = (account.and_then(|a| edited.target_mut(a)), mode) {
+            t.sync_mode = m;
+        }
+        // Neighbours touching the old or new times (a second of slack keeps
+        // entries that share a boundary).
+        let slack = jiff::SignedDuration::from_secs(1);
+        let ends = [before.end, after.end].map(|e| e.unwrap_or(now));
+        let around = s.entries_in(DateRange::new(
+            before.start.min(after.start) - slack,
+            ends[0].max(ends[1]) + slack,
+        ))?;
+        let live = self.live.as_ref().filter(|l| Some(l.account.id) == account);
+        let changes = live.map_or_else(Vec::new, |l| {
+            l.provider.edit_impact(before, &edited, &around)
+        });
+        let linked = changes
+            .iter()
+            .filter_map(|c| {
+                around
+                    .iter()
+                    .find(|e| e.id == c.id)
+                    .map(|e| LinkedChange::new(e, c))
+            })
+            .collect();
+        let others: Vec<TimeEntry> = around
+            .into_iter()
+            .filter(|e| !changes.iter().any(|c| c.id == e.id))
+            .collect();
+        let allowed = account
+            .and_then(|a| edited.target(a))
+            .zip(live)
+            .is_none_or(|(t, l)| l.provider.allows_overlap(t.sync_mode));
+        Ok(EditPreview {
+            id: after.id,
+            start: after.start,
+            end: after.end,
+            mode,
+            linked,
+            overlap: edit::find_overlap(&edited, &others, now, allowed),
+        })
+    }
+
+    fn try_edit(
+        &self,
+        store: &Store,
+        current: Option<&Current>,
+        after: TimeEntry,
+        mode: Option<SyncMode>,
+        confirmed: &[LinkedChange],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let now = self.now();
+        let before = live_entry(store, after.id)?;
+        let account = store.current_account_record()?;
+        let (provider, caps) = self.provider_capabilities(account.as_ref());
+        timer::check_edit(&before, &after, now, &caps, &provider)?;
+        if mode.is_some_and(|m| !caps.sync_modes.contains(&m)) {
+            return Err(format!("{provider} does not offer that sync mode.").into());
+        }
+        let plan = self.plan_edit(store, account.map(|a| a.id), &before, &after, mode)?;
+        if plan.overlap.as_ref().is_some_and(|o| !o.allowed) {
+            return Err(edit::overlap_refused(&provider).into());
+        }
+        // The same entries moved to the same times (labels may have changed).
+        let moves = |l: &[LinkedChange]| -> Vec<_> {
+            l.iter().map(|c| (c.id, c.start.1, c.end.1)).collect()
+        };
+        if moves(&plan.linked) != moves(confirmed) {
+            return Err("Other entries changed meanwhile; check the edit again.".into());
+        }
+        store.tx(|s| {
+            local::record_edit(s, current, after, mode, now)?;
+            for c in &plan.linked {
+                let Some(mut n) = s.entry(c.id)? else {
+                    continue;
+                };
+                (n.start, n.end) = (c.start.1, c.end.1);
+                local::record_edit(s, current, n, None, now)?;
+            }
+            Ok::<_, local::ChangeError>(())
+        })?;
+        Ok(())
+    }
+
+    fn try_delete(
+        &self,
+        store: &Store,
+        current: Option<&Current>,
+        id: EntryId,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (provider, caps) = self.provider_capabilities(store.current_account_record()?.as_ref());
+        timer::check_delete(&caps, &provider)?;
+        local::record_delete(store, current, id, self.now())?;
         Ok(())
     }
 
@@ -765,24 +906,30 @@ impl Worker {
         let result = {
             let store = self.store.lock().unwrap();
             Current::load(&store)
-                .map_err(local::ChangeError::from)
+                .map_err(Into::into)
                 .and_then(|current| {
                     let current = current.as_ref();
                     match change {
+                        Change::Edit {
+                            entry,
+                            mode,
+                            linked,
+                        } => self.try_edit(&store, current, entry, mode, &linked),
+                        Change::Delete(id) => self.try_delete(&store, current, id),
                         Change::New { entry, mode } => {
-                            local::record_new(&store, current, entry, mode).map(drop)
+                            local::record_new(&store, current, entry, mode)
+                                .map(drop)
+                                .map_err(Into::into)
                         }
                         Change::Stop { id, end } => {
-                            local::record_stop(&store, current, id, end, now).map(drop)
+                            local::record_stop(&store, current, id, end, now)
+                                .map(drop)
+                                .map_err(Into::into)
                         }
-                        Change::Edit(entry) => {
-                            local::record_edit(&store, current, entry, now).map(drop)
-                        }
-                        Change::Delete(id) => local::record_delete(&store, current, id, now),
                     }
                 })
         };
-        self.after_change(result.map_err(Into::into));
+        self.after_change(result);
     }
 
     fn add_account(

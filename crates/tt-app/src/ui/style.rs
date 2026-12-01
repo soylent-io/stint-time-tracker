@@ -57,6 +57,16 @@ pub fn title<'a>(s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::
     iced::widget::text(s).size(STYLE.title_size)
 }
 
+/// The frame of a dialog shown over the main window.
+pub fn dialog<'a, M: 'a>(
+    content: impl Into<iced::Element<'a, M>>,
+) -> iced::widget::Container<'a, M> {
+    iced::widget::container(content)
+        .padding(STYLE.padding)
+        .width(iced::Length::Shrink)
+        .style(iced::widget::container::bordered_box)
+}
+
 /// "1 change", "3 changes".
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {

@@ -396,6 +396,13 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether entries in `mode` may overlap at the provider (a punch
+    /// timeline cannot). An edit that overlaps another entry in a mode that
+    /// cannot is refused. Default: `true`.
+    fn allows_overlap(&self, _mode: SyncMode) -> bool {
+        true
+    }
+
     /// Sync mode for entries sent by catch-up sync. Default: the account default.
     fn backfill_sync_mode(&self, account_default: SyncMode) -> SyncMode {
         account_default

@@ -76,9 +76,17 @@ async fn send(
     item: &QueueItem,
     entry: &TimeEntry,
 ) -> Result<Call, ProviderError> {
-    let Some(target) = &keyed_target(item, entry) else {
+    let Some(mut target) = keyed_target(item, entry) else {
         return Ok(Call::Gone);
     };
+    // A delete removes the record in the mode it was made in (a sync-mode
+    // change queues it before the create in the new mode).
+    if item.op == Op::Delete
+        && let Some(old) = item.before.as_ref().and_then(|b| b.target(item.account_id))
+    {
+        target.sync_mode = old.sync_mode;
+    }
+    let target = &target;
     let has_remote = target.remote.is_some();
     let before = item.before.as_ref().unwrap_or(entry);
     let local_run = provider.runs_locally(target.sync_mode);
@@ -124,8 +132,11 @@ fn apply_success(store: &Store, item: &QueueItem, call: Call) -> Result<(), Stor
         }
         let more = s.has_ops(item.entry_id, item.account_id)?;
         if let Some(t) = entry.target_mut(item.account_id) {
-            if let Call::Ref(remote) = call {
-                t.remote = Some(remote);
+            match call {
+                Call::Ref(remote) => t.remote = Some(remote),
+                // Removed at the provider (a sync-mode change creates it again).
+                Call::Gone => t.remote = None,
+                Call::Local => {}
             }
             if !more && !matches!(t.state, SyncState::Outdated | SyncState::PendingDelete) {
                 t.state = SyncState::Synced;
@@ -138,6 +149,17 @@ fn apply_success(store: &Store, item: &QueueItem, call: Call) -> Result<(), Stor
 /// Pushes due operations of `account` until the queue has nothing due or a
 /// retryable/auth error stops the batch.
 pub async fn push(
+    store: &Arc<Mutex<Store>>,
+    provider: &dyn Provider,
+    account: AccountId,
+    clock: &dyn Clock,
+) -> Result<PushReport, StoreError> {
+    let report = push_due(store, provider, account, clock).await;
+    store.lock().unwrap().set_sending(account, &[]);
+    report
+}
+
+async fn push_due(
     store: &Arc<Mutex<Store>>,
     provider: &dyn Provider,
     account: AccountId,
@@ -163,6 +185,10 @@ pub async fn push(
                 Some(e) => switch_partner(&s, provider, &heads, &item, e, now)?,
                 None => None,
             };
+            // Edits made while these are sent queue their own update.
+            let mut sending = vec![item.id];
+            sending.extend(next.as_ref().map(|p| p.next.id));
+            s.set_sending(account, &sending);
             (item, entry, next)
         };
         // Queue rows go with their entry, so the entry exists.
@@ -496,6 +522,85 @@ mod tests {
         let report = env.push().await;
         assert!(matches!(report.stopped_on, Some(ProviderError::Auth(_))));
         assert_eq!(env.pending(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mode_change_keeps_the_entry_when_create_fails() {
+        let env = Env::new();
+        let e = env.start("a");
+        env.stop(&e);
+        env.push().await;
+        env.fake.clear_calls();
+        let saved = env.store.lock().unwrap().entry(e.id).unwrap().unwrap();
+        local::record_edit(
+            &env.store.lock().unwrap(),
+            Some(&env.current()),
+            saved.clone(),
+            Some(SyncMode::HourEntry),
+            env.clock.now(),
+        )
+        .unwrap();
+        env.fake.fail_next(
+            "create",
+            ProviderError::Rejected {
+                status: 400,
+                message: "no hours".into(),
+            },
+        );
+        env.push().await;
+        assert_eq!(env.fake.methods(), ["delete", "create"]);
+        assert_eq!(
+            env.fake.remote(),
+            std::collections::BTreeMap::new(),
+            "old record gone"
+        );
+        assert_eq!(
+            env.state(&e),
+            SyncState::Failed {
+                error: "no hours".into()
+            }
+        );
+        let kept = env.store.lock().unwrap().entry(e.id).unwrap().unwrap();
+        assert_eq!(
+            (kept.start, kept.end, kept.description.as_str()),
+            (saved.start, saved.end, "a")
+        );
+        // Retry creates it in the new mode.
+        env.store
+            .lock()
+            .unwrap()
+            .retry_entry(e.id, env.account)
+            .unwrap();
+        env.push().await;
+        assert_eq!(env.fake.methods().last(), Some(&"create"));
+        assert_eq!(env.state(&e), SyncState::Synced);
+        let t = env.store.lock().unwrap().entry(e.id).unwrap().unwrap();
+        assert_eq!(
+            t.target(env.account).unwrap().sync_mode,
+            SyncMode::HourEntry
+        );
+        assert_eq!(env.fake.remote().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delete_before_the_start_is_sent_removes_the_record() {
+        let env = Env::new();
+        let e = env.start("a");
+        local::record_delete(
+            &env.store.lock().unwrap(),
+            Some(&env.current()),
+            e.id,
+            env.clock.now(),
+        )
+        .unwrap();
+        env.push().await;
+        assert_eq!(env.fake.methods(), ["start", "delete"]);
+        assert_eq!(
+            env.fake.remote(),
+            std::collections::BTreeMap::new(),
+            "nothing orphaned"
+        );
+        assert_eq!(env.store.lock().unwrap().entry(e.id).unwrap(), None);
     }
 
     #[tokio::test(start_paused = true)]
