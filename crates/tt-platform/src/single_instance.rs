@@ -225,12 +225,14 @@ fn handle_connection(conn: Stream, released: &InstanceHandle, on_request: &dyn F
         tracing::debug!("ignored single-instance connection");
         return;
     };
+    // Deliver before replying: once a sender has its answer, its request is
+    // queued, so requests from one sender arrive in order.
     let quitting = released.is_released();
-    let reply = if quitting { REPLY_QUITTING } else { "ok" };
-    let _ = reader.get_mut().write_all(format!("{reply}\n").as_bytes());
     if !quitting {
         on_request(request);
     }
+    let reply = if quitting { REPLY_QUITTING } else { "ok" };
+    let _ = reader.get_mut().write_all(format!("{reply}\n").as_bytes());
 }
 
 /// Sends `request` to the running instance. Fails if none is listening, or with

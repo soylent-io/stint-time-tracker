@@ -563,6 +563,21 @@ async fn revoked_credentials_need_attention_and_pause_sync() {
     h.fake.clear_calls();
     h.idle(3600).await;
     assert!(!h.fake.methods().contains(&"start"), "syncing paused");
+    // A later check succeeds (window opened): still paused, still shown.
+    h.send(Command::WindowOpened);
+    h.idle(10).await;
+    assert!(h.fake.methods().contains(&"ping"), "{:?}", h.fake.methods());
+    assert!(
+        matches!(
+            h.state.connectivity,
+            Connectivity::ProviderError {
+                kind: ErrorKind::Auth,
+                ..
+            }
+        ),
+        "{:?}",
+        h.state.connectivity
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -807,6 +822,59 @@ fn job_coalesces_requests_while_running() {
     assert!(job.finish(), "requested meanwhile: run again");
     assert!(job.request());
     assert!(!job.finish());
+}
+
+/// A pull whose list was taken before a push landed must not undo the push.
+#[tokio::test(start_paused = true)]
+async fn stale_pull_does_not_undo_a_push() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.idle(1).await;
+    // A pull takes its (empty) snapshot and stalls...
+    let gate = Arc::new(tokio::sync::Notify::new());
+    h.fake.state.lock().unwrap().hold_list = Some(gate.clone());
+    h.send(Command::Refresh);
+    h.idle(1).await;
+    // ...while a new entry is created at the provider, then deleted locally.
+    let mut created = TimeEntry::started(h.clock.now() - chrono::Duration::hours(2));
+    created.end = Some(created.start + chrono::Duration::minutes(30));
+    created.description = "created".into();
+    let mut deleted = TimeEntry::started(h.clock.now() - chrono::Duration::hours(4));
+    deleted.end = Some(deleted.start + chrono::Duration::minutes(30));
+    deleted.description = "deleted".into();
+    for entry in [&created, &deleted] {
+        h.send(Command::Change(Change::New {
+            entry: entry.clone(),
+            mode: None,
+        }));
+    }
+    h.idle(1).await;
+    assert_eq!(h.fake.remote().len(), 2);
+    h.send(Command::Change(Change::Delete(deleted.id)));
+    h.idle(1).await;
+    assert_eq!(h.fake.remote().len(), 1);
+    // The stale snapshot (from before both) arrives.
+    h.fake.state.lock().unwrap().hold_list = None;
+    gate.notify_one();
+    h.idle(60).await;
+    let create_calls = h
+        .fake
+        .methods()
+        .into_iter()
+        .filter(|m| *m == "create")
+        .count();
+    assert_eq!(create_calls, 2, "{:?}", h.fake.methods());
+    assert_eq!(h.fake.remote().len(), 1);
+    let store = store_of(&h);
+    assert!(store.entry(deleted.id).unwrap().is_none());
+    let live: Vec<_> = store
+        .all_entries()
+        .unwrap()
+        .into_iter()
+        .filter(|e| !e.deleted)
+        .map(|e| e.description)
+        .collect();
+    assert_eq!(live, ["created"]);
 }
 
 #[tokio::test(start_paused = true)]
