@@ -3,6 +3,7 @@
 pub mod app;
 pub mod logging;
 pub mod theme;
+pub mod tray;
 pub mod ui;
 
 use std::process::ExitCode;
@@ -109,6 +110,8 @@ pub fn run() -> ExitCode {
                 },
                 instance: instance.clone(),
                 core: core.clone(),
+                tray: tray_factory(tx.clone()),
+                os: tt_core::os::Os::current(),
             });
             let events = os_events.lock().ok().and_then(|mut rx| rx.take());
             let task = Task::batch(
@@ -162,6 +165,20 @@ pub(crate) fn reconcile_start_at_login(enabled: bool) -> std::io::Result<autosta
         tracing::info!(?change, "login item reconciled with settings");
     }
     Ok(change)
+}
+
+/// The platform tray, with its events sent into the OS event channel.
+fn tray_factory(tx: futures::channel::mpsc::UnboundedSender<Message>) -> app::TrayFactory {
+    Box::new(move || {
+        let config = tt_platform::tray::Config {
+            id: ui::SHORT_NAME.to_owned(),
+            tooltip: ui::APP_NAME.to_owned(),
+            icon: tray::icon(tt_core::os::Os::current()),
+        };
+        tt_platform::tray::create(&config, move |event| {
+            let _ = tx.unbounded_send(Message::Tray(event));
+        })
+    })
 }
 
 #[cfg(target_os = "macos")]

@@ -384,3 +384,54 @@ fn recent_names_and_last_end() {
     );
     assert_eq!(store.last_end().unwrap(), Some(at(11, 30)));
 }
+
+#[test]
+fn recent_projects_are_distinct_combinations_newest_first() {
+    let store = Store::open_in_memory().unwrap();
+    let combo = |c: Option<&str>, p: Option<&str>, a: Option<&str>| RecentProject {
+        client: c.map(Into::into),
+        project: p.map(Into::into),
+        activity: a.map(Into::into),
+    };
+    let seeded = [
+        combo(Some("Acme"), Some("Website"), None),
+        combo(None, Some("Docs"), Some("Writing")),
+        combo(Some("Acme"), Some("Website"), None), // duplicate, newer
+        combo(Some("Acme"), Some("Website"), Some("Dev")),
+        combo(None, None, None), // no names: not a project
+        combo(Some("Globex"), Some("Shop"), None),
+        combo(None, None, Some("Meeting")),
+        combo(Some("Initech"), Some("TPS"), None),
+    ];
+    for (h, c) in (1..).zip(&seeded) {
+        let mut e = finished(at(h, 0), at(h, 30));
+        e.client.clone_from(&c.client);
+        e.project.clone_from(&c.project);
+        e.activity.clone_from(&c.activity);
+        store.save_entry(&e).unwrap();
+    }
+    let mut gone = finished(at(20, 0), at(20, 30));
+    gone.project = Some("Deleted".into());
+    gone.deleted = true;
+    store.save_entry(&gone).unwrap();
+
+    assert_eq!(
+        store.recent_projects(5).unwrap(),
+        [
+            seeded[7].clone(),
+            seeded[6].clone(),
+            seeded[5].clone(),
+            seeded[3].clone(),
+            seeded[2].clone(),
+        ]
+    );
+    assert_eq!(store.recent_projects(10).unwrap().len(), 6);
+    assert_eq!(
+        seeded[0].start_request(),
+        crate::timer::StartRequest {
+            client: Some("Acme".into()),
+            project: Some("Website".into()),
+            ..Default::default()
+        }
+    );
+}

@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 /// Non-secret user settings. Missing keys take their default; unknown keys are ignored.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Register the app with the OS login items.
@@ -16,6 +16,19 @@ pub struct Settings {
     pub theme: ThemePreference,
     /// The first-run welcome dialog was answered or closed.
     pub onboarding_done: bool,
+    /// macOS: no Dock icon while no window is open.
+    pub menu_bar_only: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            start_at_login: false,
+            theme: ThemePreference::default(),
+            onboarding_done: false,
+            menu_bar_only: true,
+        }
+    }
 }
 
 /// Window theme. Unknown values in the file fall back to [`ThemePreference::System`].
@@ -160,6 +173,12 @@ mod tests {
         let (_dir, store) = store();
         write_raw(&store, "");
         assert_eq!(store.load(), Settings::default());
+        assert!(
+            Settings::default().menu_bar_only,
+            "menu bar only is on by default"
+        );
+        write_raw(&store, "start_at_login = true\n");
+        assert!(store.load().menu_bar_only);
     }
 
     #[test]
@@ -176,6 +195,7 @@ mod tests {
             start_at_login: true,
             theme: ThemePreference::Dark,
             onboarding_done: true,
+            menu_bar_only: false,
         };
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
@@ -196,7 +216,7 @@ mod tests {
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert_eq!(
             text,
-            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\n"
+            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\n"
         );
     }
 

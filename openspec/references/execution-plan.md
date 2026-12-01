@@ -24,7 +24,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 16 | ⬜ | [add-kimai-provider](../changes/add-kimai-provider/proposal.md) | Kimai (free, self-hostable, unlimited users): token auth, catalog, timesheets, time-zone conversion | 8 |  |
 | 17 | ⬜ | [add-solidtime-provider](../changes/add-solidtime-provider/proposal.md) | solidtime (free, self-hostable, unlimited users): token auth, organization, catalog, time entries | 8 |  |
 | 18 | ⬜ | [verify-jibble-api](../changes/verify-jibble-api/proposal.md) | Live check of the Jibble API assumptions (spike, recorded fixtures, contract run, manual checks); enables hour entries and editor-based foreign changes if confirmed | 5 |  |
-| 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 | ↗ |
+| 9 | ✅ | [add-menu-bar](../changes/archive/2026-12-01-add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 | ↗ |
 | 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 | ↗ |
 | 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
 | 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |

@@ -48,3 +48,15 @@ Result: tiny-skia stays. Its binary is 3.6 MB smaller and its own memory with th
 | macOS 26.7 x86_64 | 4.9 MB | 52.4 MB | 52.4 MB | 0.00 % | RSS with no window: 52.4 MB vs ~50 MB. Shared system frameworks make up ~34 MB of it; the footprint is 18.5 MB. |
 | Windows 11 x64 | — | — | — | — | not measured yet |
 | Linux x86_64 | — | — | — | — | not measured yet |
+
+## Idle wakeups with the tray (add-menu-bar)
+
+macOS 26.7, release build, background launch, sampled with `top -l 2 -s 30 -stats pid,cpu,idlew` after 10 s:
+
+| Build | State | Idle wakeups / 30 s | CPU |
+|---|---|---|---|
+| Before the tray (e0891c7) | window open | 0 | 0.0 % |
+| With the tray | window open | 0 | 0.0 % |
+| With the tray | no window (menu bar only) | 0 | 0.0 % |
+
+The tray adds no timers: menu and click events arrive through event handlers and the menu changes only with core state. Windows (`powercfg /energy`) and Linux (`powertop`) are not measured yet.

@@ -11,6 +11,7 @@ license.workspace = true
 auto-launch.workspace = true
 interprocess.workspace = true
 keyring-core.workspace = true
+png = "0.18"
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -19,6 +20,10 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
 objc2-foundation = { version = "0.2", features = ["NSThread"] }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+# Re-exports muda as `tray_icon::menu`; no GTK (Linux uses ksni).
+tray-icon = { version = "0.27", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Same versions as interprocess, so nothing is built twice.
@@ -29,6 +34,8 @@ windows-native-keyring-store = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Pure-Rust D-Bus client (no libdbus); async-io so blocking calls never nest a tokio runtime.
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+# async-io, not tokio: zbus/tokio would switch every zbus user (keychain) to tokio.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 
 [dev-dependencies]
 tempfile.workspace = true

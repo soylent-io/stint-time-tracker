@@ -32,6 +32,8 @@ allow = [
   "MIT",
   "MPL-2.0",
   "Unicode-3.0",
+  # Public-domain dedication (ksni, the Linux tray).
+  "Unlicense",
   "Zlib",
 ]
 confidence-threshold = 0.9

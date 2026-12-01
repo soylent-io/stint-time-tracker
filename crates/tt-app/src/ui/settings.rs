@@ -15,6 +15,10 @@ use crate::app::{Message, Owner};
 
 pub struct SettingsView<'a> {
     pub settings: &'a Settings,
+    /// macOS: offer "Menu bar only".
+    pub menu_bar_only_setting: bool,
+    /// No tray icon: why, and how to get one.
+    pub tray_hint: Option<String>,
     pub start_at_login_error: Option<&'a str>,
     pub save_error: Option<&'a str>,
     pub core: &'a AppState,
@@ -50,6 +54,17 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center),
     ]
     .spacing(STYLE.spacing);
+    if view.menu_bar_only_setting {
+        col = col.push(
+            checkbox(view.settings.menu_bar_only)
+                .label("Menu bar only (no Dock icon while windows are closed)")
+                .on_toggle(Message::MenuBarOnlyToggled)
+                .text_size(STYLE.text_size),
+        );
+    }
+    if let Some(hint) = &view.tray_hint {
+        col = col.push(small(hint.clone()));
+    }
     if let Some(error) = view.save_error {
         col = col.push(small(format!("Could not save settings: {error}")));
     }

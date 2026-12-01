@@ -23,8 +23,15 @@ Threading and crate layout follow `openspec/references/architecture.md`. The ice
 - **Menu-bar-only mode on macOS.** `Info.plist` sets `LSUIElement=true`; at runtime the app switches `NSApplication` activation policy: `Accessory` when the mode is on and no window is open, `Regular` while the main window is open (so Cmd-Tab and the app menu work), back to `Accessory` on close. Setting off → always `Regular`.
 - **Window close keeps the app alive** whenever a tray exists; Quit is only in the tray menu (and Cmd-Q on macOS while the window is focused). Without a tray (Linux fallback), closing the window quits.
 - **Click behavior.** macOS: any click opens the menu (platform convention). Windows: left-click opens the main window, right-click opens the menu. Linux: `activate` (primary click) opens the window, context menu per host.
-- **Recent projects** = last 5 distinct (account, client, project, activity) combinations from the local store, newest first; selecting one starts tracking now with an empty description.
+- **Recent projects** = last 5 distinct (client, project, activity) combinations from the local store, newest first; selecting one starts tracking now with an empty description under the current account (names are matched to its catalog, as "Start again" does; the current account cannot change while an entry runs).
 - **Reserved items.** Pomodoro and "Check for updates" exist in the model with `visible=false` until their changes enable them, so later changes do not restructure the menu.
+
+## Implementation notes
+
+- Tray events reuse the app's existing OS-event channel (single-instance and macOS hooks), consumed by one `Task::stream` started at boot; no subscription or timer.
+- Icons are embedded PNGs decoded with `png` on all platforms (macOS template @2x, a 32 px colored icon for Windows and Linux) instead of a Windows `.ico`.
+- Launch: on macOS with "Menu bar only" on, no window opens at launch (only the menu bar icon); otherwise the main window opens as before. Without a tray the main window always opens.
+- "Start…" opens or focuses the main window with the start form; iced 0.14's `combo_box` exposes no focus operation, so the project field is not focused yet.
 
 ## Risks / Trade-offs
 

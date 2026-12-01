@@ -4,8 +4,12 @@ use iced::keyboard::{Key, Modifiers};
 
 use super::*;
 
+/// Linux rules (no Dock icon), so results are the same on every OS.
 fn deps(dir: &tempfile::TempDir) -> Deps {
-    Deps::new(SettingsStore::new(dir.path().join("settings.toml")))
+    Deps {
+        os: Os::Linux,
+        ..Deps::new(SettingsStore::new(dir.path().join("settings.toml")))
+    }
 }
 
 fn app() -> (App, tempfile::TempDir) {
@@ -48,7 +52,7 @@ fn boot_opens_window_and_reconciles_login_item() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
         App::boot(deps(&dir)).1,
-        [Effect::OpenWindow(WindowKind::Main)]
+        [Effect::CreateTray, Effect::OpenWindow(WindowKind::Main)]
     );
 
     let mut managed = deps(&dir);
@@ -57,6 +61,7 @@ fn boot_opens_window_and_reconciles_login_item() {
     assert_eq!(
         App::boot(managed).1,
         [
+            Effect::CreateTray,
             Effect::OpenWindow(WindowKind::Main),
             Effect::ApplyStartAtLogin(true)
         ]
@@ -892,3 +897,5 @@ fn stop_at_input_closes_when_the_running_entry_changes() {
     );
     assert!(app.running_view.stop_at.is_none());
 }
+
+mod tray;

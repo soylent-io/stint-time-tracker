@@ -8,6 +8,27 @@ use jiff::{SignedDuration, Timestamp};
 use crate::model::TimeEntry;
 use crate::provider::{Capabilities, RequiredField};
 
+/// A recently used client/project/activity combination (menu bar Start submenu).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RecentProject {
+    pub client: Option<String>,
+    pub project: Option<String>,
+    pub activity: Option<String>,
+}
+
+impl RecentProject {
+    /// Starts it now with an empty description.
+    pub fn start_request(&self) -> StartRequest {
+        StartRequest {
+            client: self.client.clone(),
+            project: self.project.clone(),
+            activity: self.activity.clone(),
+            description: String::new(),
+            start: None,
+        }
+    }
+}
+
 /// What a new entry should be: names are optional, `start` `None` = now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartRequest {
