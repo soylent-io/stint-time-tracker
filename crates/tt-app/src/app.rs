@@ -59,6 +59,10 @@ pub enum Message {
     Quit,
     QuitTimedOut,
     ShowAbout(bool),
+    StartForm(ui::start_form::Msg),
+    Running(ui::running_entry::Msg),
+    /// Once a second while an entry runs and the main window is open.
+    Tick,
     StartAtLoginToggled(bool),
     StartAtLoginApplied(Result<(), String>),
     OpenSettings,
@@ -235,6 +239,11 @@ pub struct App {
     local_kind: LocalItem,
     local_name: String,
     notice: Option<String>,
+    start_form: ui::start_form::StartForm,
+    running_view: ui::running_entry::RunningView,
+    /// Wall clock for the views (elapsed time, "now"); updated by ticks and
+    /// state snapshots.
+    pub(crate) now: jiff::Timestamp,
 }
 
 impl App {
@@ -267,6 +276,9 @@ impl App {
             local_kind: LocalItem::default(),
             local_name: String::new(),
             notice: None,
+            start_form: ui::start_form::StartForm::default(),
+            running_view: ui::running_entry::RunningView::default(),
+            now: jiff::Timestamp::now(),
         }
     }
 
@@ -340,6 +352,7 @@ impl App {
             Message::WindowOpened(kind, id) => {
                 self.windows.set(kind, WindowState::Open(id));
                 if kind == WindowKind::Main {
+                    self.now = jiff::Timestamp::now();
                     self.send(Command::WindowOpened);
                 }
                 let mut effects = self.detect_theme();
@@ -483,6 +496,27 @@ impl App {
                 self.include_unmatched = include;
                 vec![]
             }
+            Message::StartForm(msg) => {
+                self.now = jiff::Timestamp::now();
+                if let Some(command) = self.start_form.update(msg, &self.core_state, self.now) {
+                    self.send(command);
+                }
+                vec![]
+            }
+            Message::Running(msg) => {
+                self.now = jiff::Timestamp::now();
+                if let Some(command) =
+                    self.running_view
+                        .update(msg, self.core_state.running.as_ref(), self.now)
+                {
+                    self.send(command);
+                }
+                vec![]
+            }
+            Message::Tick => {
+                self.now = jiff::Timestamp::now();
+                vec![]
+            }
         }
     }
 
@@ -541,7 +575,14 @@ impl App {
                 vec![]
             }
             worker::Event::State(state) => {
+                let running = |s: &worker::AppState| s.running.as_ref().map(|e| e.id);
+                if running(&state) != running(&self.core_state) {
+                    // A half-entered end belonged to the previous entry.
+                    self.running_view.reset();
+                }
                 self.core_state = *state;
+                self.now = jiff::Timestamp::now();
+                self.start_form.refresh(&self.core_state);
                 if self.core_state.catch_up.is_none() {
                     self.catch_up_details = false;
                 }
@@ -763,7 +804,10 @@ impl App {
         let keys = Some(iced::keyboard::listen().filter_map(quit_shortcut));
         #[cfg(target_os = "macos")]
         let keys = None;
-        Subscription::batch([core].into_iter().chain(windows).chain(keys))
+        let main_open = matches!(self.windows.main, WindowState::Open(_));
+        let tick = (self.core_state.running.is_some() && main_open)
+            .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
+        Subscription::batch([core].into_iter().chain(windows).chain(keys).chain(tick))
     }
 
     pub fn view(&self, window: window::Id) -> Element<'_, Message> {
@@ -788,6 +832,9 @@ impl App {
                 catch_up_details: self.catch_up_details,
                 include_unmatched: self.include_unmatched,
                 notice: self.notice.as_deref(),
+                start_form: &self.start_form,
+                running_view: &self.running_view,
+                now: self.now,
             }),
         }
     }
@@ -803,7 +850,7 @@ impl App {
 
 fn window_settings(kind: WindowKind) -> window::Settings {
     let (size, min) = match kind {
-        WindowKind::Main => (Size::new(480.0, 360.0), Size::new(360.0, 280.0)),
+        WindowKind::Main => (Size::new(520.0, 560.0), Size::new(400.0, 420.0)),
         WindowKind::Settings => (Size::new(560.0, 600.0), Size::new(420.0, 360.0)),
         WindowKind::Welcome => (Size::new(520.0, 480.0), Size::new(400.0, 320.0)),
     };

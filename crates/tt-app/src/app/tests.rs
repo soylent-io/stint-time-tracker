@@ -819,3 +819,76 @@ fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
     // Only clock in/out until hour entry creation is confirmed: no mode selector.
     assert!(!find(&app, id, "Default sync mode"));
 }
+
+#[test]
+fn start_and_stop_from_the_main_window_reach_core() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let id = open(&mut app);
+    core_state(&mut app, state(vec![]));
+    click(&mut app, id, "Start");
+    assert!(matches!(
+        next_command(&mut rx),
+        Command::Start { mode: None, .. }
+    ));
+    let running = tt_core::model::TimeEntry::started(app.now - jiff::SignedDuration::from_mins(5));
+    let start = running.start;
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(running),
+            ..state(vec![])
+        },
+    );
+    app.now = start + jiff::SignedDuration::from_mins(5);
+    assert!(find(&app, id, "0:05:00"), "elapsed shown");
+    click(&mut app, id, "Stop");
+    assert_eq!(next_command(&mut rx), Command::Stop { end: None });
+}
+
+#[test]
+fn form_input_uses_the_current_time() {
+    let (mut app, _dir) = app();
+    // Nothing runs, so no ticks: `now` would otherwise stay at the last snapshot.
+    app.now = jiff::Timestamp::UNIX_EPOCH;
+    app.update(Message::StartForm(ui::start_form::Msg::Description(
+        "x".into(),
+    )));
+    assert!(app.now > jiff::Timestamp::UNIX_EPOCH);
+}
+
+#[test]
+fn stop_at_input_closes_when_the_running_entry_changes() {
+    let (mut app, _dir) = app();
+    let first = tt_core::model::TimeEntry::started(app.now - jiff::SignedDuration::from_mins(5));
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(first.clone()),
+            ..state(vec![])
+        },
+    );
+    app.update(Message::Running(ui::running_entry::Msg::StopAt(true)));
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(first),
+            pings: 1,
+            ..state(vec![])
+        },
+    );
+    assert!(
+        app.running_view.stop_at.is_some(),
+        "same entry keeps the input"
+    );
+    let second = tt_core::model::TimeEntry::started(app.now);
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(second),
+            ..state(vec![])
+        },
+    );
+    assert!(app.running_view.stop_at.is_none());
+}

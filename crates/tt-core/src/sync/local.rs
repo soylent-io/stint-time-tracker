@@ -120,6 +120,23 @@ pub fn record_new(
     })
 }
 
+/// Starts `entry`: a running entry is stopped at its start first (a switch),
+/// so the provider gets the stop before the start.
+pub fn record_start(
+    store: &Store,
+    current: Option<&Current>,
+    entry: TimeEntry,
+    mode: Option<SyncMode>,
+    now: Timestamp,
+) -> Result<TimeEntry> {
+    store.tx(|s| {
+        if let Some(running) = s.running_entry()? {
+            record_stop(s, current, running.id, entry.start, now)?;
+        }
+        record_new(s, current, entry, mode)
+    })
+}
+
 /// Ends the running entry at `end` and queues `stop`.
 pub fn record_stop(
     store: &Store,
@@ -308,6 +325,44 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ops(&store, a), [Op::Start, Op::Stop]);
+    }
+
+    #[test]
+    fn starting_while_running_switches_in_order() {
+        let (store, a, _) = setup();
+        let c = Catalog::default();
+        let first = record_new(
+            &store,
+            Some(&current(a, &c)),
+            TimeEntry::started(at(9, 0)),
+            None,
+        )
+        .unwrap();
+        let second = record_start(
+            &store,
+            Some(&current(a, &c)),
+            TimeEntry::started(at(10, 30)),
+            None,
+            at(10, 30),
+        )
+        .unwrap();
+        assert_eq!(
+            store.entry(first.id).unwrap().unwrap().end,
+            Some(at(10, 30))
+        );
+        assert_eq!(
+            store.running_entry().unwrap().map(|e| e.id),
+            Some(second.id)
+        );
+        let queue = store.queue(a).unwrap();
+        assert_eq!(
+            queue.iter().map(|q| (q.op, q.entry_id)).collect::<Vec<_>>(),
+            [
+                (Op::Start, first.id),
+                (Op::Stop, first.id),
+                (Op::Start, second.id)
+            ]
+        );
     }
 
     #[test]

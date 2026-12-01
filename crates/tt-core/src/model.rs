@@ -254,6 +254,11 @@ impl SyncTarget {
     }
 }
 
+/// Names match ignoring case and surrounding spaces.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
 /// A client in a provider's catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Client {
@@ -330,6 +335,16 @@ impl Catalog {
                 == sorted(&other.activities, |a| a.id.clone())
             && sorted(&self.break_types, |b| b.id.clone())
                 == sorted(&other.break_types, |b| b.id.clone())
+    }
+
+    /// The client with this name (ignoring case and surrounding spaces).
+    pub fn client_by_name(&self, name: &str) -> Option<&Client> {
+        self.clients.iter().find(|c| same_name(&c.name, name))
+    }
+
+    /// The project with this name (ignoring case and surrounding spaces).
+    pub fn project_by_name(&self, name: &str) -> Option<&Project> {
+        self.projects.iter().find(|p| same_name(&p.name, name))
     }
 
     pub fn client_name(&self, id: &str) -> Option<&str> {

@@ -317,6 +317,26 @@ pub trait Provider: Send + Sync {
     /// Ends the running entry at `entry.end`.
     async fn stop(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef>;
 
+    /// Whether [`Provider::switch`] sends a switch as one request. Only then
+    /// does core pair a queued stop with the start that follows it. Default:
+    /// `false`.
+    fn has_switch(&self) -> bool {
+        false
+    }
+
+    /// Ends `stopped` and starts `started` at the same instant as one request
+    /// (e.g. Jibble's single `In`). Called only when [`Provider::has_switch`]
+    /// is true. Must be idempotent like the calls it replaces.
+    async fn switch(
+        &self,
+        _stopped: &TimeEntry,
+        _stopped_target: &SyncTarget,
+        _started: &TimeEntry,
+        _started_target: &SyncTarget,
+    ) -> Result<(RemoteRef, RemoteRef)> {
+        Err(ProviderError::Unsupported("switch"))
+    }
+
     /// Creates a completed (or, for catch-up, running) entry.
     async fn create(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef>;
 

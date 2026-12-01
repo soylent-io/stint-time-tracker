@@ -406,17 +406,35 @@ impl Provider for Jibble {
 
     async fn start(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
         let id = Self::record_id(target, "in");
-        if self.switch == Switch::OutThenIn {
-            // Close a session that runs at Jibble (switch fallback); refused when none runs.
-            let out = Self::record_id(target, "switch-out");
-            match self.punch("Out", &out, entry.start, None, target).await {
-                Ok(()) | Err(ProviderError::Rejected { .. }) => {}
-                Err(e) => return Err(e),
-            }
-        }
         self.punch("In", &id, entry.start, Some(entry), target)
             .await?;
         Ok(RemoteRef::new(id))
+    }
+
+    /// `SingleIn` sends a switch as one `In`; with `OutThenIn` core sends the
+    /// stop and the start separately (`Out` + `In`).
+    fn has_switch(&self) -> bool {
+        self.switch == Switch::SingleIn
+    }
+
+    /// One `In` for the new entry ends the running one (Jibble's Switch
+    /// Activity).
+    async fn switch(
+        &self,
+        _stopped: &TimeEntry,
+        stopped_target: &SyncTarget,
+        started: &TimeEntry,
+        started_target: &SyncTarget,
+    ) -> Result<(RemoteRef, RemoteRef)> {
+        let stopped_remote = stopped_target
+            .remote
+            .clone()
+            .ok_or(ProviderError::Unsupported("switch before start"))?;
+        let started_remote = self.start(started, started_target).await?;
+        Ok((
+            stopped_remote.with(NEXT_IN, &started_remote.key),
+            started_remote,
+        ))
     }
 
     async fn stop(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {

@@ -260,31 +260,19 @@ async fn stop_sends_out_punch() {
 
 #[tokio::test]
 async fn switch_strategies() {
-    // Single In (default): one punch.
+    let running = {
+        let mut t = target(SyncMode::ClockInOut, "stop-op");
+        t.remote = Some(RemoteRef::new("in-a"));
+        t
+    };
+    let a = entry(at(2, 8, 0), Some(at(2, 9, 30)));
+    let b = entry(at(2, 9, 30), None);
+    // Single In (default): one punch, and A is ended by B's In.
     let (server, jibble) = setup().await;
     accept_writes(&server).await;
-    jibble
-        .start(
-            &entry(at(2, 9, 30), None),
-            &target(SyncMode::ClockInOut, "op"),
-        )
-        .await
-        .unwrap();
-    let types: Vec<_> = bodies(&server, "POST", "/v1/TimeEntries")
-        .await
-        .iter()
-        .map(|b| b["type"].clone())
-        .collect();
-    assert_eq!(types, ["In"]);
-    // Fallback: Out then In at the same time.
-    let (server, jibble) = setup().await;
-    accept_writes(&server).await;
-    let jibble = jibble.with_switch(Switch::OutThenIn);
-    jibble
-        .start(
-            &entry(at(2, 9, 30), None),
-            &target(SyncMode::ClockInOut, "op"),
-        )
+    assert!(jibble.has_switch());
+    let (ra, rb) = jibble
+        .switch(&a, &running, &b, &target(SyncMode::ClockInOut, "start-op"))
         .await
         .unwrap();
     let sent = bodies(&server, "POST", "/v1/TimeEntries").await;
@@ -292,13 +280,21 @@ async fn switch_strategies() {
         .iter()
         .map(|b| (b["type"].clone(), b["time"].clone()))
         .collect();
-    assert_eq!(
-        types,
-        [
-            (json!("Out"), json!("2026-11-02T09:30:00Z")),
-            (json!("In"), json!("2026-11-02T09:30:00Z"))
-        ]
-    );
+    assert_eq!(types, [(json!("In"), json!("2026-11-02T09:30:00Z"))]);
+    assert_eq!(ra.get(NEXT_IN), Some(rb.key.as_str()));
+    // Fallback: no native switch; core sends the stop (Out) and start (In).
+    let (_server, jibble) = setup().await;
+    let jibble = jibble.with_switch(Switch::OutThenIn);
+    assert!(!jibble.has_switch());
+    // A plain start (nothing running) is one In either way.
+    let (server, jibble) = setup().await;
+    accept_writes(&server).await;
+    jibble
+        .with_switch(Switch::OutThenIn)
+        .start(&b, &target(SyncMode::ClockInOut, "op"))
+        .await
+        .unwrap();
+    assert_eq!(bodies(&server, "POST", "/v1/TimeEntries").await.len(), 1);
 }
 
 #[tokio::test]

@@ -9,6 +9,8 @@ use crate::secrets::{MemorySecrets, SecretError};
 use crate::store::tests::at;
 use crate::sync::connectivity::ErrorKind;
 use crate::testing::FakeProvider;
+use crate::timer::StartRequest;
+use jiff::SignedDuration;
 
 struct Harness {
     events: Pin<Box<dyn Stream<Item = Event> + Send>>,
@@ -120,8 +122,14 @@ impl Harness {
         let Event::AccountSaved(id) = self.event().await else {
             panic!("account not saved")
         };
-        self.wait(|s| s.connectivity != Connectivity::Checking)
-            .await;
+        self.wait(|s| {
+            s.current == Some(id)
+                && !matches!(
+                    s.connectivity,
+                    Connectivity::Checking | Connectivity::LocalOnly
+                )
+        })
+        .await;
         id
     }
 
@@ -973,4 +981,236 @@ async fn pulls_regularly_while_an_entry_runs_with_window_closed() {
     h.idle(11 * 60).await;
     let pulls = h.fake.methods().iter().filter(|m| **m == "list").count();
     assert!(pulls >= 2, "{:?}", h.fake.methods());
+}
+
+// ---- start / stop (change 6) ----
+
+fn start_cmd(h: &Harness, request: StartRequest) {
+    h.send(Command::Start {
+        request,
+        mode: None,
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_with_defaults_runs_now_and_stop_ends_now() {
+    let mut h = Harness::new().await;
+    let now = h.clock.now();
+    start_cmd(&h, StartRequest::default());
+    let state = h.wait(|s| s.running.is_some()).await;
+    let running = state.running.clone().unwrap();
+    assert_eq!(running.start, now);
+    assert_eq!(
+        (
+            running.client.as_ref(),
+            running.project.as_ref(),
+            running.description.as_str()
+        ),
+        (None, None, "")
+    );
+    h.idle(90).await;
+    h.send(Command::Stop { end: None });
+    let state = h.wait(|s| s.running.is_none()).await;
+    assert_eq!(state.last_end, Some(now + SignedDuration::from_secs(90)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn switch_stops_running_at_new_start() {
+    let mut h = Harness::new().await;
+    start_cmd(
+        &h,
+        StartRequest {
+            project: Some("A".into()),
+            ..StartRequest::default()
+        },
+    );
+    h.wait(|s| s.running.is_some()).await;
+    h.idle(600).await;
+    let switch_at = h.clock.now();
+    start_cmd(
+        &h,
+        StartRequest {
+            project: Some("B".into()),
+            ..StartRequest::default()
+        },
+    );
+    let state = h
+        .wait(|s| {
+            s.running
+                .as_ref()
+                .is_some_and(|r| r.project.as_deref() == Some("B"))
+        })
+        .await;
+    assert_eq!(state.last_end, Some(switch_at));
+    assert_eq!(state.recent.projects, ["B", "A"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalid_starts_and_stops_are_refused_with_a_reason() {
+    let mut h = Harness::new().await;
+    let now = h.clock.now();
+    start_cmd(
+        &h,
+        StartRequest {
+            start: Some(now + SignedDuration::from_mins(5)),
+            ..StartRequest::default()
+        },
+    );
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains("future"), "{message}");
+    start_cmd(
+        &h,
+        StartRequest {
+            start: Some(now - SignedDuration::from_mins(30)),
+            ..StartRequest::default()
+        },
+    );
+    h.wait(|s| s.running.is_some()).await;
+    h.send(Command::Stop {
+        end: Some(now - SignedDuration::from_hours(1)),
+    });
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains("before the start"), "{message}");
+    // Stopping earlier than now is fine.
+    h.send(Command::Stop {
+        end: Some(now - SignedDuration::from_mins(10)),
+    });
+    let state = h.wait(|s| s.running.is_none()).await;
+    assert_eq!(state.last_end, Some(now - SignedDuration::from_mins(10)));
+    // A start before the previous end overlaps.
+    start_cmd(
+        &h,
+        StartRequest {
+            start: Some(now - SignedDuration::from_mins(20)),
+            ..StartRequest::default()
+        },
+    );
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains("overlaps"), "{message}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_again_refuses_a_deleted_entry() {
+    let mut h = Harness::new().await;
+    start_cmd(&h, StartRequest::default());
+    let first = h
+        .wait(|s| s.running.is_some())
+        .await
+        .running
+        .clone()
+        .unwrap();
+    h.send(Command::Stop { end: None });
+    h.wait(|s| s.running.is_none()).await;
+    h.send(Command::Change(Change::Delete(first.id)));
+    h.idle(60).await;
+    h.send(Command::StartAgain(first.id));
+    h.idle(60).await;
+    assert_eq!(h.state.running, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_again_copies_fields_and_starts_now() {
+    let mut h = Harness::new().await;
+    start_cmd(
+        &h,
+        StartRequest {
+            client: Some("Acme".into()),
+            project: Some("Web".into()),
+            activity: Some("Dev".into()),
+            description: "x".into(),
+            start: None,
+        },
+    );
+    let first = h
+        .wait(|s| s.running.is_some())
+        .await
+        .running
+        .clone()
+        .unwrap();
+    h.send(Command::Stop { end: None });
+    h.wait(|s| s.running.is_none()).await;
+    h.idle(60).await;
+    h.send(Command::StartAgain(first.id));
+    let again = h
+        .wait(|s| s.running.is_some())
+        .await
+        .running
+        .clone()
+        .unwrap();
+    assert_ne!(again.id, first.id);
+    assert_eq!(
+        (
+            again.client,
+            again.project,
+            again.activity,
+            again.description
+        ),
+        (
+            first.client,
+            first.project,
+            first.activity,
+            first.description
+        )
+    );
+    assert_eq!(again.start, h.clock.now());
+}
+
+#[tokio::test(start_paused = true)]
+async fn provider_capabilities_are_enforced_in_core() {
+    let fake = FakeProvider::new();
+    fake.state.lock().unwrap().capabilities = Capabilities {
+        activities: false,
+        backdated_start: false,
+        ..Capabilities::default()
+    };
+    let mut h = Harness::start(tempfile::tempdir().unwrap(), fake, Arc::default()).await;
+    h.add_account().await;
+    start_cmd(
+        &h,
+        StartRequest {
+            activity: Some("Dev".into()),
+            ..StartRequest::default()
+        },
+    );
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains("no activities"), "{message}");
+    start_cmd(
+        &h,
+        StartRequest {
+            start: Some(h.clock.now() - SignedDuration::from_hours(1)),
+            ..StartRequest::default()
+        },
+    );
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains("only starts entries now"), "{message}");
+    assert!(h.state.running.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_and_stop_reach_the_provider_in_order() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.fake.clear_calls();
+    start_cmd(&h, StartRequest::default());
+    h.wait(|s| s.running.is_some()).await;
+    h.send(Command::Stop { end: None });
+    h.wait(|s| s.running.is_none()).await;
+    h.idle(10).await;
+    let m: Vec<_> = h
+        .fake
+        .methods()
+        .into_iter()
+        .filter(|m| matches!(*m, "start" | "stop"))
+        .collect();
+    assert_eq!(m, ["start", "stop"]);
 }

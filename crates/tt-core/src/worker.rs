@@ -27,11 +27,12 @@ use crate::provider::{Capabilities, Credentials, DateRange, Provider, ProviderEr
 use crate::registry::{ProviderInfo, ProviderRegistry};
 use crate::secrets::SecretStore;
 use crate::settings::{Settings, SettingsStore};
-use crate::store::{Store, StoreError};
+use crate::store::{NameKind, Store, StoreError};
 use crate::sync::catchup::{self, CatchUpPlan};
 use crate::sync::connectivity::{Connectivity, ErrorKind, OFFLINE_CHECK_EVERY, Reaction, Tracker};
 use crate::sync::local::{self, Current};
 use crate::sync::{merge, push};
+use crate::timer::{self, StartRequest};
 
 /// Regular pull while a window is open or an entry runs.
 pub const PULL_EVERY: Duration = Duration::from_mins(5);
@@ -118,6 +119,17 @@ pub enum Command {
     /// "Not now".
     DismissCatchUp,
     Change(Change),
+    /// Start an entry; a running entry is stopped at the new start (a switch).
+    Start {
+        request: StartRequest,
+        mode: Option<SyncMode>,
+    },
+    /// Stop the running entry; `None` = now.
+    Stop {
+        end: Option<Timestamp>,
+    },
+    /// Start a new entry now with an earlier entry's names and description.
+    StartAgain(EntryId),
     /// Retry a failed entry.
     RetryEntry(EntryId),
 }
@@ -134,6 +146,9 @@ impl Command {
                 | Self::AddLocalItem { .. }
                 | Self::CatchUp { .. }
                 | Self::Change(_)
+                | Self::Start { .. }
+                | Self::Stop { .. }
+                | Self::StartAgain(_)
                 | Self::RetryEntry(_)
         )
     }
@@ -174,7 +189,22 @@ pub struct AppState {
     pub connectivity: Connectivity,
     pub catch_up: Option<CatchUpOffer>,
     pub running: Option<TimeEntry>,
+    /// End of the latest finished entry (overlap check in the start form).
+    pub last_end: Option<Timestamp>,
+    /// Recently used names, most recent first.
+    pub recent: Recent,
 }
+
+/// Up to [`RECENT`] recently used names per field, most recent first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Recent {
+    pub clients: Vec<String>,
+    pub projects: Vec<String>,
+    pub activities: Vec<String>,
+}
+
+/// How many recent names the selectors show first.
+pub const RECENT: usize = 5;
 
 impl Default for AppState {
     fn default() -> Self {
@@ -190,6 +220,8 @@ impl Default for AppState {
             connectivity: Connectivity::LocalOnly,
             catch_up: None,
             running: None,
+            last_end: None,
+            recent: Recent::default(),
         }
     }
 }
@@ -389,6 +421,8 @@ struct Worker {
     catalog: Arc<Catalog>,
     network: Option<if_watch::tokio::IfWatcher>,
     last_state: Option<AppState>,
+    /// Recent names and the last end, cached by the store's change count.
+    history: Mutex<Option<(u64, Recent, Option<Timestamp>)>>,
     stopped: bool,
 }
 
@@ -446,6 +480,7 @@ impl Worker {
             catalog: Arc::default(),
             network,
             last_state: None,
+            history: Mutex::default(),
             stopped: false,
         };
         match worker.with_store(Store::current_account) {
@@ -590,6 +625,13 @@ impl Worker {
             Command::CatchUp { include_unmatched } => self.catch_up(include_unmatched),
             Command::DismissCatchUp => self.catch_up = None,
             Command::Change(change) => self.change(change),
+            Command::Start { request, mode } => self.start(request, mode),
+            Command::Stop { end } => self.stop(end),
+            Command::StartAgain(id) => match self.with_store(|s| s.entry(id)) {
+                Ok(Some(e)) if !e.deleted => self.start(StartRequest::again(&e), None),
+                Ok(_) => self.notice("The entry no longer exists."),
+                Err(e) => self.notice(e.to_string()),
+            },
             Command::RetryEntry(id) => {
                 if let Some(account) = self.live.as_ref().map(|l| l.account.id) {
                     if let Err(e) = self.with_store(|s| s.retry_entry(id, account)) {
@@ -597,6 +639,94 @@ impl Worker {
                     }
                     self.spawn_push();
                 }
+            }
+        }
+    }
+
+    /// The current provider's name and what it supports (local-only: everything).
+    fn provider_capabilities(&self, account: Option<&Account>) -> (String, Capabilities) {
+        let Some(account) = account else {
+            return (local_only::DISPLAY_NAME.to_owned(), Capabilities::default());
+        };
+        let caps = self
+            .live
+            .as_ref()
+            .filter(|l| l.account.id == account.id)
+            .map_or_else(
+                || {
+                    ProviderInfo::find(&self.providers, &account.kind)
+                        .map_or_default(|p| p.capabilities.clone())
+                },
+                |l| l.provider.capabilities(),
+            );
+        (account.display_name.clone(), caps)
+    }
+
+    fn try_start(
+        &self,
+        store: &Store,
+        request: StartRequest,
+        mode: Option<SyncMode>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let now = self.now();
+        let start = request.start.unwrap_or(now);
+        let current_account = store
+            .current_account()?
+            .map(|id| store.account(id))
+            .transpose()?
+            .flatten();
+        let (provider, caps) = self.provider_capabilities(current_account.as_ref());
+        let running = store.running_entry()?;
+        timer::check_start(
+            &request,
+            start,
+            now,
+            running.map(|r| r.start),
+            store.last_end()?,
+            &caps,
+            &provider,
+        )?;
+        let current = Current::load(store)?;
+        local::record_start(
+            store,
+            current.as_ref(),
+            request.into_entry(start, now),
+            mode,
+            now,
+        )?;
+        Ok(())
+    }
+
+    fn try_stop(
+        &self,
+        store: &Store,
+        end: Option<Timestamp>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let now = self.now();
+        let end = end.unwrap_or(now);
+        let running = store.running_entry()?.ok_or("Nothing is running.")?;
+        timer::validate_stop(running.start, end, now)?;
+        local::record_stop(store, Current::load(store)?.as_ref(), running.id, end, now)?;
+        Ok(())
+    }
+
+    fn start(&mut self, request: StartRequest, mode: Option<SyncMode>) {
+        let result = self.try_start(&self.store.lock().unwrap(), request, mode);
+        self.after_change(result);
+    }
+
+    fn stop(&mut self, end: Option<Timestamp>) {
+        let result = self.try_stop(&self.store.lock().unwrap(), end);
+        self.after_change(result);
+    }
+
+    /// Pushes after a saved change, or tells the user why it was refused.
+    fn after_change(&mut self, result: Result<(), Box<dyn std::error::Error>>) {
+        match result {
+            Ok(()) => self.spawn_push(),
+            Err(e) => {
+                tracing::warn!(error = %e, "local change refused");
+                self.notice(e.to_string());
             }
         }
     }
@@ -623,13 +753,7 @@ impl Worker {
                     }
                 })
         };
-        match result {
-            Ok(()) => self.spawn_push(),
-            Err(e) => {
-                tracing::warn!(error = %e, "local change refused");
-                self.notice(e.to_string());
-            }
-        }
+        self.after_change(result.map_err(Into::into));
     }
 
     fn add_account(
@@ -1227,37 +1351,35 @@ impl Worker {
                 account,
             })
             .collect();
-        let (provider_name, capabilities, connectivity) = match accounts.iter().find(|a| a.current)
-        {
-            None => (
-                local_only::DISPLAY_NAME.to_owned(),
-                Capabilities::default(),
-                Connectivity::LocalOnly,
-            ),
-            Some(view) => {
-                let account = &view.account;
-                let capabilities = self.live.as_ref().map_or_else(
-                    || {
-                        ProviderInfo::find(&self.providers, &account.kind)
-                            .map_or_default(|p| p.capabilities.clone())
-                    },
-                    |l| l.provider.capabilities(),
-                );
-                let connectivity = match &account.needs_attention {
-                    // Syncing stays paused until new credentials, even if a
-                    // later check succeeds.
-                    Some(reason) if !self.tracker.is_offline() => Connectivity::ProviderError {
-                        kind: ErrorKind::Auth,
-                        provider: account.display_name.clone(),
-                        message: reason.clone(),
-                    },
-                    _ => self
-                        .tracker
-                        .status(&account.display_name, s.waiting_count(account.id)?),
-                };
-                (account.display_name.clone(), capabilities, connectivity)
-            }
+        let current_account = accounts.iter().find(|a| a.current).map(|v| &v.account);
+        let (provider_name, capabilities) = self.provider_capabilities(current_account);
+        let connectivity = match current_account {
+            None => Connectivity::LocalOnly,
+            // Syncing stays paused until new credentials, even if a later
+            // check succeeds.
+            Some(account) => match &account.needs_attention {
+                Some(reason) if !self.tracker.is_offline() => Connectivity::ProviderError {
+                    kind: ErrorKind::Auth,
+                    provider: account.display_name.clone(),
+                    message: reason.clone(),
+                },
+                _ => self
+                    .tracker
+                    .status(&account.display_name, s.waiting_count(account.id)?),
+            },
         };
+        // Recent names and the last end change only when entries are written.
+        let changes = s.total_changes();
+        let mut history = self.history.lock().unwrap();
+        if history.as_ref().is_none_or(|(at, _, _)| *at != changes) {
+            let recent = Recent {
+                clients: s.recent_names(NameKind::Client, RECENT)?,
+                projects: s.recent_names(NameKind::Project, RECENT)?,
+                activities: s.recent_names(NameKind::Activity, RECENT)?,
+            };
+            *history = Some((changes, recent, s.last_end()?));
+        }
+        let (_, recent, last_end) = history.clone().unwrap_or_default();
         Ok(AppState {
             pings: self.pings,
             store_error: self.store_error.clone(),
@@ -1269,6 +1391,8 @@ impl Worker {
             connectivity,
             catch_up: self.catch_up.clone(),
             running: s.running_entry()?,
+            last_end,
+            recent,
             accounts,
         })
     }
