@@ -1,0 +1,128 @@
+//! "Sync N entries to <provider>?" question with a Details view.
+
+use chrono::Local;
+use iced::widget::{button, checkbox, column, container, row, text};
+use iced::{Element, Length};
+use tt_core::worker::CatchUpOffer;
+
+use super::style::STYLE;
+use crate::app::Message;
+
+pub fn question(offer: &CatchUpOffer) -> String {
+    let entries = super::style::plural(offer.plan.total(), "entry", "entries");
+    format!("Sync {entries} to {}?", offer.provider)
+}
+
+pub fn dialog(
+    offer: &CatchUpOffer,
+    details: bool,
+    include_unmatched: bool,
+) -> Element<'_, Message> {
+    let size = STYLE.text_size;
+    let small = STYLE.small_text_size;
+    let mut col = column![text(question(offer)).size(size)].spacing(STYLE.spacing);
+    if details {
+        let plan = &offer.plan;
+        col = col.push(
+            text(format!(
+                "New: {} · Updated: {} · Deleted: {}",
+                plan.new.len(),
+                plan.outdated.len(),
+                plan.pending_delete.len()
+            ))
+            .size(small),
+        );
+        if !plan.unmatched.is_empty() {
+            col = col.push(
+                text(format!(
+                    "{} new entries use names {} does not have:",
+                    plan.unmatched.len(),
+                    offer.provider
+                ))
+                .size(small),
+            );
+            for u in plan.unmatched.iter().take(20) {
+                col = col.push(
+                    text(format!(
+                        "{} — {}",
+                        u.start.with_timezone(&Local).format("%Y-%m-%d %H:%M"),
+                        u.names.join(", ")
+                    ))
+                    .size(small),
+                );
+            }
+            if plan.unmatched.len() > 20 {
+                col =
+                    col.push(text(format!("… and {} more", plan.unmatched.len() - 20)).size(small));
+            }
+            col = col.push(
+                checkbox(include_unmatched)
+                    .label("Include entries with unmatched names (sent without those fields)")
+                    .on_toggle(Message::IncludeUnmatched)
+                    .text_size(small),
+            );
+        }
+    }
+    let mut buttons = row![
+        button(text("Sync").size(size)).on_press(Message::CatchUp),
+        button(text("Not now").size(size)).on_press(Message::DismissCatchUp),
+    ]
+    .spacing(STYLE.spacing);
+    if !details {
+        buttons =
+            buttons.push(button(text("Details").size(size)).on_press(Message::CatchUpDetails));
+    }
+    container(col.push(buttons))
+        .padding(STYLE.padding)
+        .width(Length::Shrink)
+        .style(container::bordered_box)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use tt_core::model::{AccountId, EntryId};
+    use tt_core::sync::catchup::{CatchUpPlan, Unmatched};
+
+    use super::*;
+
+    fn offer() -> CatchUpOffer {
+        CatchUpOffer {
+            provider: "Jibble".into(),
+            plan: CatchUpPlan {
+                account: AccountId::new(),
+                new: (0..3).map(|_| EntryId::new()).collect(),
+                outdated: vec![EntryId::new(), EntryId::new()],
+                pending_delete: vec![EntryId::new()],
+                unmatched: vec![Unmatched {
+                    entry: EntryId::new(),
+                    start: chrono::Utc::now(),
+                    names: vec!["Project \"X\"".into()],
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn question_counts_everything() {
+        assert_eq!(question(&offer()), "Sync 6 entries to Jibble?");
+    }
+
+    #[test]
+    fn details_show_counts_and_unmatched() {
+        let offer = offer();
+        let mut ui = iced_test::simulator(dialog(&offer, false, true));
+        ui.click("Details").unwrap();
+        assert!(matches!(
+            ui.into_messages().collect::<Vec<_>>().as_slice(),
+            [Message::CatchUpDetails]
+        ));
+        let mut ui = iced_test::simulator(dialog(&offer, true, true));
+        assert!(ui.find("New: 3 · Updated: 2 · Deleted: 1").is_ok());
+        ui.click("Sync").unwrap();
+        assert!(matches!(
+            ui.into_messages().collect::<Vec<_>>().as_slice(),
+            [Message::CatchUp]
+        ));
+    }
+}

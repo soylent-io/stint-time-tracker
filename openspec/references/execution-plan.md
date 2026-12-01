@@ -16,7 +16,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 1 | ✅ | [add-app-foundation](../changes/archive/2026-12-01-add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint targets | — |  |
 | 2 | ✅ | [add-ci-pipeline](../changes/archive/2026-12-01-add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 | ↗ |
 | 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 | ↗ |
-| 4 | ⬜ | [add-provider-framework](../changes/add-provider-framework/proposal.md) | Provider trait, accounts, onboarding, keychain secrets, local store, per-provider sync, offline queue, connection status | 1 |  |
+| 4 | ✅ | [add-provider-framework](../changes/archive/2026-12-01-add-provider-framework/proposal.md) | Provider trait, accounts, onboarding, keychain secrets, local store, per-provider sync, offline queue, connection status | 1 |  |
 | 5 | ⬜ | [add-jibble-provider](../changes/add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 || ↗ |
 | 6 | ⬜ | [add-time-tracking](../changes/add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |  |
 | 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |

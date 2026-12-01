@@ -61,6 +61,11 @@ impl AppDirs {
         self.config_dir.join("settings.toml")
     }
 
+    /// The local SQLite store.
+    pub fn database_file(&self) -> PathBuf {
+        self.data_dir.join("stint.db")
+    }
+
     pub fn log_dir(&self) -> PathBuf {
         self.data_dir.join("logs")
     }

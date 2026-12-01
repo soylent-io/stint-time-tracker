@@ -10,9 +10,11 @@ license.workspace = true
 [dependencies]
 auto-launch.workspace = true
 interprocess.workspace = true
+keyring-core.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # Same versions as winit 0.30, so nothing is built twice.
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
@@ -22,6 +24,11 @@ objc2-foundation = { version = "0.2", features = ["NSThread"] }
 # Same versions as interprocess, so nothing is built twice.
 widestring = "1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }
+windows-native-keyring-store = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Pure-Rust D-Bus client (no libdbus); async-io so blocking calls never nest a tokio runtime.
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -1,0 +1,243 @@
+//! Settings window: general settings and accounts.
+
+use iced::widget::{
+    Row, button, checkbox, column, container, pick_list, row, rule, scrollable, text_input,
+};
+use iced::{Alignment, Element, Length};
+use tt_core::local_only::{self, LocalItem};
+use tt_core::model::AccountId;
+use tt_core::settings::{Settings, ThemePreference};
+use tt_core::worker::{AccountView, AppState};
+
+use super::connect::{self, Flow};
+use super::style::{STYLE, body, small, title};
+use crate::app::{Message, Owner};
+
+pub struct SettingsView<'a> {
+    pub settings: &'a Settings,
+    pub start_at_login_error: Option<&'a str>,
+    pub save_error: Option<&'a str>,
+    pub core: &'a AppState,
+    /// "Add account" / re-enter credentials flow, when open.
+    pub flow: Option<&'a Flow>,
+    pub confirm_remove: Option<AccountId>,
+    pub local_kind: LocalItem,
+    pub local_name: &'a str,
+    pub notice: Option<&'a str>,
+}
+
+fn settings_connect(msg: connect::Msg) -> Message {
+    Message::Connect(Owner::Settings, msg)
+}
+
+fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
+    let mut col = column![
+        title("General"),
+        checkbox(view.settings.start_at_login)
+            .label("Start at login")
+            .on_toggle(Message::StartAtLoginToggled)
+            .text_size(STYLE.text_size),
+        row![
+            body("Theme"),
+            pick_list(
+                ThemePreference::ALL,
+                Some(view.settings.theme),
+                Message::ThemeChanged
+            )
+            .text_size(STYLE.text_size),
+        ]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(STYLE.spacing);
+    if let Some(error) = view.save_error {
+        col = col.push(small(format!("Could not save settings: {error}")));
+    }
+    if let Some(error) = view.start_at_login_error {
+        col = col.push(small(format!("Could not update login items: {error}")));
+    }
+    col.into()
+}
+
+/// Remove confirmation text: names lost changes before anything is deleted.
+pub fn remove_question(account: &AccountView) -> String {
+    let name = &account.account.display_name;
+    match account.pending {
+        0 => format!("Remove {name}? Entries stay on this computer."),
+        1 => {
+            format!("Remove {name}? 1 unsynced change will be lost. Entries stay on this computer.")
+        }
+        n => format!(
+            "Remove {name}? {n} unsynced changes will be lost. Entries stay on this computer."
+        ),
+    }
+}
+
+fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, Message> {
+    let identity = &a.account.identity;
+    let mut heading = format!(
+        "{} — {} · {}",
+        a.account.display_name, identity.person, identity.organization
+    );
+    if a.current {
+        heading.push_str(" (current)");
+    }
+    let mut col = column![body(heading)].spacing(4);
+    if let Some(reason) = &a.account.needs_attention {
+        col = col.push(
+            row![
+                small(format!("⚠ Needs attention: {reason}")),
+                button(small("Enter new credentials")).on_press(Message::Reconnect(a.account.id)),
+            ]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center),
+        );
+    }
+    let modes = view
+        .core
+        .providers
+        .iter()
+        .find(|p| p.kind == a.account.kind)
+        .map_or_default(|p| p.capabilities.sync_modes.clone());
+    if modes.len() > 1 {
+        let id = a.account.id;
+        col = col.push(
+            row![
+                small("Default sync mode"),
+                pick_list(modes, Some(a.account.default_sync_mode), move |m| {
+                    Message::DefaultSyncMode(id, m)
+                })
+                .text_size(STYLE.small_text_size),
+            ]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center),
+        );
+    }
+    if view.confirm_remove == Some(a.account.id) {
+        col = col.push(
+            row![
+                small(remove_question(a)),
+                button(small("Remove"))
+                    .style(button::danger)
+                    .on_press(Message::ConfirmRemove(a.account.id)),
+                button(small("Cancel")).on_press(Message::AskRemove(None)),
+            ]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center),
+        );
+    } else {
+        let mut buttons = row![].spacing(STYLE.spacing);
+        if a.current {
+            buttons = buttons
+                .push(button(small("Refresh catalog")).on_press(Message::RefreshCatalog))
+                .push(button(small("Sync entries…")).on_press(Message::SyncEntries));
+        } else {
+            buttons = buttons.push(
+                button(small("Make current")).on_press(Message::MakeCurrent(Some(a.account.id))),
+            );
+        }
+        buttons =
+            buttons.push(button(small("Remove")).on_press(Message::AskRemove(Some(a.account.id))));
+        col = col.push(buttons);
+    }
+    col.into()
+}
+
+fn local_catalog<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
+    let c = &view.core.catalog;
+    let names = |items: Vec<&'a str>| {
+        if items.is_empty() {
+            "none".to_owned()
+        } else {
+            items.join(", ")
+        }
+    };
+    column![
+        body("Local clients, projects and activities"),
+        small(format!(
+            "Clients: {}",
+            names(c.clients.iter().map(|x| x.name.as_str()).collect())
+        )),
+        small(format!(
+            "Projects: {}",
+            names(c.projects.iter().map(|x| x.name.as_str()).collect())
+        )),
+        small(format!(
+            "Activities: {}",
+            names(c.activities.iter().map(|x| x.name.as_str()).collect())
+        )),
+        row![
+            pick_list(
+                LocalItem::ALL,
+                Some(view.local_kind),
+                Message::LocalKindChanged
+            )
+            .text_size(STYLE.small_text_size),
+            text_input("Name", view.local_name)
+                .size(STYLE.small_text_size)
+                .on_input(Message::LocalNameChanged)
+                .on_submit(Message::AddLocalItem),
+            button(small("Add")).on_press_maybe(
+                (!view.local_name.trim().is_empty()).then_some(Message::AddLocalItem)
+            ),
+        ]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(4)
+    .into()
+}
+
+fn accounts<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
+    let core = view.core;
+    let mut col = column![title("Accounts")].spacing(STYLE.spacing);
+    let local_current = core.current.is_none();
+    let mut local = row![body(if local_current {
+        format!("{} (current)", local_only::DISPLAY_NAME)
+    } else {
+        local_only::DISPLAY_NAME.to_owned()
+    })]
+    .spacing(STYLE.spacing)
+    .align_y(Alignment::Center);
+    if !local_current {
+        local = local.push(button(small("Make current")).on_press(Message::MakeCurrent(None)));
+    }
+    col = col.push(local);
+    if local_current {
+        col = col.push(local_catalog(view));
+    }
+    for a in &core.accounts {
+        col = col.push(rule::horizontal(1)).push(account_row(view, a));
+    }
+    col = col.push(rule::horizontal(1));
+    match view.flow {
+        Some(flow) if flow.step == connect::Step::Choose => {
+            col = col
+                .push(body("Add account"))
+                .push(
+                    Row::with_children(connect::choices(&core.providers, settings_connect))
+                        .spacing(STYLE.spacing),
+                )
+                .push(button(small("Cancel")).on_press(Message::CancelConnect));
+        }
+        Some(flow) => {
+            col = col
+                .push(connect::view(flow, &core.providers, settings_connect))
+                .push(button(small("Cancel")).on_press(Message::CancelConnect));
+        }
+        None if core.providers.is_empty() => {
+            col = col.push(small("No online providers are available in this version."));
+        }
+        None => col = col.push(button(body("Add account")).on_press(Message::AddAccount)),
+    }
+    col.into()
+}
+
+pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
+    let mut col =
+        column![general(view), rule::horizontal(1), accounts(view)].spacing(STYLE.spacing * 2.0);
+    if let Some(notice) = view.notice {
+        col = col.push(super::notice_row(notice));
+    }
+    container(scrollable(col.padding(STYLE.padding)).height(Length::Fill)).into()
+}

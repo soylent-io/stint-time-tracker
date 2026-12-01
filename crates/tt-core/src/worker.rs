@@ -1,13 +1,67 @@
-//! Core worker: a long-lived stream that owns background work.
+//! Core worker: a long-lived stream that owns the store, the current provider
+//! and all background sync work.
 //!
-//! The UI receives [`Event::Ready`] with a command sender, then sends [`Command`]s
-//! and receives [`Event`]s. Commands are handled in order, so everything sent
-//! before [`Command::Quit`] has finished when [`Event::Stopped`] arrives.
+//! The UI receives [`Event::Ready`] with a command sender, then sends
+//! [`Command`]s and receives [`Event`]s, mostly [`Event::State`] snapshots.
+//! Commands write the local store first and return; provider calls run as
+//! spawned jobs whose results come back to the worker, so the UI never waits on
+//! the network. Commands are handled in order, so everything sent before
+//! [`Command::Quit`] has finished when [`Event::Stopped`] arrives.
 
-use futures::Stream;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use futures::{Stream, StreamExt};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
+use crate::clock::{SharedClock, SystemClock};
+use crate::local_only::{self, LocalItem};
+use crate::model::{
+    Account, AccountId, Catalog, EntryId, Identity, ProviderKind, SyncMode, TimeEntry,
+};
+use crate::provider::{Capabilities, Credentials, DateRange, Provider, ProviderError, RemoteEntry};
+use crate::registry::{ProviderInfo, ProviderRegistry};
+use crate::secrets::SecretStore;
 use crate::settings::{Settings, SettingsStore};
+use crate::store::{Store, StoreError};
+use crate::sync::catchup::{self, CatchUpPlan};
+use crate::sync::connectivity::{Connectivity, ErrorKind, OFFLINE_CHECK_EVERY, Reaction, Tracker};
+use crate::sync::local::{self, Current};
+use crate::sync::{merge, push};
+
+/// Regular pull while a window is open.
+pub const PULL_EVERY: Duration = Duration::from_mins(5);
+/// Catalog refresh interval.
+pub const CATALOG_EVERY: Duration = Duration::from_hours(1);
+
+/// Replaces every credential value in `text` with `***` (for provider errors
+/// during verification, which may echo what the user typed).
+pub fn redact(text: &str, credentials: &Credentials) -> String {
+    credentials
+        .values()
+        .filter(|v| !v.is_empty())
+        .fold(text.to_owned(), |t, v| t.replace(v.as_str(), "***"))
+}
+
+/// A local change to time entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// A running (no end) or finished entry.
+    New {
+        entry: TimeEntry,
+        mode: Option<SyncMode>,
+    },
+    Stop {
+        id: EntryId,
+        end: DateTime<Utc>,
+    },
+    Edit(TimeEntry),
+    Delete(EntryId),
+}
 
 /// UI → core requests.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,80 +72,1193 @@ pub enum Command {
     SaveSettings(Settings),
     /// Finish pending work and stop.
     Quit,
+    /// The main window opened: refresh a stale connection status, pull regularly.
+    WindowOpened,
+    /// The main window closed: stop regular pulls.
+    WindowClosed,
+    /// The computer woke or was unlocked.
+    SystemWoke,
+    /// "Retry now": check the connection and push pending changes.
+    RetryNow,
+    /// The date range the UI shows; pulled from the provider.
+    SetVisibleRange(DateRange),
+    /// Pull the visible range and refresh the catalog.
+    Refresh,
+    /// Check credentials without saving anything; answered with [`Event::Verified`].
+    VerifyCredentials {
+        kind: ProviderKind,
+        credentials: Credentials,
+    },
+    /// Save verified credentials as a new account (or new credentials for
+    /// `replace`) and make it current; answered with [`Event::AccountSaved`] or
+    /// [`Event::AccountFailed`].
+    AddAccount {
+        kind: ProviderKind,
+        credentials: Credentials,
+        identity: Identity,
+        default_sync_mode: SyncMode,
+        replace: Option<AccountId>,
+    },
+    /// `None` = local-only mode. Refused while an entry runs.
+    SetCurrentAccount(Option<AccountId>),
+    SetDefaultSyncMode(AccountId, SyncMode),
+    RemoveAccount(AccountId),
+    RefreshCatalog,
+    /// Add a client, project or activity to the local-only catalog.
+    AddLocalItem {
+        item: LocalItem,
+        name: String,
+    },
+    /// Ask "Sync N entries?" for the current account (from settings).
+    OfferCatchUp,
+    /// Confirm the catch-up question.
+    CatchUp {
+        include_unmatched: bool,
+    },
+    /// "Not now".
+    DismissCatchUp,
+    Change(Change),
+    /// Retry a failed entry.
+    RetryEntry(EntryId),
+}
+
+impl Command {
+    /// Writes local data (refused while the store is unavailable).
+    fn mutates_store(&self) -> bool {
+        matches!(
+            self,
+            Self::AddAccount { .. }
+                | Self::SetCurrentAccount(_)
+                | Self::SetDefaultSyncMode(..)
+                | Self::RemoveAccount(_)
+                | Self::AddLocalItem { .. }
+                | Self::CatchUp { .. }
+                | Self::Change(_)
+                | Self::RetryEntry(_)
+        )
+    }
+}
+
+/// The `Sync N entries to <provider>?` question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatchUpOffer {
+    pub provider: String,
+    pub plan: CatchUpPlan,
+}
+
+/// A stored account for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountView {
+    pub account: Account,
+    pub current: bool,
+    /// Queued changes that removing the account would lose.
+    pub pending: usize,
 }
 
 /// Snapshot of core state for the UI.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
     /// Number of pings handled so far.
     pub pings: u64,
+    /// The local store could not be opened (e.g. created by a newer version);
+    /// nothing is saved while set.
+    pub store_error: Option<String>,
+    pub providers: Vec<ProviderInfo>,
+    pub accounts: Vec<AccountView>,
+    pub current: Option<AccountId>,
+    /// Current provider's name, "Local only" without an account.
+    pub provider_name: String,
+    pub capabilities: Capabilities,
+    /// Current provider's catalog without archived items.
+    pub catalog: Arc<Catalog>,
+    pub connectivity: Connectivity,
+    pub catch_up: Option<CatchUpOffer>,
+    pub running: Option<TimeEntry>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            pings: 0,
+            store_error: None,
+            providers: Vec::new(),
+            accounts: Vec::new(),
+            current: None,
+            provider_name: local_only::DISPLAY_NAME.into(),
+            capabilities: Capabilities::default(),
+            catalog: Arc::default(),
+            connectivity: Connectivity::LocalOnly,
+            catch_up: None,
+            running: None,
+        }
+    }
+}
+
+/// Why verification failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyFailure {
+    pub message: String,
+    /// The provider could not be reached (offer to retry).
+    pub network: bool,
 }
 
 /// Core → UI events.
 #[derive(Debug, Clone)]
 pub enum Event {
     Ready(mpsc::UnboundedSender<Command>),
-    State(AppState),
+    State(Box<AppState>),
     /// Saving the settings failed; the message is for the user.
     SaveFailed(String),
+    Verified {
+        kind: ProviderKind,
+        result: Result<Identity, VerifyFailure>,
+    },
+    AccountSaved(AccountId),
+    /// The account was not saved; the message is for the user.
+    AccountFailed(String),
+    /// A command was refused or failed; the message is for the user.
+    Notice(String),
     /// The worker handled [`Command::Quit`]; no more events follow.
     Stopped,
 }
 
-enum Phase {
-    Starting(SettingsStore),
-    Running(Worker),
-    Done,
+/// Everything the worker needs. Cheap to clone.
+#[derive(Clone)]
+pub struct CoreConfig {
+    pub settings: SettingsStore,
+    /// `None` = in-memory database (tests).
+    pub db_path: Option<PathBuf>,
+    pub registry: ProviderRegistry,
+    pub secrets: Arc<dyn SecretStore>,
+    pub clock: SharedClock,
+    /// Watch OS network changes (off in tests).
+    pub watch_network: bool,
 }
 
-struct Worker {
-    store: SettingsStore,
-    commands: mpsc::UnboundedReceiver<Command>,
-    state: AppState,
-}
-
-impl Worker {
-    /// Handles commands until one produces an event. `None` = channel closed.
-    async fn next_event(&mut self) -> Option<Event> {
-        loop {
-            match self.commands.recv().await? {
-                Command::Ping => {
-                    self.state.pings += 1;
-                    return Some(Event::State(self.state.clone()));
-                }
-                Command::SaveSettings(settings) => {
-                    let store = self.store.clone();
-                    let error =
-                        match tokio::task::spawn_blocking(move || store.save(&settings)).await {
-                            Ok(Ok(())) => continue,
-                            Ok(Err(e)) => e.to_string(),
-                            Err(e) => e.to_string(),
-                        };
-                    tracing::error!(%error, "saving settings failed");
-                    return Some(Event::SaveFailed(error));
-                }
-                Command::Quit => return Some(Event::Stopped),
-            }
+impl CoreConfig {
+    pub fn new(
+        settings: SettingsStore,
+        db_path: Option<PathBuf>,
+        registry: ProviderRegistry,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
+        Self {
+            settings,
+            db_path,
+            registry,
+            secrets,
+            clock: Arc::new(SystemClock),
+            watch_network: true,
         }
     }
 }
 
-/// Runs the core worker. Needs a tokio runtime.
-pub fn run(store: SettingsStore) -> impl Stream<Item = Event> {
-    futures::stream::unfold(Phase::Starting(store), |phase| async move {
-        match phase {
-            Phase::Starting(store) => {
-                let (tx, commands) = mpsc::unbounded_channel();
-                let worker = Worker {
-                    store,
-                    commands,
-                    state: AppState::default(),
-                };
-                Some((Event::Ready(tx), Phase::Running(worker)))
+/// Identity for iced's subscription: one worker per settings/db location.
+impl std::hash::Hash for CoreConfig {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.settings.hash(state);
+        self.db_path.hash(state);
+    }
+}
+
+/// Results of jobs that belong to the current account session.
+enum JobResult {
+    Activated {
+        account: Account,
+        provider: Result<Arc<dyn Provider>, Activation>,
+    },
+    Pushed(Result<push::PushReport, StoreError>),
+    Pulled {
+        range: DateRange,
+        result: Result<Vec<RemoteEntry>, ProviderError>,
+    },
+    CatalogFetched(Result<Catalog, ProviderError>),
+    Checked(Option<ProviderError>),
+}
+
+/// Why an account's provider could not be built.
+enum Activation {
+    /// No stored credentials: the user must enter them again.
+    MissingCredentials,
+    /// Keychain or provider unavailable; may pass.
+    Unavailable(String),
+}
+
+enum Internal {
+    /// A session job's result, ignored when the session changed meanwhile.
+    Job { generation: u64, result: JobResult },
+    Verified {
+        kind: ProviderKind,
+        result: Result<Identity, ProviderError>,
+        credentials: Credentials,
+    },
+    SecretSaved {
+        account: Account,
+        replace: bool,
+        result: Result<(), String>,
+    },
+}
+
+struct Live {
+    account: Account,
+    provider: Arc<dyn Provider>,
+}
+
+#[derive(Default)]
+struct Timers {
+    push: Option<Instant>,
+    check: Option<Instant>,
+    pull: Option<Instant>,
+    catalog: Option<Instant>,
+}
+
+impl Timers {
+    fn next(&self) -> Option<Instant> {
+        [self.push, self.check, self.pull, self.catalog]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+}
+
+/// One kind of background job: at most one runs; a request while it runs is
+/// remembered and served when it finishes.
+#[derive(Default)]
+struct Job {
+    running: bool,
+    rerun: bool,
+}
+
+impl Job {
+    /// `true` when the job should start now.
+    fn request(&mut self) -> bool {
+        if self.running {
+            self.rerun = true;
+            false
+        } else {
+            self.running = true;
+            true
+        }
+    }
+
+    /// Marks the job finished; `true` when it was requested meanwhile.
+    fn finish(&mut self) -> bool {
+        self.running = false;
+        std::mem::take(&mut self.rerun)
+    }
+}
+
+#[derive(Default)]
+struct Jobs {
+    push: Job,
+    pull: Job,
+    catalog: Job,
+    check: Job,
+}
+
+struct Worker {
+    config: CoreConfig,
+    store: Arc<Mutex<Store>>,
+    store_error: Option<String>,
+    providers: Vec<ProviderInfo>,
+    commands: mpsc::UnboundedReceiver<Command>,
+    internal_tx: mpsc::UnboundedSender<Internal>,
+    internal_rx: mpsc::UnboundedReceiver<Internal>,
+    out: VecDeque<Event>,
+    pings: u64,
+    /// Current account, once its provider is built.
+    live: Option<Live>,
+    /// Bumped on every account change; results of older jobs are ignored.
+    generation: u64,
+    tracker: Tracker,
+    range: DateRange,
+    window_open: bool,
+    catch_up: Option<CatchUpOffer>,
+    /// Ask the catch-up question when the running catalog refresh ends.
+    offer_after_catalog: bool,
+    jobs: Jobs,
+    timers: Timers,
+    /// Active catalog of the current account (or the local one).
+    catalog: Arc<Catalog>,
+    network: Option<if_watch::tokio::IfWatcher>,
+    last_state: Option<AppState>,
+    stopped: bool,
+}
+
+/// Default visible range: the last 14 days and today.
+fn default_range(now: DateTime<Utc>) -> DateRange {
+    DateRange::new(
+        now - chrono::Duration::days(14),
+        now + chrono::Duration::days(1),
+    )
+}
+
+impl Worker {
+    fn new(config: CoreConfig, commands: mpsc::UnboundedReceiver<Command>) -> Self {
+        let (store, store_error) = match config
+            .db_path
+            .as_deref()
+            .map_or_else(Store::open_in_memory, Store::open)
+        {
+            Ok(store) => (store, None),
+            Err(e) => {
+                tracing::error!(error = %e, "cannot open the local store; nothing will be saved");
+                let fallback = Store::open_in_memory().expect("in-memory store");
+                (fallback, Some(e.to_string()))
             }
-            Phase::Running(mut worker) => match worker.next_event().await? {
-                Event::Stopped => Some((Event::Stopped, Phase::Done)),
-                event => Some((event, Phase::Running(worker))),
+        };
+        let (internal_tx, internal_rx) = mpsc::unbounded_channel();
+        let network = if config.watch_network {
+            if_watch::tokio::IfWatcher::new()
+                .inspect_err(|e| tracing::warn!(error = %e, "network change watcher unavailable"))
+                .ok()
+        } else {
+            None
+        };
+        let now = config.clock.now();
+        let mut worker = Self {
+            providers: config.registry.providers(),
+            config,
+            store: Arc::new(Mutex::new(store)),
+            store_error,
+            commands,
+            internal_tx,
+            internal_rx,
+            out: VecDeque::new(),
+            pings: 0,
+            live: None,
+            generation: 0,
+            tracker: Tracker::new(),
+            range: default_range(now),
+            window_open: false,
+            catch_up: None,
+            offer_after_catalog: false,
+            jobs: Jobs::default(),
+            timers: Timers::default(),
+            catalog: Arc::default(),
+            network,
+            last_state: None,
+            stopped: false,
+        };
+        match worker.with_store(Store::current_account) {
+            Ok(Some(id)) => worker.activate(id, false),
+            Ok(None) => worker.reload_catalog(),
+            Err(e) => tracing::error!(error = %e, "reading the current account failed"),
+        }
+        worker.emit_state();
+        worker
+    }
+
+    fn with_store<T>(
+        &self,
+        f: impl FnOnce(&Store) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        f(&self.store.lock().unwrap())
+    }
+
+    fn notice(&mut self, message: impl Into<String>) {
+        self.out.push_back(Event::Notice(message.into()));
+    }
+
+    fn now(&self) -> DateTime<Utc> {
+        self.config.clock.now()
+    }
+
+    /// Handles one command, job result, timer or network hint.
+    async fn step(&mut self) {
+        let deadline = self.timers.next();
+        let far = Instant::now() + Duration::from_hours(24 * 365);
+        tokio::select! {
+            command = self.commands.recv() => match command {
+                Some(command) => self.on_command(command),
+                None => self.stopped = true,
+            },
+            Some(result) = self.internal_rx.recv() => self.on_internal(result),
+            () = tokio::time::sleep_until(deadline.unwrap_or(far)), if deadline.is_some() => self.on_timer(),
+            Some(()) = next_hint(&mut self.network) => self.on_network_hint(),
+        }
+        if !self.stopped {
+            self.emit_state();
+        }
+    }
+
+    // ---- commands ----
+
+    #[allow(clippy::too_many_lines)] // one arm per command
+    fn on_command(&mut self, command: Command) {
+        if command.mutates_store()
+            && let Some(error) = &self.store_error
+        {
+            let message = format!("Nothing can be saved: {error}");
+            self.notice(message);
+            return;
+        }
+        match command {
+            Command::Ping => {
+                self.pings += 1;
+                // Always answered, even when nothing changed.
+                self.last_state = None;
+            }
+            Command::SaveSettings(settings) => {
+                if let Err(e) = self.config.settings.save(&settings) {
+                    tracing::error!(error = %e, "saving settings failed");
+                    self.out.push_back(Event::SaveFailed(e.to_string()));
+                }
+            }
+            Command::Quit => {
+                self.stopped = true;
+                self.out.push_back(Event::Stopped);
+            }
+            Command::WindowOpened => {
+                self.window_open = true;
+                if self.live.is_some() {
+                    if self.tracker.is_stale(self.now()) {
+                        self.tracker.begin_visible_check();
+                        self.spawn_check();
+                    }
+                    self.spawn_pull();
+                }
+            }
+            Command::WindowClosed => {
+                self.window_open = false;
+                self.timers.pull = None;
+            }
+            Command::SystemWoke => self.spawn_check(),
+            Command::RetryNow => {
+                if self.live.is_some() {
+                    self.tracker.begin_visible_check();
+                    self.spawn_check();
+                    self.make_due_and_push();
+                }
+            }
+            Command::SetVisibleRange(range) => {
+                self.range = range;
+                self.spawn_pull();
+            }
+            Command::Refresh => {
+                self.spawn_pull();
+                self.spawn_catalog();
+            }
+            Command::VerifyCredentials { kind, credentials } => {
+                self.spawn_verify(kind, credentials);
+            }
+            Command::AddAccount {
+                kind,
+                credentials,
+                identity,
+                default_sync_mode,
+                replace,
+            } => {
+                self.add_account(kind, credentials, identity, default_sync_mode, replace);
+            }
+            Command::SetCurrentAccount(id) => self.set_current(id),
+            Command::SetDefaultSyncMode(id, mode) => {
+                if let Err(e) = self.with_store(|s| s.set_default_sync_mode(id, mode)) {
+                    self.notice(e.to_string());
+                }
+                if let Some(live) = self.live.as_mut().filter(|l| l.account.id == id) {
+                    live.account.default_sync_mode = mode;
+                }
+            }
+            Command::RemoveAccount(id) => self.remove_account(id),
+            Command::RefreshCatalog => self.spawn_catalog(),
+            Command::AddLocalItem { item, name } => {
+                let result = self.with_store(|s| {
+                    let mut catalog = s.catalog(AccountId::LOCAL)?;
+                    local_only::add_local_item(&mut catalog, item, &name);
+                    s.replace_catalog(AccountId::LOCAL, &catalog)
+                });
+                match result {
+                    Ok(()) => self.reload_catalog(),
+                    Err(e) => self.notice(e.to_string()),
+                }
+            }
+            Command::OfferCatchUp => self.request_catch_up(),
+            Command::CatchUp { include_unmatched } => self.catch_up(include_unmatched),
+            Command::DismissCatchUp => self.catch_up = None,
+            Command::Change(change) => self.change(change),
+            Command::RetryEntry(id) => {
+                if let Some(account) = self.live.as_ref().map(|l| l.account.id) {
+                    if let Err(e) = self.with_store(|s| s.retry_entry(id, account)) {
+                        self.notice(e.to_string());
+                    }
+                    self.spawn_push();
+                }
+            }
+        }
+    }
+
+    fn change(&mut self, change: Change) {
+        let now = self.now();
+        let result = {
+            let store = self.store.lock().unwrap();
+            Current::load(&store)
+                .map_err(local::ChangeError::from)
+                .and_then(|current| {
+                    let current = current.as_ref();
+                    match change {
+                        Change::New { entry, mode } => {
+                            local::record_new(&store, current, entry, mode).map(drop)
+                        }
+                        Change::Stop { id, end } => {
+                            local::record_stop(&store, current, id, end, now).map(drop)
+                        }
+                        Change::Edit(entry) => {
+                            local::record_edit(&store, current, entry, now).map(drop)
+                        }
+                        Change::Delete(id) => local::record_delete(&store, current, id, now),
+                    }
+                })
+        };
+        match result {
+            Ok(()) => self.spawn_push(),
+            Err(e) => {
+                tracing::warn!(error = %e, "local change refused");
+                self.notice(e.to_string());
+            }
+        }
+    }
+
+    fn add_account(
+        &mut self,
+        kind: ProviderKind,
+        credentials: Credentials,
+        identity: Identity,
+        mode: SyncMode,
+        replace: Option<AccountId>,
+    ) {
+        let existing = replace.and_then(|id| self.with_store(|s| s.account(id)).ok().flatten());
+        let mut account = existing.unwrap_or_else(|| Account {
+            id: AccountId::new(),
+            display_name: ProviderInfo::find(&self.providers, &kind)
+                .map_or_else(|| kind.to_string(), |p| p.setup.display_name.clone()),
+            kind,
+            identity: Identity::default(),
+            default_sync_mode: mode,
+            needs_attention: None,
+            created_at: self.now(),
+        });
+        account.identity = identity;
+        let secrets = self.config.secrets.clone();
+        let tx = self.internal_tx.clone();
+        let replace = replace.is_some();
+        tokio::spawn(async move {
+            let id = account.id;
+            let result = tokio::task::spawn_blocking(move || secrets.save(id, &credentials))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+            let _ = tx.send(Internal::SecretSaved {
+                account,
+                replace,
+                result,
+            });
+        });
+    }
+
+    fn set_current(&mut self, id: Option<AccountId>) {
+        match self.with_store(Store::running_entry) {
+            Ok(Some(_)) => return self.notice("Stop the running entry before switching accounts."),
+            Err(e) => return self.notice(e.to_string()),
+            Ok(None) => {}
+        }
+        if let Err(e) = self.with_store(|s| s.set_current_account(id)) {
+            return self.notice(e.to_string());
+        }
+        if let Some(id) = id {
+            self.activate(id, true);
+        } else {
+            self.reset_session();
+            self.reload_catalog();
+        }
+    }
+
+    fn remove_account(&mut self, id: AccountId) {
+        if let Err(e) = self.with_store(|s| s.delete_account(id)) {
+            return self.notice(e.to_string());
+        }
+        if self.live.as_ref().is_some_and(|l| l.account.id == id)
+            || self
+                .with_store(Store::current_account)
+                .ok()
+                .flatten()
+                .is_none()
+        {
+            self.reset_session();
+            self.reload_catalog();
+        }
+        let secrets = self.config.secrets.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = secrets.delete(id) {
+                tracing::error!(error = %e, account = %id, "deleting the account secret failed");
+            }
+        });
+    }
+
+    /// Asks the catch-up question after refreshing the catalog (at once when
+    /// it cannot be refreshed).
+    fn request_catch_up(&mut self) {
+        let Some(account) = self.live.as_ref().map(|l| l.account.id) else {
+            return;
+        };
+        if self.syncing_allowed().is_some() {
+            self.offer_after_catalog = true;
+            self.spawn_catalog();
+        } else {
+            self.offer_catch_up(account);
+        }
+    }
+
+    fn catch_up(&mut self, include_unmatched: bool) {
+        self.catch_up = None;
+        let Some(live) = &self.live else { return };
+        let account = live.account.id;
+        let mode = live
+            .provider
+            .backfill_sync_mode(live.account.default_sync_mode);
+        let result = self.with_store(|s| {
+            let catalog = s.catalog(account)?;
+            // Re-planned: entries may have changed since the question.
+            let plan = catchup::plan(s, account, &catalog)?;
+            catchup::apply(s, &plan, &catalog, mode, include_unmatched)
+        });
+        match result {
+            Ok(n) => {
+                tracing::info!(queued = n, "catch-up sync queued");
+                self.spawn_push();
+            }
+            Err(e) => self.notice(e.to_string()),
+        }
+    }
+
+    // ---- accounts ----
+
+    /// Forgets the current session: provider, connection state, jobs, timers.
+    fn reset_session(&mut self) {
+        self.generation += 1;
+        self.live = None;
+        self.tracker = Tracker::new();
+        self.catch_up = None;
+        self.offer_after_catalog = false;
+        self.timers = Timers::default();
+        self.jobs = Jobs::default();
+    }
+
+    /// Loads the account's secret and builds its provider in the background.
+    fn activate(&mut self, id: AccountId, offer_catch_up: bool) {
+        self.reset_session();
+        self.offer_after_catalog = offer_catch_up;
+        let account = match self.with_store(|s| s.account(id)) {
+            Ok(Some(a)) => a,
+            Ok(None) => return,
+            Err(e) => return self.notice(e.to_string()),
+        };
+        if let Some(reason) = &account.needs_attention {
+            self.tracker.set_error(ErrorKind::Auth, reason.clone());
+        }
+        self.reload_catalog();
+        let secrets = self.config.secrets.clone();
+        let registry = self.config.registry.clone();
+        self.spawn_job(async move {
+            let load = tokio::task::spawn_blocking(move || secrets.load(id)).await;
+            let provider = match load {
+                Ok(Ok(Some(credentials))) => {
+                    registry.create(&account.kind, credentials).ok_or_else(|| {
+                        Activation::Unavailable(format!(
+                            "{} is not available in this version",
+                            account.display_name
+                        ))
+                    })
+                }
+                Ok(Ok(None)) => Err(Activation::MissingCredentials),
+                Ok(Err(e)) => Err(Activation::Unavailable(e.to_string())),
+                Err(e) => Err(Activation::Unavailable(e.to_string())),
+            };
+            JobResult::Activated { account, provider }
+        });
+    }
+
+    /// Reloads the cached active catalog of the current account (or the local one).
+    fn reload_catalog(&mut self) {
+        let result =
+            self.with_store(|s| s.catalog(s.current_account()?.unwrap_or(AccountId::LOCAL)));
+        match result {
+            Ok(catalog) => self.catalog = Arc::new(catalog.active()),
+            Err(e) => tracing::error!(error = %e, "reading the catalog failed"),
+        }
+    }
+
+    // ---- jobs ----
+
+    /// Runs a session job; its result is dropped if the session changes.
+    fn spawn_job(&self, job: impl Future<Output = JobResult> + Send + 'static) {
+        let (tx, generation) = (self.internal_tx.clone(), self.generation);
+        tokio::spawn(async move {
+            let result = job.await;
+            let _ = tx.send(Internal::Job { generation, result });
+        });
+    }
+
+    /// Provider and account of the current account while syncing is allowed.
+    fn syncing_allowed(&self) -> Option<(Arc<dyn Provider>, AccountId)> {
+        self.live
+            .as_ref()
+            .filter(|l| l.account.needs_attention.is_none())
+            .map(|l| (l.provider.clone(), l.account.id))
+    }
+
+    fn spawn_push(&mut self) {
+        let Some((provider, account)) = self.syncing_allowed() else {
+            return;
+        };
+        if !self.jobs.push.request() {
+            return;
+        }
+        self.timers.push = None;
+        let (store, clock) = (self.store.clone(), self.config.clock.clone());
+        self.spawn_job(async move {
+            JobResult::Pushed(push::push(&store, provider.as_ref(), account, clock.as_ref()).await)
+        });
+    }
+
+    fn make_due_and_push(&mut self) {
+        if let Some(account) = self.live.as_ref().map(|l| l.account.id)
+            && let Err(e) = self.with_store(|s| s.make_due(account))
+        {
+            tracing::error!(error = %e, "rescheduling the queue failed");
+        }
+        self.spawn_push();
+    }
+
+    fn spawn_pull(&mut self) {
+        let Some((provider, _)) = self.syncing_allowed() else {
+            return;
+        };
+        if !self.jobs.pull.request() {
+            return;
+        }
+        self.timers.pull = None;
+        let range = self.range;
+        self.spawn_job(async move {
+            JobResult::Pulled {
+                range,
+                result: provider.list(range).await,
+            }
+        });
+    }
+
+    fn spawn_catalog(&mut self) {
+        let Some((provider, _)) = self.syncing_allowed() else {
+            return;
+        };
+        if !self.jobs.catalog.request() {
+            return;
+        }
+        self.timers.catalog = None;
+        self.spawn_job(async move { JobResult::CatalogFetched(provider.catalog().await) });
+    }
+
+    fn spawn_check(&mut self) {
+        let Some(provider) = self.live.as_ref().map(|l| l.provider.clone()) else {
+            return;
+        };
+        if !self.jobs.check.request() {
+            return;
+        }
+        self.timers.check = None;
+        self.spawn_job(async move { JobResult::Checked(provider.ping().await.err()) });
+    }
+
+    fn spawn_verify(&mut self, kind: ProviderKind, credentials: Credentials) {
+        let Some(provider) = self.config.registry.create(&kind, credentials.clone()) else {
+            let result = Err(VerifyFailure {
+                message: "Unknown provider".into(),
+                network: false,
+            });
+            self.out.push_back(Event::Verified { kind, result });
+            return;
+        };
+        let tx = self.internal_tx.clone();
+        tokio::spawn(async move {
+            let result = provider.verify().await;
+            let _ = tx.send(Internal::Verified {
+                kind,
+                result,
+                credentials,
+            });
+        });
+    }
+
+    // ---- job results ----
+
+    /// Feeds a provider outcome (`None` = success) into connectivity tracking.
+    fn observe(&mut self, error: Option<&ProviderError>, check: bool) {
+        let now = self.now();
+        let reaction = if check {
+            self.tracker.check_done(error, now)
+        } else {
+            self.tracker.observe(error, now)
+        };
+        if let Some(e) = error {
+            tracing::warn!(error = %e, check, "provider request failed");
+        }
+        match reaction {
+            Reaction::Check => self.spawn_check(),
+            Reaction::Recovered => {
+                tracing::info!("provider reachable again");
+                self.make_due_and_push();
+            }
+            Reaction::None => {}
+        }
+        if let Some(ProviderError::Auth(reason)) = error {
+            self.mark_needs_attention(reason);
+        }
+        if self.tracker.is_offline() {
+            if !self.jobs.check.running && self.timers.check.is_none() {
+                self.timers.check = Some(Instant::now() + OFFLINE_CHECK_EVERY);
+            }
+        } else {
+            self.timers.check = None;
+        }
+    }
+
+    /// The stored flag is the source of truth; syncing pauses until the user
+    /// enters new credentials.
+    fn mark_needs_attention(&mut self, reason: &str) {
+        let reason = if reason.is_empty() {
+            "Credentials rejected"
+        } else {
+            reason
+        };
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        live.account.needs_attention = Some(reason.to_owned());
+        let id = live.account.id;
+        if let Err(e) = self.with_store(|s| s.set_needs_attention(id, Some(reason))) {
+            tracing::error!(error = %e, "saving the account state failed");
+        }
+        self.timers.push = None;
+        self.timers.pull = None;
+    }
+
+    fn on_internal(&mut self, internal: Internal) {
+        match internal {
+            Internal::Job { generation, result } if generation == self.generation => {
+                self.on_job(result);
+            }
+            Internal::Job { .. } => {}
+            Internal::Verified {
+                kind,
+                result,
+                credentials,
+            } => {
+                let result = result.map_err(|e| {
+                    let message = redact(e.message(), &credentials);
+                    tracing::warn!(provider = %kind, error = %redact(&e.to_string(), &credentials), "verification failed");
+                    VerifyFailure { message, network: e.is_network() }
+                });
+                self.out.push_back(Event::Verified { kind, result });
+            }
+            Internal::SecretSaved {
+                account,
+                replace,
+                result,
+            } => self.on_secret_saved(account, replace, result),
+        }
+    }
+
+    fn on_job(&mut self, result: JobResult) {
+        match result {
+            JobResult::Activated { account, provider } => match provider {
+                Ok(provider) => {
+                    let id = account.id;
+                    self.live = Some(Live { account, provider });
+                    if self.syncing_allowed().is_none()
+                        && std::mem::take(&mut self.offer_after_catalog)
+                    {
+                        // No catalog refresh while paused: plan from the cache.
+                        self.offer_catch_up(id);
+                    }
+                    self.spawn_catalog();
+                    self.spawn_push();
+                    self.spawn_pull();
+                }
+                Err(Activation::MissingCredentials) => {
+                    let message = "The saved credentials are missing; please enter them again.";
+                    tracing::error!(account = %account.id, "credentials missing");
+                    let _ = self.with_store(|s| s.set_needs_attention(account.id, Some(message)));
+                    self.tracker.set_error(ErrorKind::Auth, message.to_owned());
+                }
+                Err(Activation::Unavailable(message)) => {
+                    tracing::error!(account = %account.id, %message, "account cannot sync");
+                    self.tracker.set_error(ErrorKind::Service, message.clone());
+                    self.notice(message);
+                }
+            },
+            JobResult::Pushed(report) => {
+                let again = self.jobs.push.finish();
+                let report = match report {
+                    Ok(r) => r,
+                    Err(e) => return tracing::error!(error = %e, "push failed in the store"),
+                };
+                for error in &report.outcomes {
+                    self.observe(error.as_ref(), false);
+                }
+                if let Some(due) = report.next_due {
+                    let wait = (due - self.now()).to_std().unwrap_or_default();
+                    self.timers.push = Some(Instant::now() + wait);
+                }
+                if report.pushed > 0 {
+                    self.spawn_pull();
+                }
+                if again {
+                    self.spawn_push();
+                }
+            }
+            JobResult::Pulled { range, result } => {
+                let again = self.jobs.pull.finish();
+                if self.window_open {
+                    self.timers.pull = Some(Instant::now() + PULL_EVERY);
+                }
+                self.observe(result.as_ref().err(), false);
+                if let (Ok(remote), Some(live)) = (result, &self.live) {
+                    let (provider, account, now) =
+                        (live.provider.clone(), live.account.id, self.now());
+                    match self.with_store(|s| {
+                        merge::merge(s, provider.as_ref(), account, range, &remote, now)
+                    }) {
+                        Ok(report) if report.restored > 0 => self.spawn_push(),
+                        Ok(_) => {}
+                        Err(e) => tracing::error!(error = %e, "merging pulled entries failed"),
+                    }
+                }
+                if again {
+                    self.spawn_pull();
+                }
+            }
+            JobResult::CatalogFetched(result) => {
+                let again = self.jobs.catalog.finish();
+                self.timers.catalog = Some(Instant::now() + CATALOG_EVERY);
+                self.observe(result.as_ref().err(), false);
+                let Some(account) = self.live.as_ref().map(|l| l.account.id) else {
+                    return;
+                };
+                if let Ok(catalog) = &result {
+                    let changed = self
+                        .with_store(|s| Ok(!s.catalog(account)?.same_items(catalog)))
+                        .unwrap_or(true);
+                    if changed {
+                        match self.with_store(|s| s.replace_catalog(account, catalog)) {
+                            Ok(()) => self.reload_catalog(),
+                            Err(e) => tracing::error!(error = %e, "saving the catalog failed"),
+                        }
+                    }
+                }
+                if std::mem::take(&mut self.offer_after_catalog) {
+                    self.offer_catch_up(account);
+                }
+                if again {
+                    self.spawn_catalog();
+                }
+            }
+            JobResult::Checked(error) => {
+                let again = self.jobs.check.finish();
+                self.observe(error.as_ref(), true);
+                if again {
+                    self.spawn_check();
+                }
+            }
+        }
+    }
+
+    fn on_secret_saved(&mut self, mut account: Account, replace: bool, result: Result<(), String>) {
+        if let Err(message) = result {
+            tracing::error!(%message, "saving the account secret failed");
+            return self.out.push_back(Event::AccountFailed(message));
+        }
+        account.needs_attention = None;
+        // Switching while an entry runs would leave it running at the old
+        // provider: save the account but keep the current one.
+        let current = self.with_store(Store::current_account).ok().flatten();
+        let running = self
+            .with_store(Store::running_entry)
+            .ok()
+            .flatten()
+            .is_some();
+        let make_current = current == Some(account.id) || !running;
+        let saved = self.with_store(|s| {
+            s.tx(|s| {
+                if replace {
+                    s.set_needs_attention(account.id, None)?;
+                    s.set_identity(account.id, &account.identity)?;
+                } else {
+                    s.insert_account(&account)?;
+                }
+                if make_current {
+                    s.set_current_account(Some(account.id))?;
+                }
+                Ok(())
+            })
+        });
+        match saved {
+            Ok(()) => {
+                self.out.push_back(Event::AccountSaved(account.id));
+                if make_current {
+                    self.activate(account.id, true);
+                } else if !replace {
+                    self.notice(format!(
+                        "{} was added. Stop the running entry, then make it current in Settings.",
+                        account.display_name
+                    ));
+                }
+            }
+            Err(e) => {
+                if !replace {
+                    let (secrets, id) = (self.config.secrets.clone(), account.id);
+                    tokio::task::spawn_blocking(move || secrets.delete(id));
+                }
+                self.out.push_back(Event::AccountFailed(e.to_string()));
+            }
+        }
+    }
+
+    fn offer_catch_up(&mut self, account: AccountId) {
+        let Some(live) = &self.live else { return };
+        let provider = live.account.display_name.clone();
+        match self.with_store(|s| catchup::plan(s, account, &s.catalog(account)?)) {
+            Ok(plan) if !plan.is_empty() => self.catch_up = Some(CatchUpOffer { provider, plan }),
+            Ok(_) => self.catch_up = None,
+            Err(e) => tracing::error!(error = %e, "planning catch-up sync failed"),
+        }
+    }
+
+    fn on_timer(&mut self) {
+        let now = Instant::now();
+        let due = |t: &mut Option<Instant>| t.take_if(|t| *t <= now).is_some();
+        if due(&mut self.timers.push) {
+            self.spawn_push();
+        }
+        if due(&mut self.timers.check) {
+            self.spawn_check();
+        }
+        if due(&mut self.timers.pull) {
+            self.spawn_pull();
+        }
+        if due(&mut self.timers.catalog) {
+            self.spawn_catalog();
+        }
+    }
+
+    /// OS network change: check only when something may have changed.
+    fn on_network_hint(&mut self) {
+        let Some(account) = self.live.as_ref().map(|l| l.account.id) else {
+            return;
+        };
+        let waiting = self.with_store(|s| s.waiting_count(account)).unwrap_or(0);
+        if self.tracker.is_offline() || self.tracker.is_suspect() || waiting > 0 {
+            self.spawn_check();
+        }
+    }
+
+    // ---- state ----
+
+    fn snapshot(&self) -> Result<AppState, StoreError> {
+        let s = self.store.lock().unwrap();
+        let current = s.current_account()?;
+        let pending = s.pending_counts()?;
+        let accounts: Vec<AccountView> = s
+            .accounts()?
+            .into_iter()
+            .map(|account| AccountView {
+                pending: pending.get(&account.id).copied().unwrap_or(0),
+                current: Some(account.id) == current,
+                account,
+            })
+            .collect();
+        let (provider_name, capabilities, connectivity) = match accounts.iter().find(|a| a.current)
+        {
+            None => (
+                local_only::DISPLAY_NAME.to_owned(),
+                Capabilities::default(),
+                Connectivity::LocalOnly,
+            ),
+            Some(view) => {
+                let account = &view.account;
+                let capabilities = self.live.as_ref().map_or_else(
+                    || {
+                        ProviderInfo::find(&self.providers, &account.kind)
+                            .map_or_default(|p| p.capabilities.clone())
+                    },
+                    |l| l.provider.capabilities(),
+                );
+                let connectivity = self
+                    .tracker
+                    .status(&account.display_name, s.waiting_count(account.id)?);
+                (account.display_name.clone(), capabilities, connectivity)
+            }
+        };
+        Ok(AppState {
+            pings: self.pings,
+            store_error: self.store_error.clone(),
+            providers: self.providers.clone(),
+            current,
+            provider_name,
+            capabilities,
+            catalog: self.catalog.clone(),
+            connectivity,
+            catch_up: self.catch_up.clone(),
+            running: s.running_entry()?,
+            accounts,
+        })
+    }
+
+    /// Emits a snapshot when it differs from the last one.
+    fn emit_state(&mut self) {
+        match self.snapshot() {
+            Ok(state) if self.last_state.as_ref() != Some(&state) => {
+                self.last_state = Some(state.clone());
+                self.out.push_back(Event::State(Box::new(state)));
+            }
+            Ok(_) => {}
+            Err(e) => tracing::error!(error = %e, "reading state failed"),
+        }
+    }
+}
+
+async fn next_hint(watcher: &mut Option<if_watch::tokio::IfWatcher>) -> Option<()> {
+    match watcher {
+        Some(w) => w.next().await.map(drop),
+        None => std::future::pending().await,
+    }
+}
+
+enum Phase {
+    Starting(CoreConfig),
+    Running(Box<Worker>),
+    Done,
+}
+
+/// Runs the core worker. Needs a tokio runtime.
+pub fn run(config: CoreConfig) -> impl Stream<Item = Event> {
+    futures::stream::unfold(Phase::Starting(config), |phase| async move {
+        match phase {
+            Phase::Starting(config) => {
+                let (tx, commands) = mpsc::unbounded_channel();
+                let worker = Worker::new(config, commands);
+                Some((Event::Ready(tx), Phase::Running(Box::new(worker))))
+            }
+            Phase::Running(mut worker) => loop {
+                if let Some(event) = worker.out.pop_front() {
+                    return match event {
+                        Event::Stopped => Some((Event::Stopped, Phase::Done)),
+                        event => Some((event, Phase::Running(worker))),
+                    };
+                }
+                if worker.stopped {
+                    return None;
+                }
+                worker.step().await;
             },
             Phase::Done => None,
         }
@@ -99,74 +1266,4 @@ pub fn run(store: SettingsStore) -> impl Stream<Item = Event> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use futures::StreamExt;
-
-    async fn start(
-        dir: &tempfile::TempDir,
-    ) -> (
-        impl Stream<Item = Event> + Unpin,
-        mpsc::UnboundedSender<Command>,
-        SettingsStore,
-    ) {
-        let store = SettingsStore::new(dir.path().join("settings.toml"));
-        let mut events = Box::pin(run(store.clone()));
-        let Some(Event::Ready(tx)) = events.next().await else {
-            panic!("first event must be Ready");
-        };
-        (events, tx, store)
-    }
-
-    #[tokio::test]
-    async fn ping_returns_state() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut events, tx, _) = start(&dir).await;
-        tx.send(Command::Ping).unwrap();
-        tx.send(Command::Ping).unwrap();
-        assert!(matches!(
-            events.next().await,
-            Some(Event::State(AppState { pings: 1 }))
-        ));
-        assert!(matches!(
-            events.next().await,
-            Some(Event::State(AppState { pings: 2 }))
-        ));
-    }
-
-    #[tokio::test]
-    async fn quit_stops_after_pending_saves() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut events, tx, store) = start(&dir).await;
-        let settings = Settings {
-            start_at_login: true,
-            ..Settings::default()
-        };
-        tx.send(Command::SaveSettings(settings.clone())).unwrap();
-        tx.send(Command::Quit).unwrap();
-        assert!(matches!(events.next().await, Some(Event::Stopped)));
-        assert!(events.next().await.is_none());
-        assert_eq!(store.load(), settings);
-    }
-
-    #[tokio::test]
-    async fn failed_save_is_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        // The settings path is a directory, so the rename fails.
-        let store = SettingsStore::new(dir.path());
-        let mut events = Box::pin(run(store));
-        let Some(Event::Ready(tx)) = events.next().await else {
-            panic!("first event must be Ready");
-        };
-        tx.send(Command::SaveSettings(Settings::default())).unwrap();
-        assert!(matches!(events.next().await, Some(Event::SaveFailed(_))));
-    }
-
-    #[tokio::test]
-    async fn dropped_sender_ends_stream() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut events, tx, _) = start(&dir).await;
-        drop(tx);
-        assert!(events.next().await.is_none());
-    }
-}
+mod tests;

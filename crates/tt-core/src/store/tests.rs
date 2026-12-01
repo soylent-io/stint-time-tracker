@@ -1,0 +1,327 @@
+use chrono::{Duration, TimeZone};
+
+use super::*;
+use crate::model::{Identity, RemoteRef};
+
+pub(crate) fn at(h: u32, m: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, 2, h, m, 0).unwrap()
+}
+
+/// The whole test day.
+pub(crate) fn day() -> DateRange {
+    DateRange::new(at(0, 0), at(23, 59))
+}
+
+pub(crate) fn account(name: &str) -> Account {
+    Account {
+        id: AccountId::new(),
+        kind: ProviderKind::new("fake"),
+        display_name: name.into(),
+        identity: Identity {
+            person: "Ada".into(),
+            organization: "Org".into(),
+            warnings: vec![],
+        },
+        default_sync_mode: SyncMode::Timer,
+        needs_attention: None,
+        created_at: at(8, 0),
+    }
+}
+
+fn finished(start: DateTime<Utc>, end: DateTime<Utc>) -> TimeEntry {
+    let mut e = TimeEntry::started(start);
+    e.end = Some(end);
+    e
+}
+
+#[test]
+fn fresh_database_reaches_latest_version() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.schema_version().unwrap(), LATEST_VERSION);
+}
+
+#[test]
+fn every_earlier_version_migrates_to_latest() {
+    for start in 0..LATEST_VERSION {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate::migrate_to(&conn, start).unwrap();
+        assert_eq!(migrate::version(&conn).unwrap(), start);
+        let store = Store::init(conn).unwrap();
+        assert_eq!(
+            store.schema_version().unwrap(),
+            LATEST_VERSION,
+            "from {start}"
+        );
+    }
+}
+
+#[test]
+fn reopening_file_keeps_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data").join("stint.db");
+    let entry = finished(at(9, 0), at(10, 0));
+    {
+        let store = Store::open(&path).unwrap();
+        store.save_entry(&entry).unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.entry(entry.id).unwrap(), Some(entry));
+}
+
+#[test]
+fn newer_schema_is_refused_and_file_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stint.db");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO schema_version (version) VALUES (?1)",
+                [LATEST_VERSION + 1],
+            )
+            .unwrap();
+        // Fold the WAL into the main file so the bytes below are complete.
+        store
+            .conn
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
+    }
+    let before = std::fs::read(&path).unwrap();
+    let Err(error) = Store::open(&path) else {
+        panic!("newer schema must be refused");
+    };
+    assert!(matches!(
+        error,
+        StoreError::NewerSchema { found, supported } if found == LATEST_VERSION + 1 && supported == LATEST_VERSION
+    ));
+    assert!(error.to_string().contains("newer version"));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn accounts_crud_and_current() {
+    let store = Store::open_in_memory().unwrap();
+    let a = account("A");
+    let mut b = account("B");
+    b.created_at = at(9, 0);
+    store.insert_account(&a).unwrap();
+    store.insert_account(&b).unwrap();
+    assert_eq!(store.accounts().unwrap(), [a.clone(), b.clone()]);
+    assert_eq!(store.current_account().unwrap(), None);
+
+    store.set_current_account(Some(b.id)).unwrap();
+    assert_eq!(store.current_account().unwrap(), Some(b.id));
+    store.set_current_account(Some(a.id)).unwrap();
+    assert_eq!(store.current_account().unwrap(), Some(a.id));
+    store.set_current_account(None).unwrap();
+    assert_eq!(store.current_account().unwrap(), None);
+
+    store.set_needs_attention(a.id, Some("revoked")).unwrap();
+    store
+        .set_default_sync_mode(a.id, SyncMode::HourEntry)
+        .unwrap();
+    let loaded = store.account(a.id).unwrap().unwrap();
+    assert_eq!(loaded.needs_attention.as_deref(), Some("revoked"));
+    assert_eq!(loaded.default_sync_mode, SyncMode::HourEntry);
+}
+
+#[test]
+fn catalog_round_trips_per_account() {
+    let store = Store::open_in_memory().unwrap();
+    let a = AccountId::new();
+    let catalog = Catalog {
+        clients: vec![Client {
+            id: "c1".into(),
+            name: "Acme".into(),
+            archived: false,
+        }],
+        projects: vec![Project {
+            id: "p1".into(),
+            name: "Web".into(),
+            client_id: Some("c1".into()),
+            archived: true,
+        }],
+        activities: vec![Activity {
+            id: "a1".into(),
+            name: "Dev".into(),
+            project_id: None,
+            archived: false,
+        }],
+        break_types: vec![BreakType {
+            id: "b1".into(),
+            name: "Lunch".into(),
+            planned_minutes: Some(30),
+            paid: false,
+        }],
+    };
+    store.replace_catalog(a, &catalog).unwrap();
+    assert_eq!(store.catalog(a).unwrap(), catalog);
+    assert_eq!(store.catalog(AccountId::new()).unwrap(), Catalog::default());
+    store.replace_catalog(a, &Catalog::default()).unwrap();
+    assert_eq!(store.catalog(a).unwrap(), Catalog::default());
+}
+
+#[test]
+fn entries_crud_with_targets() {
+    let store = Store::open_in_memory().unwrap();
+    let acc = account("A");
+    store.insert_account(&acc).unwrap();
+    let mut entry = finished(at(9, 0), at(10, 0));
+    entry.project = Some("Web".into());
+    let mut target = SyncTarget::new(acc.id, SyncMode::ClockInOut);
+    target.remote = Some(RemoteRef::new("in-1").with("out", "out-1"));
+    target.project_id = Some("p1".into());
+    target.state = SyncState::Failed {
+        error: "locked".into(),
+    };
+    entry.targets.push(target);
+    store.save_entry(&entry).unwrap();
+    assert_eq!(store.entry(entry.id).unwrap().as_ref(), Some(&entry));
+    assert_eq!(
+        store.entry_by_remote(acc.id, "in-1").unwrap().map(|e| e.id),
+        Some(entry.id)
+    );
+    assert_eq!(store.entry_by_remote(acc.id, "out-1").unwrap(), None);
+
+    entry.description = "changed".into();
+    entry.targets[0].state = SyncState::Synced;
+    store.save_entry(&entry).unwrap();
+    assert_eq!(store.entry(entry.id).unwrap().as_ref(), Some(&entry));
+
+    store.purge_entry(entry.id).unwrap();
+    assert_eq!(store.entry(entry.id).unwrap(), None);
+}
+
+#[test]
+fn range_query_orders_by_end_and_skips_deleted() {
+    let store = Store::open_in_memory().unwrap();
+    let early = finished(at(8, 0), at(9, 0));
+    let late = finished(at(9, 0), at(11, 0));
+    let mut gone = finished(at(9, 30), at(10, 0));
+    gone.deleted = true;
+    let running = TimeEntry::started(at(11, 0));
+    let outside = finished(at(1, 0), at(2, 0));
+    for e in [&early, &late, &gone, &running, &outside] {
+        store.save_entry(e).unwrap();
+    }
+    let range = DateRange::new(at(7, 0), at(23, 0));
+    let ids: Vec<_> = store
+        .entries_in(range)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(ids, [running.id, late.id, early.id]);
+    assert_eq!(
+        store.running_entry().unwrap().map(|e| e.id),
+        Some(running.id)
+    );
+    assert_eq!(store.all_entries().unwrap().len(), 5);
+}
+
+#[test]
+fn queue_keeps_order_and_states() {
+    let store = Store::open_in_memory().unwrap();
+    let acc = account("A");
+    store.insert_account(&acc).unwrap();
+    let entry = TimeEntry::started(at(9, 0));
+    store.save_entry(&entry).unwrap();
+    let start = store.enqueue(entry.id, acc.id, Op::Start, None).unwrap();
+    let stop = store.enqueue(entry.id, acc.id, Op::Stop, None).unwrap();
+    let update = store
+        .enqueue(entry.id, acc.id, Op::Update, Some(&entry))
+        .unwrap();
+    let queue = store.queue(acc.id).unwrap();
+    assert_eq!(
+        queue.iter().map(|q| q.op).collect::<Vec<_>>(),
+        [Op::Start, Op::Stop, Op::Update]
+    );
+    assert_eq!(queue[2].before.as_ref(), Some(&entry));
+    assert_eq!(store.pending_count(acc.id).unwrap(), 3);
+    assert!(store.has_ops(entry.id, acc.id).unwrap());
+
+    store
+        .defer_queue_item(start, 2, at(9, 5), "timeout")
+        .unwrap();
+    store.fail_queue_item(stop, "rejected").unwrap();
+    let queue = store.queue(acc.id).unwrap();
+    assert_eq!((queue[0].attempts, queue[0].next_attempt_at), (2, at(9, 5)));
+    assert!(queue[1].failed);
+
+    store.make_due(acc.id).unwrap();
+    assert_eq!(store.queue(acc.id).unwrap()[0].next_attempt_at, from_ms(0));
+    store.retry_entry(entry.id, acc.id).unwrap();
+    assert!(!store.queue(acc.id).unwrap()[1].failed);
+
+    store.remove_queue_item(update).unwrap();
+    assert_eq!(store.pending_count(acc.id).unwrap(), 2);
+    store.drop_ops(entry.id, acc.id).unwrap();
+    assert_eq!(store.pending_count(acc.id).unwrap(), 0);
+}
+
+#[test]
+fn deleting_account_keeps_entries_and_drops_its_data() {
+    let store = Store::open_in_memory().unwrap();
+    let a = account("A");
+    let b = account("B");
+    store.insert_account(&a).unwrap();
+    store.insert_account(&b).unwrap();
+    store
+        .replace_catalog(
+            a.id,
+            &Catalog {
+                clients: vec![Client {
+                    id: "c".into(),
+                    name: "C".into(),
+                    archived: false,
+                }],
+                ..Catalog::default()
+            },
+        )
+        .unwrap();
+    let mut kept = finished(at(9, 0), at(10, 0));
+    kept.targets.push(SyncTarget::new(a.id, SyncMode::Timer));
+    kept.targets.push(SyncTarget::new(b.id, SyncMode::Timer));
+    let mut tombstone = finished(at(10, 0), at(11, 0));
+    tombstone.deleted = true;
+    tombstone
+        .targets
+        .push(SyncTarget::new(a.id, SyncMode::Timer));
+    store.save_entry(&kept).unwrap();
+    store.save_entry(&tombstone).unwrap();
+    store
+        .enqueue(kept.id, a.id, Op::Update, Some(&kept))
+        .unwrap();
+
+    store.delete_account(a.id).unwrap();
+
+    assert_eq!(store.account(a.id).unwrap(), None);
+    assert_eq!(store.catalog(a.id).unwrap(), Catalog::default());
+    assert_eq!(store.pending_count(a.id).unwrap(), 0);
+    let kept = store.entry(kept.id).unwrap().unwrap();
+    assert_eq!(kept.targets.len(), 1);
+    assert_eq!(kept.targets[0].account_id, b.id);
+    assert_eq!(store.entry(tombstone.id).unwrap(), None);
+}
+
+#[test]
+fn tx_rolls_back_on_error() {
+    let store = Store::open_in_memory().unwrap();
+    let entry = finished(at(9, 0), at(10, 0));
+    let result: Result<()> = store.tx(|s| {
+        s.save_entry(&entry)?;
+        Err(StoreError::Corrupt("boom".into()))
+    });
+    assert!(result.is_err());
+    assert_eq!(store.entry(entry.id).unwrap(), None);
+}
+
+#[test]
+fn timestamps_keep_millisecond_precision() {
+    let store = Store::open_in_memory().unwrap();
+    let start = at(9, 0) + Duration::milliseconds(123);
+    let entry = finished(start, start + Duration::minutes(5));
+    store.save_entry(&entry).unwrap();
+    assert_eq!(store.entry(entry.id).unwrap().unwrap().start, start);
+}

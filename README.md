@@ -36,8 +36,8 @@ Planning lives in `openspec/` (architecture: `openspec/references/architecture.m
 
 | Crate | Purpose |
 |---|---|
-| `crates/tt-core` | Domain model, settings, core worker. No UI or platform code. |
-| `crates/tt-platform` | OS integrations: single instance, start at login, macOS app hooks. |
+| `crates/tt-core` | Domain model, SQLite store, provider trait, sync engine, settings, core worker. No UI or platform code. |
+| `crates/tt-platform` | OS integrations: single instance, start at login, OS credential store, macOS app hooks. |
 | `crates/tt-provider-jibble`, `crates/tt-provider-clockify` | Time-tracking providers (stubs for now). |
 | `crates/tt-app` | The `stint` binary: iced UI and app lifecycle. |
 | `xtask` | Developer tasks (`cargo xtask footprint`). |
@@ -116,7 +116,7 @@ Footprint against the targets (binary size, memory, idle CPU; runs the app for a
 cargo xtask footprint
 ```
 
-Logs, settings and development environment variables: `docs/troubleshooting.md`. Measured footprint: `docs/footprint.md`. CI jobs and their local equivalents: `docs/ci.md`.
+Accounts, local-only mode and syncing: `docs/accounts.md`. Logs, settings and development environment variables: `docs/troubleshooting.md`. Measured footprint: `docs/footprint.md`. CI jobs and their local equivalents: `docs/ci.md`.
 
 ## Contributing
 

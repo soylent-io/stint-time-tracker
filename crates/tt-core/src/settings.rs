@@ -14,6 +14,8 @@ pub struct Settings {
     pub start_at_login: bool,
     #[serde(deserialize_with = "lenient_theme")]
     pub theme: ThemePreference,
+    /// The first-run welcome dialog was answered or closed.
+    pub onboarding_done: bool,
 }
 
 /// Window theme. Unknown values in the file fall back to [`ThemePreference::System`].
@@ -173,6 +175,7 @@ mod tests {
         let settings = Settings {
             start_at_login: true,
             theme: ThemePreference::Dark,
+            onboarding_done: true,
         };
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
@@ -191,7 +194,10 @@ mod tests {
         let dir = store.path().parent().unwrap();
         assert_eq!(files(dir), ["settings.toml"]);
         let text = std::fs::read_to_string(store.path()).unwrap();
-        assert_eq!(text, "start_at_login = true\ntheme = \"system\"\n");
+        assert_eq!(
+            text,
+            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\n"
+        );
     }
 
     #[test]

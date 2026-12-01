@@ -1,0 +1,112 @@
+# Accounts, local-only mode and syncing
+
+Stint keeps every time entry on your computer first. An **account** connects
+Stint to a time-tracking service (a *provider*, e.g. Jibble), so entries are
+also recorded there. Without an account, Stint runs in **local-only** mode.
+
+## First launch
+
+On the first launch with no account, a welcome dialog offers:
+
+- **Connect <provider>** — one button per available provider (see below).
+- **Continue without an account** — use local-only mode.
+
+The dialog appears only once: choosing either option, or closing the dialog,
+counts as an answer. Everything it offers stays available under
+**Settings → Accounts**.
+
+## Connecting a provider
+
+The same steps run in the welcome dialog and under **Settings → Accounts → Add
+account**:
+
+1. **Choose the provider** ("Connect Jibble").
+2. **Create credentials.** The dialog lists the provider's steps and a link to
+   the page where credentials (e.g. an API client ID and secret) are created.
+3. **Enter the credentials** and press **Verify**. Stint asks the provider who
+   they belong to. Nothing is saved yet.
+   - Rejected credentials show the provider's message; fix them and verify
+     again, or press **Back** to return to the choices.
+   - If the provider cannot be reached, the dialog says so and offers **Retry**.
+4. **Connected as** shows your name and organization. Pick the **default sync
+   mode** when the provider offers more than one, and read any policy warnings
+   (e.g. organization rules that block API time entries).
+5. **Finish** saves the account and makes it current. From the welcome dialog,
+   finishing opens the main window.
+
+Secrets (API keys, client secrets, tokens) are stored only in the operating
+system's credential store: macOS Keychain, Windows Credential Manager, or the
+Secret Service on Linux (GNOME Keyring, KWallet). They never appear in
+Stint's settings file, database or logs. On Linux without a Secret Service the
+account cannot be added and Stint names the missing service.
+
+## Settings → Accounts
+
+- **Local only** — make local-only mode current. While it is current you can
+  add your own clients, projects and activities.
+- One row per account with its person and organization:
+  - **Make current** — sync with this account from now on. Refused while an
+    entry runs: stop it first.
+  - **Default sync mode** — when the provider offers several.
+  - **Refresh catalog** — reload clients, projects and activities now (also
+    done at startup and every hour; archived items are not offered).
+  - **Sync entries…** — ask the catch-up question again (see below).
+  - **Remove** — asks first and says how many unsynced changes would be lost.
+    Removing deletes the account's secret, cached catalog, sync status and
+    queued changes. Your entries stay on this computer.
+  - **⚠ Needs attention** — the provider rejected the credentials; syncing for
+    the account is paused. **Enter new credentials** repeats the connection
+    steps for that account.
+
+## Which provider syncs
+
+Only the **current** account syncs, live and without prompts. Each entry keeps a
+separate sync status per provider; the history shows only the current one:
+**synced** or **not synced** (nothing in local-only mode). Hover or select a
+not-synced entry to see the provider's error and retry it.
+
+When you edit or delete an entry, the change goes to the current provider.
+Other providers that have the entry remember that it is *outdated* or *pending
+delete* and receive the change when they become current again.
+
+Local data wins: if you change or delete an entry in the provider's own app,
+Stint puts its version back on the next sync. Entries you create there are
+imported. Corrections made by someone else (e.g. a manager) and entries in
+approved or locked periods are taken over instead.
+
+## Catch-up sync ("Sync N entries to <provider>?")
+
+When an account becomes current (connected, logged in again, or made current)
+and it is missing entries, has outdated ones or pending deletes, Stint asks
+once:
+
+> Sync 40 entries to Jibble?
+
+- **Sync** sends them: new entries oldest first, then updates and deletes.
+- **Not now** sends nothing; the question returns on the next switch or from
+  **Settings → Accounts → Sync entries…**.
+- **Details** shows how many are new, updated and deleted, and lists new entries
+  whose client, project or activity name the provider does not have (matched by
+  name, ignoring case). They are sent without those fields unless you untick
+  **Include entries with unmatched names**; excluded entries stay unsynced for
+  that provider.
+
+No question appears when the provider already has everything.
+
+## Connection status
+
+The top of the main window shows the current account's connection, always as
+an icon and text:
+
+| Status | Meaning |
+|---|---|
+| ⌂ Local only | No account is current; nothing is sent anywhere. |
+| … Checking… | Stint is checking the connection (e.g. the window opened after a while). |
+| ✓ Online | The last request succeeded and nothing is waiting. |
+| ↻ Syncing · 3 changes pending | Changes are being sent. |
+| ⚠ Offline since 10:42 · 3 changes waiting | Two requests in a row (or a request and a check) failed at the network level. Stint checks every 30 seconds and right after a network change (and, once idle detection lands, after wake or unlock), and sends the waiting changes once the provider answers. |
+| ✖ Jibble error: … | The provider answered with an error (e.g. maintenance). This is not "offline". |
+| ✖ Jibble rejected the credentials: … | The account needs attention. |
+
+Click the status while Offline or on a provider error to **retry now**. On
+rejected credentials, clicking opens the account settings.

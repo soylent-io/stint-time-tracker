@@ -41,3 +41,27 @@ pub const fn for_os(os: Os) -> Style {
 }
 
 pub const STYLE: Style = for_os(Os::current());
+
+/// Body text.
+pub fn body<'a>(s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    iced::widget::text(s).size(STYLE.text_size)
+}
+
+/// Secondary text (hints, details, errors next to controls).
+pub fn small<'a>(s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    iced::widget::text(s).size(STYLE.small_text_size)
+}
+
+/// Window and section titles.
+pub fn title<'a>(s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    iced::widget::text(s).size(STYLE.title_size)
+}
+
+/// "1 change", "3 changes".
+pub fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}

@@ -1,0 +1,746 @@
+use futures::StreamExt;
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+
+use super::*;
+
+fn deps(dir: &tempfile::TempDir) -> Deps {
+    Deps::new(SettingsStore::new(dir.path().join("settings.toml")))
+}
+
+fn app() -> (App, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    (App::new(deps(&dir)), dir)
+}
+
+/// Opens the main window and returns its id.
+fn open(app: &mut App) -> window::Id {
+    assert_eq!(
+        app.update(Message::Activate),
+        [Effect::OpenWindow(WindowKind::Main)]
+    );
+    let id = window::Id::unique();
+    assert_eq!(
+        app.update(Message::WindowOpened(WindowKind::Main, id)),
+        [Effect::DetectTheme]
+    );
+    id
+}
+
+/// Next command that is not a window notification.
+fn next_command(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> Command {
+    loop {
+        match rx.try_recv().unwrap() {
+            Command::WindowOpened | Command::WindowClosed => {}
+            command => return command,
+        }
+    }
+}
+
+fn with_core(app: &mut App) -> tokio::sync::mpsc::UnboundedReceiver<Command> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    assert_eq!(app.update(Message::Core(worker::Event::Ready(tx))), []);
+    rx
+}
+
+#[test]
+fn boot_opens_window_and_reconciles_login_item() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        App::boot(deps(&dir)).1,
+        [Effect::OpenWindow(WindowKind::Main)]
+    );
+
+    let mut managed = deps(&dir);
+    managed.options.manage_login_items = true;
+    managed.settings.start_at_login = true;
+    assert_eq!(
+        App::boot(managed).1,
+        [
+            Effect::OpenWindow(WindowKind::Main),
+            Effect::ApplyStartAtLogin(true)
+        ]
+    );
+}
+
+#[test]
+fn opening_window_is_not_duplicated() {
+    let (mut app, _dir) = app();
+    assert_eq!(
+        app.update(Message::Activate),
+        [Effect::OpenWindow(WindowKind::Main)]
+    );
+    assert_eq!(app.window(), WindowState::Opening);
+    assert_eq!(app.update(Message::Reopen), []);
+}
+
+#[test]
+fn activate_and_reopen_open_or_focus_window() {
+    for message in [Message::Activate, Message::Reopen] {
+        let (mut app, _dir) = app();
+        assert_eq!(
+            app.update(message.clone()),
+            [Effect::OpenWindow(WindowKind::Main)]
+        );
+        let id = window::Id::unique();
+        app.update(Message::WindowOpened(WindowKind::Main, id));
+        assert_eq!(app.update(message), [Effect::FocusWindow(id)]);
+    }
+}
+
+#[test]
+fn background_launch_never_takes_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(Deps {
+        options: Options {
+            background: true,
+            ..Options::default()
+        },
+        ..deps(&dir)
+    });
+    app.update(Message::Activate);
+    assert_eq!(
+        app.update(Message::WindowOpened(
+            WindowKind::Main,
+            window::Id::unique()
+        )),
+        [Effect::DetectTheme, Effect::ReturnFocus]
+    );
+    assert_eq!(app.update(Message::Activate), []);
+}
+
+#[test]
+fn close_request_closes_window_and_keeps_running() {
+    let (mut app, _dir) = app();
+    let id = open(&mut app);
+    assert_eq!(
+        app.update(Message::CloseRequested(id)),
+        [Effect::CloseWindow(id)]
+    );
+    assert_eq!(app.window(), WindowState::Closed);
+    // Still running: a relaunch creates a new window.
+    assert_eq!(
+        app.update(Message::Activate),
+        [Effect::OpenWindow(WindowKind::Main)]
+    );
+}
+
+#[test]
+fn close_main_window_closes_only_when_open() {
+    let (mut app, _dir) = app();
+    assert_eq!(app.update(Message::CloseMainWindow), []);
+    let id = open(&mut app);
+    assert_eq!(
+        app.update(Message::CloseMainWindow),
+        [Effect::CloseWindow(id)]
+    );
+}
+
+#[test]
+fn window_closed_elsewhere_is_tracked() {
+    let (mut app, _dir) = app();
+    let id = open(&mut app);
+    app.update(Message::WindowClosed(id));
+    assert_eq!(app.window(), WindowState::Closed);
+}
+
+#[test]
+fn theme_follows_detection() {
+    let (mut app, _dir) = app();
+    assert_eq!(app.theme(), None);
+    app.update(Message::OsThemeDetected(Theme::Dark));
+    assert_eq!(app.theme(), Some(Theme::Dark));
+}
+
+#[test]
+fn focus_rereads_os_theme_only_for_system_setting() {
+    let (mut app, _dir) = app();
+    assert_eq!(app.update(Message::WindowFocused), [Effect::DetectTheme]);
+    let _rx = with_core(&mut app);
+    app.update(Message::ThemeChanged(ThemePreference::Light));
+    assert_eq!(app.update(Message::WindowFocused), []);
+    let id = window::Id::unique();
+    assert_eq!(app.update(Message::WindowOpened(WindowKind::Main, id)), []);
+}
+
+#[test]
+fn theme_change_applies_and_saves() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.update(Message::OsThemeDetected(Theme::Light));
+    assert_eq!(app.update(Message::ThemeChanged(ThemePreference::Dark)), []);
+    assert_eq!(app.theme(), Some(Theme::Dark));
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        Command::SaveSettings(Settings {
+            theme: ThemePreference::Dark,
+            ..Settings::default()
+        })
+    );
+    assert_eq!(
+        app.update(Message::ThemeChanged(ThemePreference::System)),
+        [Effect::DetectTheme]
+    );
+    assert_eq!(app.theme(), Some(Theme::Light));
+}
+
+#[test]
+fn quit_waits_for_core_then_exits() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let id = open(&mut app);
+    assert_eq!(
+        app.update(Message::Quit),
+        [Effect::CloseWindow(id), Effect::StartQuitTimer]
+    );
+    assert_eq!(next_command(&mut rx), Command::Quit);
+    assert_eq!(
+        app.update(Message::Core(worker::Event::Stopped)),
+        [Effect::Exit]
+    );
+    assert_eq!(app.update(Message::QuitTimedOut), []);
+    assert_eq!(app.update(Message::Quit), []);
+    assert_eq!(app.update(Message::Activate), []);
+}
+
+#[test]
+fn quit_releases_single_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let instance = InstanceHandle::default();
+    let mut app = App::new(Deps {
+        instance: Some(instance.clone()),
+        ..deps(&dir)
+    });
+    assert!(!instance.is_released());
+    app.update(Message::Quit);
+    assert!(instance.is_released());
+}
+
+#[test]
+fn quit_before_core_ready_stops_core_once_ready() {
+    let (mut app, _dir) = app();
+    app.update(Message::StartAtLoginToggled(true));
+    assert_eq!(app.update(Message::Quit), [Effect::StartQuitTimer]);
+    let mut rx = with_core(&mut app);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        Command::SaveSettings(Settings {
+            start_at_login: true,
+            ..Settings::default()
+        })
+    );
+    assert_eq!(rx.try_recv().unwrap(), Command::Quit);
+}
+
+#[test]
+fn window_opening_during_quit_is_closed() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.update(Message::Activate);
+    app.update(Message::Quit);
+    let id = window::Id::unique();
+    assert_eq!(
+        app.update(Message::WindowOpened(WindowKind::Main, id)),
+        [Effect::CloseWindow(id)]
+    );
+}
+
+#[test]
+fn save_failure_is_shown_until_next_save() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.update(Message::Core(worker::Event::SaveFailed("disk full".into())));
+    assert_eq!(app.save_error.as_deref(), Some("disk full"));
+    app.update(Message::ThemeChanged(ThemePreference::Dark));
+    assert_eq!(app.save_error, None);
+}
+
+#[test]
+fn quit_with_dead_core_exits() {
+    let (mut app, _dir) = app();
+    drop(with_core(&mut app));
+    assert_eq!(
+        app.update(Message::Quit),
+        [Effect::StartQuitTimer, Effect::Exit]
+    );
+}
+
+#[test]
+fn quit_timeout_exits() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.update(Message::Quit);
+    assert_eq!(app.update(Message::QuitTimedOut), [Effect::Exit]);
+}
+
+#[test]
+fn macos_terminate_replies_instead_of_exit() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    assert_eq!(
+        app.update(Message::TerminateRequested),
+        [Effect::StartQuitTimer]
+    );
+    assert_eq!(
+        app.update(Message::Core(worker::Event::Stopped)),
+        [Effect::ReplyTerminate]
+    );
+}
+
+#[test]
+fn terminate_after_quit_finished_is_answered() {
+    let (mut app, _dir) = app();
+    app.update(Message::Quit);
+    app.update(Message::QuitTimedOut);
+    assert_eq!(
+        app.update(Message::TerminateRequested),
+        [Effect::ReplyTerminate]
+    );
+}
+
+#[test]
+fn toggle_start_at_login_saves_via_core_and_applies() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(Deps {
+        options: Options {
+            manage_login_items: true,
+            ..Options::default()
+        },
+        ..deps(&dir)
+    });
+    let mut rx = with_core(&mut app);
+    assert_eq!(
+        app.update(Message::StartAtLoginToggled(true)),
+        [Effect::ApplyStartAtLogin(true)]
+    );
+    assert!(app.settings().start_at_login);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        Command::SaveSettings(Settings {
+            start_at_login: true,
+            ..Settings::default()
+        })
+    );
+}
+
+#[test]
+fn toggle_in_isolated_profile_leaves_login_items_alone() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    assert_eq!(app.update(Message::StartAtLoginToggled(true)), []);
+}
+
+#[test]
+fn quit_shortcut_is_ctrl_q() {
+    let q = Key::Character("q".into());
+    assert!(is_quit_shortcut(&q, Modifiers::CTRL));
+    assert!(is_quit_shortcut(
+        &Key::Character("Q".into()),
+        Modifiers::CTRL
+    ));
+    assert!(!is_quit_shortcut(&q, Modifiers::CTRL | Modifiers::SHIFT));
+    assert!(!is_quit_shortcut(&q, Modifiers::empty()));
+    assert!(!is_quit_shortcut(
+        &Key::Named(Named::Escape),
+        Modifiers::CTRL
+    ));
+}
+
+#[tokio::test]
+async fn ping_round_trips_through_core() {
+    let (mut app, _dir) = app();
+    let mut events = Box::pin(worker::run(app.core_config.clone()));
+    let ready = events.next().await.unwrap();
+    let worker::Event::Ready(tx) = &ready else {
+        panic!("first event must be Ready");
+    };
+    tx.send(Command::Ping).unwrap();
+    app.update(Message::Core(ready));
+    while app.core_state().pings == 0 {
+        app.update(Message::Core(events.next().await.unwrap()));
+    }
+    assert_eq!(app.core_state().pings, 1);
+}
+
+#[test]
+fn about_dialog_shows_version() {
+    let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+    let (mut app, _dir) = app();
+    let id = open(&mut app);
+
+    let mut ui = iced_test::simulator(app.view(id));
+    assert!(ui.find(version.as_str()).is_err());
+    ui.click("About").unwrap();
+    for message in ui.into_messages() {
+        app.update(message);
+    }
+
+    let mut ui = iced_test::simulator(app.view(id));
+    assert!(ui.find(version.as_str()).is_ok(), "About shows {version}");
+}
+
+// ---- accounts, onboarding, status ----
+
+use tt_core::model::{Account, Identity, ProviderKind};
+use tt_core::provider::{Capabilities, CredentialField, SetupInfo};
+use tt_core::registry::ProviderInfo;
+use tt_core::sync::connectivity::Connectivity;
+use tt_core::worker::{AccountView, Event as CoreEvent, VerifyFailure};
+
+fn fake_info() -> ProviderInfo {
+    ProviderInfo {
+        kind: ProviderKind::new("fake"),
+        setup: SetupInfo {
+            display_name: "Fake".into(),
+            steps: vec!["Open the admin page".into(), "Create an API key".into()],
+            credentials_url: Some("https://fake.example/keys".into()),
+            fields: vec![CredentialField {
+                key: "api_key".into(),
+                label: "API key".into(),
+                secret: true,
+            }],
+        },
+        capabilities: Capabilities {
+            sync_modes: vec![SyncMode::ClockInOut, SyncMode::HourEntry],
+            ..Capabilities::default()
+        },
+    }
+}
+
+fn state(accounts: Vec<AccountView>) -> AppState {
+    AppState {
+        providers: vec![fake_info()],
+        accounts,
+        ..AppState::default()
+    }
+}
+
+fn account_view(pending: usize, needs_attention: Option<&str>) -> AccountView {
+    AccountView {
+        account: Account {
+            id: AccountId::new(),
+            kind: ProviderKind::new("fake"),
+            display_name: "Fake".into(),
+            identity: Identity {
+                person: "Ada".into(),
+                organization: "Engines".into(),
+                warnings: vec![],
+            },
+            default_sync_mode: SyncMode::ClockInOut,
+            needs_attention: needs_attention.map(str::to_owned),
+            created_at: chrono::Utc::now(),
+        },
+        current: true,
+        pending,
+    }
+}
+
+fn core_state(app: &mut App, s: AppState) -> Vec<Effect> {
+    app.update(Message::Core(CoreEvent::State(Box::new(s))))
+}
+
+/// Clicks a button in a window's view and feeds the messages back.
+fn click(app: &mut App, id: window::Id, label: &str) -> Vec<Effect> {
+    let mut ui = iced_test::simulator(app.view(id));
+    ui.click(label).unwrap_or_else(|_| panic!("no {label}"));
+    let messages: Vec<_> = ui.into_messages().collect();
+    messages.into_iter().flat_map(|m| app.update(m)).collect()
+}
+
+fn find(app: &App, id: window::Id, label: &str) -> bool {
+    iced_test::simulator(app.view(id)).find(label).is_ok()
+}
+
+fn open_kind(app: &mut App, kind: WindowKind) -> window::Id {
+    let id = window::Id::unique();
+    app.update(Message::WindowOpened(kind, id));
+    id
+}
+
+#[test]
+fn first_launch_without_accounts_opens_welcome_once() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    assert_eq!(
+        core_state(&mut app, state(vec![])),
+        [Effect::OpenWindow(WindowKind::Welcome)]
+    );
+    assert_eq!(core_state(&mut app, state(vec![])), []);
+}
+
+#[test]
+fn welcome_not_shown_after_onboarding_or_with_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut done = deps(&dir);
+    done.settings.onboarding_done = true;
+    let mut app = App::new(done);
+    let _rx = with_core(&mut app);
+    assert_eq!(core_state(&mut app, state(vec![])), []);
+
+    let (mut app, _dir) = self::app();
+    let _rx = with_core(&mut app);
+    assert_eq!(core_state(&mut app, state(vec![account_view(0, None)])), []);
+}
+
+#[test]
+fn continue_without_account_finishes_onboarding() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    core_state(&mut app, state(vec![]));
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    assert!(find(&app, id, "Connect Fake"));
+    let effects = click(&mut app, id, ui::welcome::CONTINUE_LOCAL);
+    assert!(effects.contains(&Effect::CloseWindow(id)));
+    assert!(app.settings().onboarding_done);
+    assert!(matches!(next_command(&mut rx), Command::SaveSettings(s) if s.onboarding_done));
+}
+
+#[test]
+fn closing_welcome_counts_as_skip() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    core_state(&mut app, state(vec![]));
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    assert_eq!(
+        app.update(Message::CloseRequested(id)),
+        [Effect::CloseWindow(id)]
+    );
+    assert!(app.settings().onboarding_done);
+    assert_eq!(app.window_state(WindowKind::Welcome), WindowState::Closed);
+}
+
+#[test]
+fn connect_from_welcome_verifies_saves_and_opens_main() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    core_state(&mut app, state(vec![]));
+    let main = open(&mut app);
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    click(&mut app, id, "Connect Fake");
+    assert!(find(&app, id, "1. Open the admin page"));
+    assert!(find(&app, id, "https://fake.example/keys"));
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Field("api_key".into(), "k-1".into()),
+    ));
+    click(&mut app, id, "Verify");
+    assert!(matches!(
+        next_command(&mut rx),
+        Command::VerifyCredentials { .. }
+    ));
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("fake"),
+        result: Ok(Identity {
+            person: "Ada".into(),
+            organization: "Engines".into(),
+            warnings: vec!["Selfies required".into()],
+        }),
+    }));
+    assert!(find(&app, id, "Connected as Ada · Engines"));
+    assert!(find(&app, id, "⚠ Selfies required"));
+    click(&mut app, id, "Finish");
+    assert!(matches!(
+        next_command(&mut rx),
+        Command::AddAccount {
+            default_sync_mode: SyncMode::ClockInOut,
+            ..
+        }
+    ));
+    let effects = app.update(Message::Core(CoreEvent::AccountSaved(AccountId::new())));
+    assert!(effects.contains(&Effect::CloseWindow(id)));
+    assert!(
+        effects.contains(&Effect::FocusWindow(main)),
+        "finishing opens the main window"
+    );
+    assert!(app.settings().onboarding_done);
+}
+
+#[test]
+fn failed_verification_shows_error_and_back_returns_to_choices() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    core_state(&mut app, state(vec![]));
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    click(&mut app, id, "Connect Fake");
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Field("api_key".into(), "bad".into()),
+    ));
+    click(&mut app, id, "Verify");
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("fake"),
+        result: Err(VerifyFailure {
+            message: "invalid key".into(),
+            network: false,
+        }),
+    }));
+    assert!(find(&app, id, "Fake rejected the credentials: invalid key"));
+    click(&mut app, id, "Back");
+    assert!(find(&app, id, ui::welcome::CONTINUE_LOCAL));
+}
+
+#[test]
+fn settings_add_account_flow() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    core_state(&mut app, state(vec![]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    click(&mut app, id, "Add account");
+    click(&mut app, id, "Connect Fake");
+    app.update(Message::Connect(
+        Owner::Settings,
+        connect::Msg::Field("api_key".into(), "k".into()),
+    ));
+    click(&mut app, id, "Verify");
+    assert!(matches!(
+        next_command(&mut rx),
+        Command::VerifyCredentials { .. }
+    ));
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("fake"),
+        result: Ok(Identity::default()),
+    }));
+    click(&mut app, id, "Finish");
+    assert!(matches!(
+        next_command(&mut rx),
+        Command::AddAccount { replace: None, .. }
+    ));
+    app.update(Message::Core(CoreEvent::AccountSaved(AccountId::new())));
+    assert!(find(&app, id, "Add account"), "flow closed");
+}
+
+#[test]
+fn set_current_and_remove_with_confirmation() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let mut other = account_view(3, None);
+    other.current = false;
+    let other_id = other.account.id;
+    core_state(&mut app, state(vec![other]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    click(&mut app, id, "Make current");
+    assert_eq!(
+        next_command(&mut rx),
+        Command::SetCurrentAccount(Some(other_id))
+    );
+    click(&mut app, id, "Remove");
+    assert!(find(
+        &app,
+        id,
+        "Remove Fake? 3 unsynced changes will be lost. Entries stay on this computer."
+    ));
+    assert!(rx.try_recv().is_err(), "nothing removed before confirming");
+    click(&mut app, id, "Cancel");
+    assert!(rx.try_recv().is_err());
+    click(&mut app, id, "Remove");
+    app.update(Message::ConfirmRemove(other_id));
+    assert_eq!(next_command(&mut rx), Command::RemoveAccount(other_id));
+}
+
+#[test]
+fn needs_attention_badge_and_reconnect() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let view = account_view(0, Some("token revoked"));
+    let account = view.account.id;
+    core_state(&mut app, state(vec![view]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    assert!(find(&app, id, "⚠ Needs attention: token revoked"));
+    click(&mut app, id, "Enter new credentials");
+    assert_eq!(
+        app.settings_flow.as_ref().and_then(|f| f.replace),
+        Some(account)
+    );
+}
+
+#[test]
+fn refresh_catalog_button() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    core_state(&mut app, state(vec![account_view(0, None)]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    click(&mut app, id, "Refresh catalog");
+    assert_eq!(next_command(&mut rx), Command::RefreshCatalog);
+}
+
+#[test]
+fn status_bar_retry_and_auth_click() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let id = open(&mut app);
+    let since = chrono::Utc::now();
+    core_state(
+        &mut app,
+        AppState {
+            connectivity: Connectivity::Offline { since, pending: 2 },
+            ..state(vec![])
+        },
+    );
+    let (icon, text) = ui::status::label(&app.core_state().connectivity, |t| {
+        t.with_timezone(&chrono::Local).format("%H:%M").to_string()
+    });
+    click(&mut app, id, &format!("{icon} {text}"));
+    assert_eq!(next_command(&mut rx), Command::RetryNow);
+}
+
+#[test]
+fn catch_up_question_in_main_window() {
+    use tt_core::sync::catchup::CatchUpPlan;
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let id = open(&mut app);
+    let plan = CatchUpPlan {
+        account: AccountId::new(),
+        new: vec![tt_core::model::EntryId::new(); 2],
+        ..CatchUpPlan::default()
+    };
+    core_state(
+        &mut app,
+        AppState {
+            catch_up: Some(worker::CatchUpOffer {
+                provider: "Fake".into(),
+                plan,
+            }),
+            ..state(vec![])
+        },
+    );
+    assert!(find(&app, id, "Sync 2 entries to Fake?"));
+    click(&mut app, id, "Sync");
+    assert_eq!(
+        next_command(&mut rx),
+        Command::CatchUp {
+            include_unmatched: true
+        }
+    );
+    click(&mut app, id, "Not now");
+    assert_eq!(next_command(&mut rx), Command::DismissCatchUp);
+}
+
+#[test]
+fn local_items_are_added_from_settings() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    core_state(&mut app, state(vec![]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    app.update(Message::LocalNameChanged("Acme".into()));
+    click(&mut app, id, "Add");
+    assert!(matches!(next_command(&mut rx), Command::AddLocalItem { name, .. } if name == "Acme"));
+}
+
+#[test]
+fn no_welcome_when_store_is_unreadable() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    let s = AppState {
+        store_error: Some("newer version".into()),
+        ..state(vec![])
+    };
+    assert_eq!(core_state(&mut app, s), []);
+}
