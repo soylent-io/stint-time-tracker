@@ -4,12 +4,13 @@ Ordered list of OpenSpec changes. Implement top to bottom; a change starts only 
 
 Status legend: ⬜ not started · ⏳ in progress · ✅ done
 
-**Current target: changes 2–11, 16 and 17**, in lane sessions (maintainer decision, overriding one change per session):
+**Current target: changes 2–11, 14, 16 and 17**, in lane sessions (maintainer decision, overriding one change per session):
 - **Lane A:** 2 → 3
 - **Lane B:** 4 → 5 → 6 → 7 → 8
 - **Lane C:** 9 → 10 → 11, started once 6 is merged into `main`
 - **Lane D:** 17 (solidtime provider), needs only the provider framework (4)
 - **Lane E:** 16 (Kimai provider), needs only the provider framework (4)
+- **Lane F:** 14 (Clockify provider), needs only the provider framework (4)
 
 Each lane session implements its changes in order, commits each finished change separately (with the full workflow per change) and runs `/compact` between changes. The coordinating session merges each finished change into `main`. Changes 12–15 wait.
 
@@ -31,7 +32,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
 | 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
-| 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 8 |  |
+| 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 4 |  |
 | 15 | ⬜ | [add-pomodoro](../changes/add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |  |
 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.
