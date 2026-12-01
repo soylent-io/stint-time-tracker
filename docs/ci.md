@@ -7,7 +7,7 @@
 | Job | Runner | Steps |
 |---|---|---|
 | `lint` | `ubuntu-latest` | `cargo fmt --check`, clippy with `-D warnings`, `cargo deny check` |
-| `test (aarch64-apple-darwin)` | `macos-latest` | nextest, release build, size report |
+| `test (aarch64-apple-darwin)` | `macos-latest` | clippy (not on Linux, which `lint` covers), nextest, release build, size report |
 | `test (x86_64-apple-darwin)` | `macos-15-intel` | same |
 | `test (x86_64-pc-windows-msvc)` | `windows-latest` | same |
 | `test (x86_64-unknown-linux-gnu)` | `ubuntu-latest` | same |

@@ -18,11 +18,18 @@ pub enum Reconciled {
 }
 
 /// Makes the OS registration match the setting, which is the source of truth.
+/// An existing registration is rewritten, so it follows a moved executable.
 pub fn reconcile(desired: bool, items: &dyn LoginItems) -> io::Result<Reconciled> {
     match (desired, items.is_registered()?) {
-        (true, false) => items.register().map(|()| Reconciled::Registered),
+        (true, registered) => items.register().map(|()| {
+            if registered {
+                Reconciled::Unchanged
+            } else {
+                Reconciled::Registered
+            }
+        }),
         (false, true) => items.unregister().map(|()| Reconciled::Unregistered),
-        _ => Ok(Reconciled::Unchanged),
+        (false, false) => Ok(Reconciled::Unchanged),
     }
 }
 
@@ -37,7 +44,7 @@ impl AutoLaunchItems {
             .ok_or_else(|| io::Error::other("executable path is not UTF-8"))?;
         auto_launch::AutoLaunchBuilder::new()
             .set_app_name(app_name)
-            .set_app_path(exe)
+            .set_app_path(&launch_path(exe))
             .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
             .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
             .set_linux_launch_mode(auto_launch::LinuxLaunchMode::XdgAutostart)
@@ -45,6 +52,34 @@ impl AutoLaunchItems {
             .map(Self)
             .map_err(io::Error::other)
     }
+}
+
+/// `auto-launch` writes the path unquoted into the Windows Run key and the
+/// desktop entry's `Exec=` line; quote it there. macOS takes it verbatim.
+fn launch_path(exe: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{exe}\"")
+    } else if cfg!(target_os = "macos") {
+        exe.to_owned()
+    } else {
+        desktop_exec_quoted(exe)
+    }
+}
+
+/// Quotes an `Exec=` argument per the Desktop Entry spec (the `\\` doubling
+/// is the string-value escape applied on top of the quoting rules).
+fn desktop_exec_quoted(arg: &str) -> String {
+    let mut out = String::from("\"");
+    for c in arg.chars() {
+        match c {
+            '"' | '`' | '$' => out.extend(['\\', '\\', c]),
+            '\\' => out.push_str("\\\\\\\\"),
+            '%' => out.push_str("%%"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 impl LoginItems for AutoLaunchItems {
@@ -112,12 +147,29 @@ mod tests {
     }
 
     #[test]
-    fn matching_state_is_left_alone() {
-        for state in [true, false] {
-            let items = fake(state);
-            assert_eq!(reconcile(state, &items).unwrap(), Reconciled::Unchanged);
-            assert!(items.calls.borrow().is_empty());
-        }
+    fn absent_and_disabled_is_left_alone() {
+        let items = fake(false);
+        assert_eq!(reconcile(false, &items).unwrap(), Reconciled::Unchanged);
+        assert!(items.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn present_and_enabled_is_rewritten_for_the_current_path() {
+        let items = fake(true);
+        assert_eq!(reconcile(true, &items).unwrap(), Reconciled::Unchanged);
+        assert_eq!(*items.calls.borrow(), ["register"]);
+    }
+
+    #[test]
+    fn desktop_exec_path_is_quoted_and_escaped() {
+        assert_eq!(
+            desktop_exec_quoted("/home/a b/My Apps/stint"),
+            r#""/home/a b/My Apps/stint""#
+        );
+        assert_eq!(
+            desktop_exec_quoted(r#"/x/$a"`\100%"#),
+            r#""/x/\\$a\\"\\`\\\\100%%""#
+        );
     }
 
     #[test]

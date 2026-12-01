@@ -1,5 +1,6 @@
 //! Launch options read from the environment (development and tests only).
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// Keeps all app state (settings, logs, single-instance socket) under this
@@ -16,11 +17,12 @@ pub struct LaunchOptions {
 
 impl LaunchOptions {
     pub fn from_env() -> Self {
-        Self::from_vars(|name| std::env::var_os(name).and_then(|v| v.into_string().ok()))
+        Self::from_vars(|name| std::env::var_os(name))
     }
 
-    /// Builds the options from a variable lookup.
-    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
+    /// Builds the options from a variable lookup. Values need not be UTF-8, so a
+    /// test's profile dir is never silently dropped for the real profile.
+    pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Self {
         Self {
             profile_dir: var(PROFILE_DIR_ENV)
                 .filter(|v| !v.is_empty())
@@ -38,7 +40,7 @@ mod tests {
         LaunchOptions::from_vars(|name| {
             vars.iter()
                 .find(|(k, _)| *k == name)
-                .map(|(_, v)| (*v).to_owned())
+                .map(|(_, v)| OsString::from(v))
         })
     }
 
