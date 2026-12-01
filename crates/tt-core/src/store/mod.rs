@@ -215,6 +215,7 @@ fn target_row(r: &Row<'_>) -> rusqlite::Result<(EntryId, SyncTarget)> {
             project_id: r.get(5)?,
             activity_id: r.get(6)?,
             state: SyncState::from_code(&r.get::<_, String>(7)?, r.get(8)?),
+            request_key: String::new(),
         },
     ))
 }

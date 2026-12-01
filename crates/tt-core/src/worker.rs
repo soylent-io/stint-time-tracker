@@ -33,7 +33,7 @@ use crate::sync::connectivity::{Connectivity, ErrorKind, OFFLINE_CHECK_EVERY, Re
 use crate::sync::local::{self, Current};
 use crate::sync::{merge, push};
 
-/// Regular pull while a window is open.
+/// Regular pull while a window is open or an entry runs.
 pub const PULL_EVERY: Duration = Duration::from_mins(5);
 /// Catalog refresh interval.
 pub const CATALOG_EVERY: Duration = Duration::from_hours(1);
@@ -531,7 +531,12 @@ impl Worker {
                 self.window_open = false;
                 self.timers.pull = None;
             }
-            Command::SystemWoke => self.spawn_check(),
+            Command::SystemWoke => {
+                self.spawn_check();
+                if self.window_open || self.runs_remotely() {
+                    self.spawn_pull();
+                }
+            }
             Command::RetryNow => {
                 if self.live.is_some() {
                     self.tracker.begin_visible_check();
@@ -807,6 +812,15 @@ impl Worker {
         });
     }
 
+    /// An entry runs at the current provider (not only locally).
+    fn runs_remotely(&self) -> bool {
+        let Some(live) = &self.live else { return false };
+        let running = self.with_store(Store::running_entry).ok().flatten();
+        running
+            .and_then(|e| e.target(live.account.id).map(|t| t.sync_mode))
+            .is_some_and(|mode| !live.provider.runs_locally(mode))
+    }
+
     /// Provider and account of the current account while syncing is allowed.
     fn syncing_allowed(&self) -> Option<(Arc<dyn Provider>, AccountId)> {
         self.live
@@ -982,6 +996,7 @@ impl Worker {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // one arm per job
     fn on_job(&mut self, result: JobResult) {
         match result {
             JobResult::Activated { account, provider } => match provider {
@@ -1083,7 +1098,9 @@ impl Worker {
         result: Result<Vec<RemoteEntry>, ProviderError>,
     ) {
         let again = self.jobs.pull.finish();
-        if self.window_open {
+        // While a window is open, and while an entry runs at the provider (to
+        // notice it being stopped or switched elsewhere).
+        if self.window_open || self.runs_remotely() {
             self.timers.pull = Some(Instant::now() + PULL_EVERY);
         }
         self.observe(result.as_ref().err(), false);

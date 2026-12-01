@@ -1,0 +1,25 @@
+name: Contract tests
+
+# Live provider APIs with repository secrets; manual runs only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  jibble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install toolchain
+        run: rustup toolchain install
+      - name: Jibble read-only contract test
+        run: cargo test -p tt-provider-jibble --test contract -- --ignored --nocapture
+        env:
+          JIBBLE_CLIENT_ID: ${{ secrets.JIBBLE_CLIENT_ID }}
+          JIBBLE_CLIENT_SECRET: ${{ secrets.JIBBLE_CLIENT_SECRET }}
+          JIBBLE_ENV: ${{ secrets.JIBBLE_ENV }}

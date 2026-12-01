@@ -16,5 +16,7 @@ pub mod settings;
 pub mod store;
 pub mod sync;
 #[cfg(any(test, feature = "test-support"))]
+pub mod test_env;
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod worker;

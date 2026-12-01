@@ -44,7 +44,13 @@ impl CatchUpPlan {
 fn is_new(entry: &TimeEntry, account: AccountId, queued: bool) -> bool {
     match entry.target(account) {
         None => true,
-        Some(t) => t.remote.is_none() && !queued && t.state != SyncState::PendingDelete,
+        // A running entry the provider keeps locally until it stops is not missing.
+        Some(t) => {
+            t.remote.is_none()
+                && !queued
+                && !entry.is_running()
+                && t.state != SyncState::PendingDelete
+        }
     }
 }
 
@@ -373,6 +379,25 @@ mod tests {
                 .is_empty()
         );
         mark_synced(&env.store, env.jibble);
+        assert!(
+            plan(&env.store, env.jibble, &env.catalog)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn running_entry_with_local_only_target_is_not_offered_again() {
+        let env = env();
+        let e = local::record_new(
+            &env.store,
+            Some(&cur(env.jibble, &env.catalog)),
+            TimeEntry::started(at(9, 0)),
+            None,
+        )
+        .unwrap();
+        // The start was handled locally (e.g. Jibble hour entry mode): no remote, nothing queued.
+        env.store.drop_ops(e.id, env.jibble).unwrap();
         assert!(
             plan(&env.store, env.jibble, &env.catalog)
                 .unwrap()

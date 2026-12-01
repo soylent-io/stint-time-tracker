@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 tt-core = { path = "crates/tt-core" }
 tt-platform = { path = "crates/tt-platform" }
+tt-provider-jibble = { path = "crates/tt-provider-jibble" }
 
 async-trait = "0.1"
 auto-launch = "0.6"
@@ -26,7 +27,10 @@ iced_test = "0.14"
 if-watch = { version = "3", features = ["tokio"] }
 interprocess = "2"
 keyring-core = "1"
+# rustls with the ring provider (no C/CMake toolchain beyond cc; installed once by the provider crates).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form", "query", "http2", "charset"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
@@ -36,7 +40,8 @@ toml = "1"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

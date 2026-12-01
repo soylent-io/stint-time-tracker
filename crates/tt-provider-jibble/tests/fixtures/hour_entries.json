@@ -1,0 +1,3 @@
+{"@odata.count": 1, "value": [
+  {"id": "h-1", "personId": "00000000-0000-4000-8000-000000000001", "organizationId": "00000000-0000-4000-8000-0000000000a1", "date": "2026-11-03", "duration": "PT1H30M", "activityId": null, "projectId": "p-1", "locationId": null, "note": "hours", "createdAt": "2026-11-03T12:00:00Z", "updatedAt": "2026-11-03T12:00:00Z", "status": "Active"}
+]}

@@ -961,3 +961,16 @@ async fn reconnecting_updates_identity() {
     .await;
     assert_eq!(h.state.accounts.len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn pulls_regularly_while_an_entry_runs_with_window_closed() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.start_entry("running");
+    h.wait(|s| s.running.is_some()).await;
+    h.idle(10).await;
+    h.fake.clear_calls();
+    h.idle(11 * 60).await;
+    let pulls = h.fake.methods().iter().filter(|m| **m == "list").count();
+    assert!(pulls >= 2, "{:?}", h.fake.methods());
+}

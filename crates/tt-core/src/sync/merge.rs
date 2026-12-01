@@ -89,16 +89,6 @@ fn as_remote(entry: &TimeEntry, account: AccountId, r: &RemoteEntry) -> TimeEntr
     before
 }
 
-fn differs(entry: &TimeEntry, target: &SyncTarget, r: &RemoteEntry) -> bool {
-    entry.kind != r.kind
-        || entry.start != r.start
-        || entry.end != r.end
-        || entry.description != r.description
-        || target.client_id != r.client_id && r.client_id.is_some()
-        || target.project_id != r.project_id
-        || target.activity_id != r.activity_id
-}
-
 /// Queues re-creating an entry the provider lost.
 fn recreate(store: &Store, mut entry: TimeEntry, account: AccountId) -> Result<(), StoreError> {
     if let Some(t) = entry.target_mut(account) {
@@ -177,7 +167,15 @@ pub fn merge(
                 continue;
             }
             let Some(target) = entry.target(account) else { continue };
-            if !differs(&entry, target, r) {
+            if provider.matches_local(&entry, target, r) {
+                // Same entry: keep the provider's latest ids (e.g. which punch ends it).
+                if target.remote.as_ref() != Some(&r.remote) && !queued.contains(&entry.id) {
+                    let mut entry = entry;
+                    if let Some(t) = entry.target_mut(account) {
+                        t.remote = Some(r.remote.clone());
+                    }
+                    s.save_entry(&entry)?;
+                }
                 continue;
             }
             if foreign {
@@ -425,6 +423,27 @@ mod tests {
         gone.deleted = true;
         run(&env, &[gone]);
         assert_eq!(env.store.entry(e.id).unwrap(), None);
+    }
+
+    #[test]
+    fn equal_entries_refresh_remote_ids() {
+        let env = env();
+        let e = local(&env, "r1", false);
+        let mut r = remote("r1", (17, 0), Some((18, 30)));
+        r.remote = r.remote.with("out", "o-1");
+        assert_eq!(run(&env, &[r]), MergeReport::default());
+        let after = env.store.entry(e.id).unwrap().unwrap();
+        assert_eq!(
+            after
+                .target(env.a)
+                .unwrap()
+                .remote
+                .as_ref()
+                .unwrap()
+                .get("out"),
+            Some("o-1")
+        );
+        assert_eq!(ops(&env), Vec::new());
     }
 
     #[test]

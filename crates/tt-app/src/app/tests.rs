@@ -772,3 +772,50 @@ fn no_welcome_when_store_is_unreadable() {
     };
     assert_eq!(core_state(&mut app, s), []);
 }
+
+#[test]
+fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    core_state(
+        &mut app,
+        AppState {
+            providers: crate::providers().providers(),
+            ..AppState::default()
+        },
+    );
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    click(&mut app, id, "Connect Jibble");
+    assert!(find(&app, id, "Client ID"));
+    assert!(find(&app, id, "Client secret"));
+    // Only the client ID: Verify does nothing.
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Field("client_id".into(), "id".into()),
+    ));
+    click(&mut app, id, "Verify");
+    assert!(rx.try_recv().is_err(), "not verified without a secret");
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Field("client_secret".into(), "s".into()),
+    ));
+    click(&mut app, id, "Verify");
+    assert!(
+        matches!(next_command(&mut rx), Command::VerifyCredentials { kind, .. } if kind.as_str() == "jibble")
+    );
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("jibble"),
+        result: Ok(Identity {
+            person: "Ada".into(),
+            organization: "Org".into(),
+            warnings: vec!["Your organization requires a selfie or face check to clock in, so clock in/out from Stint may be rejected. Hour entry mode avoids this.".into()],
+        }),
+    }));
+    assert!(find(
+        &app,
+        id,
+        "⚠ Your organization requires a selfie or face check to clock in, so clock in/out from Stint may be rejected. Hour entry mode avoids this."
+    ));
+    // Only clock in/out until hour entry creation is confirmed: no mode selector.
+    assert!(!find(&app, id, "Default sync mode"));
+}

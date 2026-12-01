@@ -26,6 +26,8 @@ allow = [
   "BSD-3-Clause",
   "BSL-1.0",
   "CC0-1.0",
+  # Mozilla's root certificate data (webpki-root-certs, via reqwest's TLS verifier).
+  "CDLA-Permissive-2.0",
   "ISC",
   "MIT",
   "MPL-2.0",
