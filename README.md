@@ -26,7 +26,8 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux, built
 | [solidtime](https://www.solidtime.io) | Planned: free and self-hostable, unlimited users |
 | [Kimai](https://www.kimai.org) | Planned: free and self-hostable, unlimited users |
 | [Clockify](https://clockify.me) | Planned (free plan limited to 5 users) |
-| [Jibble](https://www.jibble.io) | Implemented, not tested against the live API yet (API access likely needs a paid plan): clock in/out or hour entries; breaks planned |
+| [Toggl Track](https://toggl.com/track/) | Planned (free plan limited to 5 users, ~30 API requests/hour) |
+| [Jibble](https://www.jibble.io) | Implemented, not tested against the live API yet (API access needs a paid plan): clock in/out or hour entries; breaks planned |
 
 More backends can be added behind a common provider interface.
 
