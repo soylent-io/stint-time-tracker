@@ -6,7 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Stint - Time Tracking desktop app"
+description = "Native desktop time tracker with Jibble and Clockify sync"
+repository = "https://github.com/soylent-io/stint-time-tracker"
 
 [[bin]]
 name = "stint"
@@ -30,6 +31,52 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 iced_test.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
+
+# App identity for packaging; the version is the workspace version.
+# Kept in sync with the code and packaging files by tests/packaging.rs.
+[package.metadata.app]
+id = "io.soylent.stint"
+name = "Stint - Time Tracking"
+short-name = "stint"
+
+[package.metadata.deb]
+name = "stint"
+maintainer = "Maxim Khon <fjoe@samodelkin.net>"
+section = "utils"
+license-file = ["../../LICENSE", "0"]
+# Written by scripts/package-linux.sh: build Linux packages through it, not plain `cargo deb`.
+changelog = "../../target/packaging/changelog"
+extended-description = "Small native time tracker for the desktop and system tray, syncing with Jibble and Clockify."
+# `$auto` finds linked libraries; the rest are loaded by winit at runtime.
+depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcursor1, libxrandr2, libxi6, libxcb1"
+assets = [
+  ["target/release/stint", "usr/bin/", "755"],
+  ["../../packaging/linux/io.soylent.stint.desktop", "usr/share/applications/", "644"],
+  ["../../packaging/linux/io.soylent.stint.metainfo.xml", "usr/share/metainfo/", "644"],
+  ["../../packaging/icons/hicolor/**/*.png", "usr/share/icons/hicolor/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "stint"
+assets = [
+  { source = "target/release/stint", dest = "/usr/bin/stint", mode = "755" },
+  { source = "../../packaging/linux/io.soylent.stint.desktop", dest = "/usr/share/applications/io.soylent.stint.desktop", mode = "644" },
+  { source = "../../packaging/linux/io.soylent.stint.metainfo.xml", dest = "/usr/share/metainfo/io.soylent.stint.metainfo.xml", mode = "644" },
+  { source = "../../LICENSE", dest = "/usr/share/licenses/stint/LICENSE", mode = "644", doc = true },
+  { source = "../../packaging/icons/hicolor/*/apps/io.soylent.stint.png", dest = "/usr/share/icons/hicolor/", mode = "644" },
+]
+
+# Fedora names; libc etc. come from auto-req.
+[package.metadata.generate-rpm.requires]
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+libwayland-client = "*"
+libX11 = "*"
+libXcursor = "*"
+libXrandr = "*"
+libXi = "*"
+libxcb = "*"

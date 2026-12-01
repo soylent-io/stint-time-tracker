@@ -1,0 +1,48 @@
+# Release
+
+`.github/workflows/release.yml` builds every installer for a `v<version>` tag and creates a **draft** GitHub Release. Nothing is public until a maintainer publishes the draft.
+
+## Procedure
+
+1. Set the version in the root `Cargo.toml` (`[workspace.package] version`), run `cargo check` so `Cargo.lock` follows, and merge that to `main`.
+2. Tag the merge commit and push the tag (needs push rights):
+   ```bash
+   git tag v<version> && git push origin v<version>
+   ```
+3. The workflow runs:
+   - `verify-version`: the tag must equal `v` + the app version (`scripts/check-version-tag.sh`), otherwise nothing is built.
+   - `build`: native runners build `stint_<version>_macos_arm64.dmg`, `…_macos_x86_64.dmg`, `…_windows_x86_64.msi`, `…_linux_x86_64.deb` and `…_linux_x86_64.rpm` (`-unsigned` added where signing credentials are missing).
+   - `publish`: reports each size against the installer target in `openspec/config.yaml` (warning only), writes `SHA256SUMS`, checks it, and creates the draft release with generated notes. It runs only when every build succeeded.
+4. Open the draft under Releases, check the assets and notes, and click **Publish**.
+
+A failed run leaves no release. Fix the cause, delete the tag (`git push --delete origin v<version>`, `git tag -d v<version>`) and tag again.
+
+## Signing secrets
+
+Signing is optional. Without credentials the workflow still succeeds and produces `-unsigned` artifacts.
+
+| Platform | GitHub Actions secrets (names from `dot.env`) | Effect |
+|---|---|---|
+| macOS | `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_API_KEY_P8` (all six) | Developer ID signature with hardened runtime, notarization, stapled `.dmg` |
+| Windows, preferred | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE` (all six) | `stint.exe` and `.msi` signed with Azure Artifact Signing (formerly Trusted Signing) |
+| Windows, fallback | `WINDOWS_PFX_BASE64`, `WINDOWS_PFX_PASSWORD` | Same, with a `.pfx` code-signing certificate |
+
+Fill them in the main clone's `.env` (`cp dot.env .env`) and upload with:
+
+```bash
+scripts/push-secrets.sh
+```
+
+Linux packages are not signed.
+
+## Building installers locally
+
+The packaging scripts read the same variables from the environment, or else from the main clone's `.env`, so a local build is signed whenever the credentials are there. Certificate passwords are passed to `security`/`signtool` as arguments, visible to other users of the machine while signing runs: sign only on a machine you don't share. Output goes to `dist/`. Build Linux packages with the script, not plain `cargo deb` (it writes the Debian changelog first).
+
+| OS | Command | Needs |
+|---|---|---|
+| macOS | `scripts/package-macos.sh --target aarch64-apple-darwin` (or `x86_64-apple-darwin`) | Xcode command-line tools; `rustup target add` for the other architecture |
+| Windows (Git Bash) | `scripts/package-windows.sh --install-wix` (installs the pinned WiX once) | .NET SDK; Windows SDK `signtool` for signing |
+| Linux | `scripts/package-linux.sh` | `cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1` (versions as in `release.yml`), `dpkg-dev` |
+
+Icons are generated from `packaging/icons/stint.svg` and committed; after changing the SVG, run `scripts/render-icons` on macOS (needs `rsvg-convert`).

@@ -26,7 +26,7 @@ None.
 
 ## Impact
 
-- New files: `packaging/**`, `.github/workflows/release.yml`, `scripts/package-macos.sh`.
-- Build tools in CI: `cargo-wix` (WiX v4), `cargo-deb`, `cargo-generate-rpm`, Xcode command-line tools (`codesign`, `notarytool`, `hdiutil`).
+- New files: `packaging/**`, `.github/workflows/release.yml`, `scripts/package-{macos,windows,linux}.sh`, `scripts/check-version-tag.sh`, `scripts/render-icons`, `docs/install.md`, `docs/release.md`.
+- Build tools in CI: WiX v5 (`wix` .NET tool), `signtool`, `cargo-deb`, `cargo-generate-rpm`, Xcode command-line tools (`codesign`, `notarytool`, `hdiutil`).
 - Repository secrets (optional): Apple Developer ID certificate + notarization credentials, Windows code-signing credentials.
 - Menu-bar-only mode (`LSUIElement`) is not set here; add-menu-bar owns it.

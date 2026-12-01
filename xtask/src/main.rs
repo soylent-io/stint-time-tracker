@@ -18,7 +18,7 @@ use targets::{Measurements, Targets, fmt_mb};
 
 const USAGE: &str =
     "usage: cargo xtask footprint [--no-build] [--bin PATH] [--settle-secs N] [--cpu-secs N]
-       cargo xtask size-report BINARY [LABEL]
+       cargo xtask size-report [--installer] FILE [LABEL]
 
 Builds the release binary, launches it in the background with a throwaway
 profile, and reports against the targets in openspec/config.yaml:
@@ -27,8 +27,9 @@ profile, and reports against the targets in openspec/config.yaml:
   after the window was closed. Missed targets are warnings; exits 0 unless the
   measurement itself fails.
 
-size-report writes BINARY's size against the binary target as Markdown to
-$GITHUB_STEP_SUMMARY (stdout without it) and warns above the target.";
+size-report writes FILE's size against the binary target (installer target with
+--installer) as Markdown to $GITHUB_STEP_SUMMARY (stdout without it) and warns
+above the target.";
 
 struct Options {
     build: bool,
@@ -68,10 +69,17 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.split_first() {
         Some((task, rest)) if task == "footprint" => parse_args(rest).and_then(|o| footprint(&o)),
-        Some((task, [bin, label @ ..]))
-            if task == "size-report" && label.len() <= 1 && !bin.starts_with('-') =>
-        {
-            size_report::run(Path::new(bin), label.first().map(String::as_str))
+        Some((task, rest)) if task == "size-report" => {
+            let (kind, rest) = match rest {
+                [flag, rest @ ..] if flag == "--installer" => (size_report::Kind::Installer, rest),
+                rest => (size_report::Kind::Binary, rest),
+            };
+            match rest {
+                [file, label @ ..] if label.len() <= 1 && !file.starts_with('-') => {
+                    size_report::run(kind, Path::new(file), label.first().map(String::as_str))
+                }
+                _ => Err(USAGE.to_owned()),
+            }
         }
         _ => {
             eprintln!("{USAGE}");
