@@ -1,7 +1,20 @@
-//! Domain model, settings and the core worker. No UI or platform dependencies.
+//! Domain model, local store, sync engine, provider trait and settings.
+//! No UI or platform dependencies.
 
+pub mod catalog;
+pub mod clock;
 pub mod dirs;
 pub mod launch;
+pub mod local_only;
+pub mod model;
+pub mod onboarding;
 pub mod os;
+pub mod provider;
+pub mod registry;
+pub mod secrets;
 pub mod settings;
+pub mod store;
+pub mod sync;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod worker;

@@ -1,0 +1,227 @@
+//! Test doubles: a scriptable fake provider. Enabled for this crate's tests and,
+//! with the `test-support` feature, for other crates' tests.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+
+use crate::model::{Catalog, Identity, RemoteRef, SyncTarget, TimeEntry};
+use crate::provider::{
+    Capabilities, CredentialField, DateRange, EntryChange, Provider, ProviderError, RemoteEntry,
+    Result, SetupInfo,
+};
+
+/// A recorded provider call: method name and entry description (or id).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub method: &'static str,
+    pub entry: Option<String>,
+}
+
+#[derive(Default)]
+pub struct FakeState {
+    pub calls: Vec<Call>,
+    /// Errors returned by the next calls of a method, in order.
+    pub errors: BTreeMap<&'static str, VecDeque<ProviderError>>,
+    /// Error returned by every call until cleared (e.g. offline).
+    pub fail_all: Option<ProviderError>,
+    pub remote: BTreeMap<String, RemoteEntry>,
+    pub catalog: Catalog,
+    pub identity: Identity,
+    /// Remote keys whose changes count as foreign.
+    pub foreign: Vec<String>,
+    pub capabilities: Capabilities,
+    pub impact: Vec<EntryChange>,
+    /// When set, `create` waits for this to be notified (an in-flight call).
+    pub hold_create: Option<Arc<tokio::sync::Notify>>,
+}
+
+/// Fake provider: records calls, returns scripted errors and keeps remote
+/// entries in memory keyed by entry id.
+#[derive(Clone, Default)]
+pub struct FakeProvider {
+    pub state: Arc<Mutex<FakeState>>,
+}
+
+impl FakeProvider {
+    pub fn new() -> Self {
+        let fake = Self::default();
+        fake.state.lock().unwrap().identity = Identity {
+            person: "Ada Lovelace".into(),
+            organization: "Analytical Engines".into(),
+            warnings: vec![],
+        };
+        fake
+    }
+
+    pub fn calls(&self) -> Vec<Call> {
+        self.state.lock().unwrap().calls.clone()
+    }
+
+    /// Method names of the recorded calls.
+    pub fn methods(&self) -> Vec<&'static str> {
+        self.calls().into_iter().map(|c| c.method).collect()
+    }
+
+    pub fn clear_calls(&self) {
+        self.state.lock().unwrap().calls.clear();
+    }
+
+    pub fn fail_next(&self, method: &'static str, error: ProviderError) {
+        self.state
+            .lock()
+            .unwrap()
+            .errors
+            .entry(method)
+            .or_default()
+            .push_back(error);
+    }
+
+    pub fn set_offline(&self, offline: bool) {
+        self.state.lock().unwrap().fail_all =
+            offline.then(|| ProviderError::Network("connection refused".into()));
+    }
+
+    pub fn set_catalog(&self, catalog: Catalog) {
+        self.state.lock().unwrap().catalog = catalog;
+    }
+
+    pub fn remote(&self) -> BTreeMap<String, RemoteEntry> {
+        self.state.lock().unwrap().remote.clone()
+    }
+
+    pub fn put_remote(&self, entry: RemoteEntry) {
+        self.state
+            .lock()
+            .unwrap()
+            .remote
+            .insert(entry.remote.key.clone(), entry);
+    }
+
+    fn call(&self, method: &'static str, entry: Option<&TimeEntry>) -> Result<()> {
+        let mut s = self.state.lock().unwrap();
+        s.calls.push(Call {
+            method,
+            entry: entry.map(|e| {
+                if e.description.is_empty() {
+                    e.id.to_string()
+                } else {
+                    e.description.clone()
+                }
+            }),
+        });
+        if let Some(e) = s.errors.get_mut(method).and_then(VecDeque::pop_front) {
+            return Err(e);
+        }
+        s.fail_all.clone().map_or(Ok(()), Err)
+    }
+
+    fn store(&self, entry: &TimeEntry, target: &SyncTarget) -> RemoteRef {
+        let remote = target
+            .remote
+            .clone()
+            .unwrap_or_else(|| RemoteRef::new(format!("r-{}", entry.id)));
+        self.put_remote(RemoteEntry::from_local(entry, target, remote.clone()));
+        remote
+    }
+}
+
+#[async_trait]
+impl Provider for FakeProvider {
+    fn capabilities(&self) -> Capabilities {
+        self.state.lock().unwrap().capabilities.clone()
+    }
+
+    fn setup_info(&self) -> SetupInfo {
+        SetupInfo {
+            display_name: "Fake".into(),
+            steps: vec![
+                "Open the fake admin page.".into(),
+                "Create an API key.".into(),
+            ],
+            credentials_url: Some("https://fake.example/keys".into()),
+            fields: vec![CredentialField {
+                key: "api_key".into(),
+                label: "API key".into(),
+                secret: true,
+            }],
+        }
+    }
+
+    async fn verify(&self) -> Result<Identity> {
+        self.call("verify", None)?;
+        Ok(self.state.lock().unwrap().identity.clone())
+    }
+
+    async fn ping(&self) -> Result<()> {
+        self.call("ping", None)
+    }
+
+    async fn catalog(&self) -> Result<Catalog> {
+        self.call("catalog", None)?;
+        Ok(self.state.lock().unwrap().catalog.clone())
+    }
+
+    async fn start(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
+        self.call("start", Some(entry))?;
+        Ok(self.store(entry, target))
+    }
+
+    async fn stop(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
+        self.call("stop", Some(entry))?;
+        Ok(self.store(entry, target))
+    }
+
+    async fn create(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
+        let hold = self.state.lock().unwrap().hold_create.clone();
+        if let Some(gate) = hold {
+            gate.notified().await;
+        }
+        self.call("create", Some(entry))?;
+        Ok(self.store(entry, target))
+    }
+
+    async fn update(
+        &self,
+        _before: &TimeEntry,
+        after: &TimeEntry,
+        target: &SyncTarget,
+    ) -> Result<RemoteRef> {
+        self.call("update", Some(after))?;
+        Ok(self.store(after, target))
+    }
+
+    async fn delete(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<()> {
+        self.call("delete", Some(entry))?;
+        if let Some(remote) = &target.remote {
+            self.state.lock().unwrap().remote.remove(&remote.key);
+        }
+        Ok(())
+    }
+
+    async fn list(&self, range: DateRange) -> Result<Vec<RemoteEntry>> {
+        self.call("list", None)?;
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .remote
+            .values()
+            .filter(|e| range.overlaps(e.start, e.end))
+            .cloned()
+            .collect())
+    }
+
+    fn edit_impact(&self, _: &TimeEntry, _: &TimeEntry, _: &[TimeEntry]) -> Vec<EntryChange> {
+        self.state.lock().unwrap().impact.clone()
+    }
+
+    fn is_foreign_change(&self, remote: &RemoteEntry) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .foreign
+            .contains(&remote.remote.key)
+    }
+}

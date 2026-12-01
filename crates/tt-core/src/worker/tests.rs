@@ -1,0 +1,895 @@
+use std::pin::Pin;
+
+use futures::StreamExt;
+
+use super::*;
+use crate::clock::{Clock, TokioClock};
+use crate::model::SyncState;
+use crate::secrets::{MemorySecrets, SecretError};
+use crate::store::tests::at;
+use crate::sync::connectivity::ErrorKind;
+use crate::testing::FakeProvider;
+
+struct Harness {
+    events: Pin<Box<dyn Stream<Item = Event> + Send>>,
+    tx: mpsc::UnboundedSender<Command>,
+    fake: FakeProvider,
+    secrets: Arc<MemorySecrets>,
+    clock: Arc<TokioClock>,
+    settings: SettingsStore,
+    dir: tempfile::TempDir,
+    state: AppState,
+}
+
+fn config(
+    dir: &tempfile::TempDir,
+    fake: &FakeProvider,
+    secrets: Arc<MemorySecrets>,
+    clock: Arc<TokioClock>,
+) -> CoreConfig {
+    let fake = fake.clone();
+    CoreConfig {
+        settings: SettingsStore::new(dir.path().join("settings.toml")),
+        db_path: Some(dir.path().join("stint.db")),
+        registry: ProviderRegistry::new().with("fake", move |_| Arc::new(fake.clone())),
+        secrets,
+        clock,
+        watch_network: false,
+    }
+}
+
+impl Harness {
+    async fn new() -> Self {
+        Self::start(
+            tempfile::tempdir().unwrap(),
+            FakeProvider::new(),
+            Arc::new(MemorySecrets::default()),
+        )
+        .await
+    }
+
+    async fn start(
+        dir: tempfile::TempDir,
+        fake: FakeProvider,
+        secrets: Arc<MemorySecrets>,
+    ) -> Self {
+        let clock = Arc::new(TokioClock::starting_at(at(9, 0)));
+        let config = config(&dir, &fake, secrets.clone(), clock.clone());
+        let settings = config.settings.clone();
+        let mut events: Pin<Box<dyn Stream<Item = Event> + Send>> = Box::pin(run(config));
+        let Some(Event::Ready(tx)) = events.next().await else {
+            panic!("first event must be Ready");
+        };
+        let mut h = Self {
+            events,
+            tx,
+            fake,
+            secrets,
+            clock,
+            settings,
+            dir,
+            state: AppState::default(),
+        };
+        h.wait(|s| !s.providers.is_empty()).await;
+        h
+    }
+
+    fn send(&self, command: Command) {
+        self.tx.send(command).unwrap();
+    }
+
+    /// Next event that is not a state snapshot (snapshots update `state`).
+    async fn event(&mut self) -> Event {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(600), self.events.next()).await {
+                Ok(Some(Event::State(s))) => self.state = *s,
+                Ok(Some(e)) => return e,
+                Ok(None) => panic!("stream ended"),
+                Err(e) => panic!("no event: {e}"),
+            }
+        }
+    }
+
+    /// Waits (in paused time) until a snapshot satisfies `f`.
+    async fn wait(&mut self, f: impl Fn(&AppState) -> bool) -> &AppState {
+        let deadline = Instant::now() + Duration::from_secs(3600);
+        while !f(&self.state) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(left, self.events.next()).await {
+                Ok(Some(Event::State(s))) => self.state = *s,
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("stream ended"),
+                Err(e) => panic!("condition not reached ({e}); last state: {:#?}", self.state),
+            }
+        }
+        &self.state
+    }
+
+    async fn add_account(&mut self) -> AccountId {
+        self.send(Command::AddAccount {
+            kind: ProviderKind::new("fake"),
+            credentials: Credentials::from([("api_key".to_owned(), "key-123456".to_owned())]),
+            identity: Identity {
+                person: "Ada".into(),
+                organization: "Engines".into(),
+                warnings: vec![],
+            },
+            default_sync_mode: SyncMode::Timer,
+            replace: None,
+        });
+        let Event::AccountSaved(id) = self.event().await else {
+            panic!("account not saved")
+        };
+        self.wait(|s| s.connectivity != Connectivity::Checking)
+            .await;
+        id
+    }
+
+    fn start_entry(&self, description: &str) -> TimeEntry {
+        let mut entry = TimeEntry::started(self.clock.now());
+        entry.description = description.into();
+        self.send(Command::Change(Change::New {
+            entry: entry.clone(),
+            mode: None,
+        }));
+        entry
+    }
+
+    fn stop_entry(&self, entry: &TimeEntry) {
+        self.send(Command::Change(Change::Stop {
+            id: entry.id,
+            end: self.clock.now(),
+        }));
+    }
+
+    async fn idle(&mut self, secs: u64) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            if let Ok(Some(Event::State(s))) =
+                tokio::time::timeout_at(end, self.events.next()).await
+            {
+                self.state = *s;
+            }
+        }
+    }
+}
+
+fn store_of(h: &Harness) -> Store {
+    Store::open(&h.dir.path().join("stint.db")).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn ping_returns_state() {
+    let mut h = Harness::new().await;
+    h.send(Command::Ping);
+    h.send(Command::Ping);
+    h.wait(|s| s.pings == 2).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn quit_stops_after_pending_saves() {
+    let mut h = Harness::new().await;
+    let settings = Settings {
+        start_at_login: true,
+        ..Settings::default()
+    };
+    h.send(Command::SaveSettings(settings.clone()));
+    h.send(Command::Quit);
+    assert!(matches!(h.event().await, Event::Stopped));
+    assert!(h.events.next().await.is_none());
+    assert_eq!(h.settings.load(), settings);
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_save_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeProvider::new();
+    let mut cfg = config(
+        &dir,
+        &fake,
+        Arc::default(),
+        Arc::new(TokioClock::starting_at(at(9, 0))),
+    );
+    // The settings path is a directory, so the rename fails.
+    cfg.settings = SettingsStore::new(dir.path());
+    let mut events = Box::pin(run(cfg));
+    let Some(Event::Ready(tx)) = events.next().await else {
+        panic!()
+    };
+    tx.send(Command::SaveSettings(Settings::default())).unwrap();
+    loop {
+        match events.next().await {
+            Some(Event::SaveFailed(_)) => break,
+            Some(_) => {}
+            None => panic!("no SaveFailed"),
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropped_sender_ends_stream() {
+    let mut h = Harness::new().await;
+    let (dummy, _) = mpsc::unbounded_channel();
+    drop(std::mem::replace(&mut h.tx, dummy));
+    while let Some(event) = h.events.next().await {
+        assert!(matches!(event, Event::State(_)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_only_by_default_without_network() {
+    let mut h = Harness::new().await;
+    assert_eq!(h.state.connectivity, Connectivity::LocalOnly);
+    assert_eq!(h.state.provider_name, "Local only");
+    assert_eq!(h.state.current, None);
+    let entry = h.start_entry("offline work");
+    h.wait(|s| s.running.as_ref().is_some_and(|r| r.id == entry.id))
+        .await;
+    h.stop_entry(&entry);
+    h.wait(|s| s.running.is_none()).await;
+    assert_eq!(
+        h.fake.calls(),
+        Vec::new(),
+        "local-only never calls a provider"
+    );
+    assert_eq!(
+        store_of(&h).entry(entry.id).unwrap().unwrap().targets,
+        Vec::new()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_catalog_is_managed_by_the_user() {
+    let mut h = Harness::new().await;
+    h.send(Command::AddLocalItem {
+        item: LocalItem::Client,
+        name: "Acme".into(),
+    });
+    h.send(Command::AddLocalItem {
+        item: LocalItem::Activity,
+        name: "Design".into(),
+    });
+    h.wait(|s| s.catalog.clients.len() == 1 && s.catalog.activities.len() == 1)
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn verify_then_add_account_makes_it_current() {
+    let mut h = Harness::new().await;
+    h.send(Command::VerifyCredentials {
+        kind: ProviderKind::new("fake"),
+        credentials: Credentials::from([("api_key".to_owned(), "k".to_owned())]),
+    });
+    let Event::Verified {
+        result: Ok(identity),
+        ..
+    } = h.event().await
+    else {
+        panic!("not verified")
+    };
+    assert_eq!(identity.person, "Ada Lovelace");
+    assert!(h.state.accounts.is_empty(), "verification saves nothing");
+
+    let id = h.add_account().await;
+    assert!(h.secrets.contains(id));
+    let state = h.wait(|s| s.current == Some(id)).await;
+    assert_eq!(state.accounts[0].account.identity.person, "Ada");
+    assert_eq!(state.provider_name, "Fake");
+    h.wait(|s| matches!(s.connectivity, Connectivity::Online))
+        .await;
+    assert!(
+        h.fake.methods().contains(&"catalog"),
+        "{:?}",
+        h.fake.methods()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalid_credentials_save_nothing() {
+    let mut h = Harness::new().await;
+    h.fake.fail_next(
+        "verify",
+        ProviderError::Auth("invalid client secret".into()),
+    );
+    h.send(Command::VerifyCredentials {
+        kind: ProviderKind::new("fake"),
+        credentials: Credentials::new(),
+    });
+    let Event::Verified {
+        result: Err(failure),
+        ..
+    } = h.event().await
+    else {
+        panic!()
+    };
+    assert_eq!(
+        failure,
+        VerifyFailure {
+            message: "invalid client secret".into(),
+            network: false
+        }
+    );
+
+    h.fake
+        .fail_next("verify", ProviderError::Network("dns".into()));
+    h.send(Command::VerifyCredentials {
+        kind: ProviderKind::new("fake"),
+        credentials: Credentials::new(),
+    });
+    let Event::Verified {
+        result: Err(failure),
+        ..
+    } = h.event().await
+    else {
+        panic!()
+    };
+    assert!(failure.network);
+    assert_eq!(h.state.accounts, Vec::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unavailable_credential_store_saves_no_account() {
+    let mut h = Harness::new().await;
+    *h.secrets.fail.lock().unwrap() = Some(SecretError::Unavailable("no Secret Service".into()));
+    h.send(Command::AddAccount {
+        kind: ProviderKind::new("fake"),
+        credentials: Credentials::new(),
+        identity: Identity::default(),
+        default_sync_mode: SyncMode::Timer,
+        replace: None,
+    });
+    let Event::AccountFailed(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains(crate::secrets::store_name()), "{message}");
+    h.send(Command::Ping);
+    h.wait(|s| s.pings == 1).await;
+    assert_eq!(h.state.accounts, Vec::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn secret_never_reaches_files_or_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_owned();
+    let mut h = Harness::start(dir, FakeProvider::new(), Arc::default()).await;
+    h.add_account().await;
+    h.send(Command::SaveSettings(Settings::default()));
+    h.send(Command::Quit);
+    while h.events.next().await.is_some() {}
+    for entry in std::fs::read_dir(&path).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("key-123456"));
+    }
+    let debug = format!(
+        "{:?}",
+        Command::VerifyCredentials {
+            kind: ProviderKind::new("fake"),
+            credentials: Credentials::from([("api_key".to_owned(), "key-123456".to_owned())]),
+        }
+    );
+    assert!(!debug.contains("key-123456"), "{debug}");
+}
+
+#[test]
+fn provider_errors_are_logged_without_secrets() {
+    use std::io::Write;
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+    impl Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let buf = Buf::default();
+    let writer = buf.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut h = Harness::new().await;
+        // A provider that echoes the secret back in its error.
+        h.fake.fail_next(
+            "verify",
+            ProviderError::from_status(400, "bad secret s3cr3t-value"),
+        );
+        h.send(Command::VerifyCredentials {
+            kind: ProviderKind::new("fake"),
+            credentials: Credentials::from([("api_key".to_owned(), "s3cr3t-value".to_owned())]),
+        });
+        let Event::Verified { result: Err(f), .. } = h.event().await else {
+            panic!()
+        };
+        assert!(!f.message.contains("s3cr3t-value"));
+    });
+    let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("verification failed"), "{log}");
+    assert!(log.contains("bad secret ***"), "{log}");
+    assert!(!log.contains("s3cr3t-value"), "{log}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_stop_offline_then_recovery_pushes_within_30s() {
+    let mut h = Harness::new().await;
+    let id = h.add_account().await;
+    h.fake.set_offline(true);
+    let entry = h.start_entry("a");
+    // Push fails, confirmation check fails: Offline with the time it dropped.
+    let since = h.clock.now();
+    h.wait(|s| matches!(s.connectivity, Connectivity::Offline { .. }))
+        .await;
+    h.stop_entry(&entry);
+    let state = h
+        .wait(|s| matches!(s.connectivity, Connectivity::Offline { pending: 2, .. }))
+        .await;
+    assert_eq!(
+        state.connectivity,
+        Connectivity::Offline { since, pending: 2 }
+    );
+    assert_eq!(
+        store_of(&h)
+            .entry(entry.id)
+            .unwrap()
+            .unwrap()
+            .target(id)
+            .unwrap()
+            .state,
+        SyncState::Pending
+    );
+
+    // Network returns: within 30 s it is pushed (in order) and Online.
+    h.fake.set_offline(false);
+    h.fake.clear_calls();
+    let back = Instant::now();
+    h.wait(|s| matches!(s.connectivity, Connectivity::Online))
+        .await;
+    assert!(Instant::now() - back <= Duration::from_secs(30));
+    let methods: Vec<_> = h
+        .fake
+        .methods()
+        .into_iter()
+        .filter(|m| matches!(*m, "start" | "stop"))
+        .collect();
+    assert_eq!(methods, ["start", "stop"]);
+    assert_eq!(
+        store_of(&h)
+            .entry(entry.id)
+            .unwrap()
+            .unwrap()
+            .target(id)
+            .unwrap()
+            .state,
+        SyncState::Synced
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn single_transient_failure_stays_online() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.wait(|s| matches!(s.connectivity, Connectivity::Online))
+        .await;
+    h.fake
+        .fail_next("start", ProviderError::Network("timeout".into()));
+    h.start_entry("a");
+    h.wait(|s| s.connectivity == Connectivity::Syncing { pending: 1 })
+        .await;
+    h.wait(|s| matches!(s.connectivity, Connectivity::Online))
+        .await;
+    assert!(h.fake.methods().contains(&"ping"));
+    assert_ne!(h.state.accounts, Vec::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_checks_while_online_and_idle() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.fake.clear_calls();
+    h.idle(30 * 60).await;
+    assert!(
+        !h.fake.methods().contains(&"ping"),
+        "{:?}",
+        h.fake.methods()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn window_open_with_stale_status_checks() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.idle(20 * 60).await;
+    h.fake.clear_calls();
+    h.send(Command::WindowOpened);
+    h.wait(|s| s.connectivity == Connectivity::Checking).await;
+    h.wait(|s| matches!(s.connectivity, Connectivity::Online))
+        .await;
+    assert!(h.fake.methods().contains(&"ping"));
+    // Opening again right away does not check.
+    h.fake.clear_calls();
+    h.send(Command::WindowClosed);
+    h.send(Command::WindowOpened);
+    h.idle(5).await;
+    assert!(!h.fake.methods().contains(&"ping"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_now_checks_at_once() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.fake.set_offline(true);
+    h.start_entry("a");
+    h.wait(|s| matches!(s.connectivity, Connectivity::Offline { .. }))
+        .await;
+    h.fake.set_offline(false);
+    h.fake.clear_calls();
+    h.send(Command::RetryNow);
+    h.wait(|s| matches!(s.connectivity, Connectivity::Online))
+        .await;
+    assert_eq!(h.fake.methods().first(), Some(&"ping"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoked_credentials_need_attention_and_pause_sync() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.fake
+        .fail_next("start", ProviderError::Auth("token revoked".into()));
+    h.start_entry("a");
+    let state = h
+        .wait(|s| matches!(s.connectivity, Connectivity::ProviderError { .. }))
+        .await;
+    assert_eq!(
+        state.connectivity,
+        Connectivity::ProviderError {
+            kind: ErrorKind::Auth,
+            provider: "Fake".into(),
+            message: "token revoked".into()
+        }
+    );
+    assert_eq!(
+        state.accounts[0].account.needs_attention.as_deref(),
+        Some("token revoked")
+    );
+    h.fake.clear_calls();
+    h.idle(3600).await;
+    assert!(!h.fake.methods().contains(&"start"), "syncing paused");
+}
+
+#[tokio::test(start_paused = true)]
+async fn service_error_is_not_offline() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.fake
+        .fail_next("start", ProviderError::from_status(503, "maintenance"));
+    h.start_entry("a");
+    let state = h
+        .wait(|s| matches!(s.connectivity, Connectivity::ProviderError { .. }))
+        .await;
+    assert!(matches!(
+        &state.connectivity,
+        Connectivity::ProviderError {
+            kind: ErrorKind::Service,
+            ..
+        }
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn catalog_refreshes_hourly_and_survives_offline() {
+    let mut h = Harness::new().await;
+    h.fake.set_catalog(Catalog {
+        projects: vec![crate::model::Project {
+            id: "p1".into(),
+            name: "Web".into(),
+            client_id: None,
+            archived: false,
+        }],
+        ..Catalog::default()
+    });
+    h.add_account().await;
+    h.wait(|s| s.catalog.projects.len() == 1).await;
+    h.fake.set_catalog(Catalog {
+        projects: vec![
+            crate::model::Project {
+                id: "p1".into(),
+                name: "Web".into(),
+                client_id: None,
+                archived: false,
+            },
+            crate::model::Project {
+                id: "p2".into(),
+                name: "New".into(),
+                client_id: None,
+                archived: false,
+            },
+            crate::model::Project {
+                id: "p3".into(),
+                name: "Old".into(),
+                client_id: None,
+                archived: true,
+            },
+        ],
+        ..Catalog::default()
+    });
+    h.fake.clear_calls();
+    h.idle(3610).await;
+    assert_eq!(
+        h.fake.methods().iter().filter(|m| **m == "catalog").count(),
+        1,
+        "hourly"
+    );
+    assert_eq!(
+        h.state.catalog.projects.len(),
+        2,
+        "archived project not offered"
+    );
+    h.fake.set_offline(true);
+    h.send(Command::RefreshCatalog);
+    h.idle(60).await;
+    assert_eq!(h.state.catalog.projects.len(), 2, "cached catalog kept");
+}
+
+#[tokio::test(start_paused = true)]
+async fn catch_up_is_offered_on_login_and_sends_entries() {
+    let mut h = Harness::new().await;
+    for i in 0..3 {
+        let mut e = TimeEntry::started(h.clock.now() - chrono::Duration::hours(5 - i));
+        e.end = Some(e.start + chrono::Duration::minutes(30));
+        h.send(Command::Change(Change::New {
+            entry: e,
+            mode: None,
+        }));
+    }
+    let id = h.add_account().await;
+    let state = h.wait(|s| s.catch_up.is_some()).await;
+    let offer = state.catch_up.clone().unwrap();
+    assert_eq!((offer.provider.as_str(), offer.plan.total()), ("Fake", 3));
+    h.send(Command::CatchUp {
+        include_unmatched: true,
+    });
+    h.wait(|s| s.catch_up.is_none()).await;
+    h.idle(10).await;
+    assert_eq!(
+        h.fake.methods().iter().filter(|m| **m == "create").count(),
+        3
+    );
+    assert_eq!(store_of(&h).pending_count(id).unwrap(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn not_now_sends_nothing_and_offer_returns_from_settings() {
+    let mut h = Harness::new().await;
+    let mut e = TimeEntry::started(h.clock.now() - chrono::Duration::hours(2));
+    e.end = Some(e.start + chrono::Duration::minutes(30));
+    h.send(Command::Change(Change::New {
+        entry: e,
+        mode: None,
+    }));
+    h.add_account().await;
+    h.wait(|s| s.catch_up.is_some()).await;
+    h.send(Command::DismissCatchUp);
+    h.wait(|s| s.catch_up.is_none()).await;
+    h.idle(10).await;
+    assert!(!h.fake.methods().contains(&"create"));
+    h.send(Command::OfferCatchUp);
+    h.wait(|s| s.catch_up.as_ref().is_some_and(|c| c.plan.total() == 1))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_question_when_nothing_to_sync() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.idle(10).await;
+    assert!(h.state.catch_up.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_while_running_is_refused() {
+    let mut h = Harness::new().await;
+    let id = h.add_account().await;
+    h.send(Command::SetCurrentAccount(None));
+    h.wait(|s| s.current.is_none()).await;
+    h.start_entry("running");
+    h.wait(|s| s.running.is_some()).await;
+    h.send(Command::SetCurrentAccount(Some(id)));
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains("Stop the running entry"));
+    assert_eq!(h.state.current, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn remove_account_reports_pending_and_keeps_entries() {
+    let mut h = Harness::new().await;
+    let id = h.add_account().await;
+    h.fake.set_offline(true);
+    let e = h.start_entry("a");
+    h.stop_entry(&e);
+    h.wait(|s| s.accounts.first().is_some_and(|a| a.pending == 2))
+        .await;
+    h.send(Command::RemoveAccount(id));
+    h.wait(|s| s.accounts.is_empty() && s.connectivity == Connectivity::LocalOnly)
+        .await;
+    h.idle(1).await;
+    assert!(!h.secrets.contains(id));
+    let kept = store_of(&h).entry(e.id).unwrap().unwrap();
+    assert_eq!(kept.targets, Vec::new());
+    assert_eq!(kept.description, "a");
+}
+
+#[tokio::test(start_paused = true)]
+async fn pull_imports_remote_entries() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.fake.put_remote(RemoteEntry {
+        remote: crate::model::RemoteRef::new("web-1"),
+        sync_mode: SyncMode::Timer,
+        kind: crate::model::EntryKind::Work,
+        start: h.clock.now() - chrono::Duration::hours(2),
+        end: Some(h.clock.now() - chrono::Duration::hours(1)),
+        client_id: None,
+        project_id: None,
+        activity_id: None,
+        description: "from web".into(),
+        deleted: false,
+        modified_by: None,
+        locked: false,
+    });
+    h.send(Command::Refresh);
+    h.idle(5).await;
+    let store = store_of(&h);
+    let e = store.all_entries().unwrap();
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].description, "from web");
+}
+
+#[tokio::test(start_paused = true)]
+async fn crash_with_pending_changes_resumes_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeProvider::new();
+    let secrets = Arc::new(MemorySecrets::default());
+    let entry = {
+        let mut h = Harness::start(dir, fake.clone(), secrets.clone()).await;
+        h.add_account().await;
+        fake.set_offline(true);
+        let e = h.start_entry("survives");
+        h.wait(|s| matches!(s.connectivity, Connectivity::Offline { .. }))
+            .await;
+        // Dropping the stream without Quit simulates a crash.
+        (e, h.dir)
+    };
+    fake.set_offline(false);
+    fake.clear_calls();
+    let mut h = Harness::start(entry.1, fake.clone(), secrets).await;
+    h.wait(|s| matches!(s.connectivity, Connectivity::Online))
+        .await;
+    h.idle(10).await;
+    assert!(fake.methods().contains(&"start"));
+    let _ = entry.0;
+}
+
+#[tokio::test(start_paused = true)]
+async fn newer_store_is_reported_and_not_modified() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("stint.db");
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE schema_version (version INTEGER NOT NULL); INSERT INTO schema_version VALUES (999);").unwrap();
+    }
+    let before = std::fs::read(&db).unwrap();
+    let h = Harness::start(dir, FakeProvider::new(), Arc::default()).await;
+    assert!(
+        h.state
+            .store_error
+            .as_deref()
+            .is_some_and(|e| e.contains("newer version"))
+    );
+    assert_eq!(std::fs::read(&db).unwrap(), before);
+}
+
+#[test]
+fn job_coalesces_requests_while_running() {
+    let mut job = Job::default();
+    assert!(job.request(), "starts when idle");
+    assert!(!job.request(), "not twice");
+    assert!(job.finish(), "requested meanwhile: run again");
+    assert!(job.request());
+    assert!(!job.finish());
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_accounts_mid_sync_keeps_syncing() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    // A push for the first account is in flight (create waits on the gate)...
+    let gate = Arc::new(tokio::sync::Notify::new());
+    h.fake.state.lock().unwrap().hold_create = Some(gate.clone());
+    let mut first = TimeEntry::started(h.clock.now() - chrono::Duration::hours(2));
+    first.end = Some(first.start + chrono::Duration::minutes(30));
+    h.send(Command::Change(Change::New {
+        entry: first,
+        mode: None,
+    }));
+    h.idle(1).await;
+    // ...when another account becomes current; then the push finishes.
+    let second = h.add_account().await;
+    h.fake.state.lock().unwrap().hold_create = None;
+    gate.notify_one();
+    h.idle(1).await;
+    // The second account still pushes its own changes.
+    h.fake.clear_calls();
+    let mut next = TimeEntry::started(h.clock.now() - chrono::Duration::hours(1));
+    next.end = Some(next.start + chrono::Duration::minutes(10));
+    h.send(Command::Change(Change::New {
+        entry: next,
+        mode: None,
+    }));
+    h.idle(10).await;
+    assert!(
+        h.fake.methods().contains(&"create"),
+        "{:?}",
+        h.fake.methods()
+    );
+    assert_eq!(h.state.current, Some(second));
+}
+
+#[tokio::test(start_paused = true)]
+async fn adding_an_account_while_running_keeps_the_current_one() {
+    let mut h = Harness::new().await;
+    let first = h.add_account().await;
+    h.start_entry("running");
+    h.wait(|s| s.running.is_some()).await;
+    h.send(Command::AddAccount {
+        kind: ProviderKind::new("fake"),
+        credentials: Credentials::new(),
+        identity: Identity::default(),
+        default_sync_mode: SyncMode::Timer,
+        replace: None,
+    });
+    let Event::AccountSaved(second) = h.event().await else {
+        panic!("not saved")
+    };
+    let Event::Notice(message) = h.event().await else {
+        panic!("no notice")
+    };
+    assert!(message.contains("Stop the running entry"), "{message}");
+    h.wait(|s| s.accounts.len() == 2).await;
+    assert_eq!(h.state.current, Some(first));
+    assert_ne!(first, second);
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnecting_updates_identity() {
+    let mut h = Harness::new().await;
+    let id = h.add_account().await;
+    h.send(Command::AddAccount {
+        kind: ProviderKind::new("fake"),
+        credentials: Credentials::new(),
+        identity: Identity {
+            person: "Grace".into(),
+            organization: "Navy".into(),
+            warnings: vec![],
+        },
+        default_sync_mode: SyncMode::Timer,
+        replace: Some(id),
+    });
+    h.wait(|s| {
+        s.accounts
+            .first()
+            .is_some_and(|a| a.account.identity.person == "Grace")
+    })
+    .await;
+    assert_eq!(h.state.accounts.len(), 1);
+}

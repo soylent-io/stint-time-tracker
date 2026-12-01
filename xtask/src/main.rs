@@ -153,6 +153,11 @@ struct Run {
 fn measure_process(bin: &Path, opts: &Options) -> Result<Run, String> {
     let profile = std::env::temp_dir().join(format!("stint-footprint-{}", std::process::id()));
     let _cleanup = RemoveOnDrop(profile.clone());
+    // Skip the first-run welcome window so only the main window is measured.
+    let config = profile.join("config");
+    std::fs::create_dir_all(&config).map_err(|e| format!("creating profile: {e}"))?;
+    std::fs::write(config.join("settings.toml"), "onboarding_done = true\n")
+        .map_err(|e| format!("writing profile settings: {e}"))?;
     let child = Command::new(bin)
         .env(PROFILE_DIR_ENV, &profile)
         .env(BACKGROUND_ENV, "1")

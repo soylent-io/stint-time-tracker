@@ -24,6 +24,22 @@ The level defaults to `info`. Override it with `RUST_LOG`, e.g. `RUST_LOG=debug`
 
 Missing keys take their defaults and unknown keys are ignored. A file that cannot be parsed is renamed to `settings.toml.corrupt-<Unix seconds>`, the app starts with defaults and logs a warning. Delete the settings file to reset everything.
 
+## Local database
+
+Entries, the catalog cache, sync status and queued changes live in `stint.db` (SQLite) in the data directory, next to `logs/`:
+
+| OS | Database |
+|---|---|
+| macOS | `~/Library/Application Support/io.soylent.stint/stint.db` |
+| Windows | `%APPDATA%\soylent\stint\data\stint.db` |
+| Linux | `$XDG_DATA_HOME/stint/stint.db` (default `~/.local/share/stint/stint.db`) |
+
+It is upgraded automatically on start. A database written by a newer app version is not opened or changed; the app shows an error and saves nothing until it is updated. Deleting the file removes every local entry and unsynced change.
+
+## Account secrets
+
+Account credentials are stored only in the OS credential store, one item per account with service `tt.<account id>`: macOS Keychain, Windows Credential Manager, or the Secret Service on Linux (GNOME Keyring, KWallet). On Linux without a running Secret Service, accounts cannot be added; the app names the missing service. Removing an account deletes its item.
+
 ## Start at login
 
 The setting is the source of truth: on every start the app re-creates or removes the OS entry to match it.

@@ -11,12 +11,16 @@ use std::sync::{Arc, Mutex};
 use iced::Task;
 use tt_core::dirs::{APP_ID, AppDirs};
 use tt_core::launch::LaunchOptions;
+use tt_core::registry::ProviderRegistry;
+use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::SettingsStore;
+use tt_core::worker::CoreConfig;
 use tt_platform::autostart::{self, AutoLaunchItems};
 use tt_platform::single_instance::{self, Instance, InstanceKey, Request};
 
 use crate::app::{App, Deps, Message, Options};
 
+#[allow(clippy::too_many_lines)] // linear startup sequence
 pub fn run() -> ExitCode {
     let launch = LaunchOptions::from_env();
     let (dirs, key) = if let Some(profile) = &launch.profile_dir {
@@ -55,6 +59,19 @@ pub fn run() -> ExitCode {
 
     let store = SettingsStore::new(dirs.settings_file());
     let settings = store.load();
+    let secrets = match tt_platform::keychain::platform_store() {
+        Ok(store) => KeyringSecrets::new(store),
+        Err(e) => {
+            tracing::warn!(error = %e, "OS credential store unavailable; accounts cannot be added");
+            KeyringSecrets::unavailable()
+        }
+    };
+    let core = CoreConfig::new(
+        store.clone(),
+        Some(dirs.database_file()),
+        providers(),
+        Arc::new(secrets),
+    );
 
     // OS events (second launch, macOS Dock/Quit) arrive on other threads.
     let (tx, rx) = futures::channel::mpsc::unbounded();
@@ -89,6 +106,7 @@ pub fn run() -> ExitCode {
                     background: launch.background,
                 },
                 instance: instance.clone(),
+                core: core.clone(),
             });
             let events = os_events.lock().ok().and_then(|mut rx| rx.take());
             let task = Task::batch(
@@ -101,12 +119,12 @@ pub fn run() -> ExitCode {
         |app: &mut App, message| App::perform(app.update(message)),
         App::view,
     )
-    .title(|_: &App, _| ui::APP_NAME.to_owned())
+    .title(App::title)
     .theme(|app: &App, _| app.theme())
     .subscription(App::subscription)
     .run();
 
-    let code = match result {
+    let status = match result {
         Ok(()) => {
             tracing::info!("exiting");
             ExitCode::SUCCESS
@@ -118,7 +136,12 @@ pub fn run() -> ExitCode {
         }
     };
     logging::flush();
-    code
+    status
+}
+
+/// Online providers offered for accounts.
+fn providers() -> ProviderRegistry {
+    ProviderRegistry::new()
 }
 
 /// Makes the OS login item (named by the app id) match the setting. Blocking.

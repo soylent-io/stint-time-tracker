@@ -9,8 +9,9 @@ use tt_core::worker;
 async fn settings_saved_before_quit_persist() {
     let dir = tempfile::tempdir().unwrap();
     let store = SettingsStore::new(dir.path().join("settings.toml"));
-    let mut app = App::new(Deps::new(store.clone()));
-    let mut core = Box::pin(worker::run(store.clone()));
+    let deps = Deps::new(store.clone());
+    let mut core = Box::pin(worker::run(deps.core.clone()));
+    let mut app = App::new(deps);
     app.update(Message::Core(core.next().await.unwrap()));
 
     app.update(Message::StartAtLoginToggled(true));

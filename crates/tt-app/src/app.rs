@@ -3,18 +3,41 @@
 //! `update` returns [`Effect`]s instead of iced tasks so lifecycle decisions are
 //! unit-testable; [`App::perform`] turns them into tasks.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use iced::{Element, Size, Subscription, Task, Theme, window};
 use tokio::sync::mpsc::UnboundedSender;
+use tt_core::local_only::LocalItem;
+use tt_core::model::{AccountId, SyncMode};
+use tt_core::onboarding;
+use tt_core::registry::ProviderRegistry;
+use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::{Settings, SettingsStore, ThemePreference};
-use tt_core::worker::{self, AppState, Command};
+use tt_core::worker::{self, AppState, Command, CoreConfig};
 use tt_platform::single_instance::InstanceHandle;
 
+use crate::ui::connect::{self, Flow};
 use crate::{theme, ui};
 
 /// How long Quit waits for the core worker before exiting anyway.
 pub const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Which window a connect flow belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    Welcome,
+    Settings,
+}
+
+/// The app's windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WindowKind {
+    Main,
+    Settings,
+    /// First-run welcome dialog.
+    Welcome,
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -25,7 +48,7 @@ pub enum Message {
     Reopen,
     /// macOS: Quit from the app menu, Dock or logout; needs a terminate reply.
     TerminateRequested,
-    WindowOpened(window::Id),
+    WindowOpened(WindowKind, window::Id),
     CloseRequested(window::Id),
     /// Close the main window if it is open (single-instance `close-window` request).
     CloseMainWindow,
@@ -38,12 +61,39 @@ pub enum Message {
     ShowAbout(bool),
     StartAtLoginToggled(bool),
     StartAtLoginApplied(Result<(), String>),
+    OpenSettings,
+    /// Connection status clicked: check now and push pending changes.
+    RetryNow,
+    DismissNotice,
+    // Accounts and onboarding.
+    Connect(Owner, connect::Msg),
+    AddAccount,
+    CancelConnect,
+    /// Welcome dialog: continue without an account.
+    ContinueLocal,
+    MakeCurrent(Option<AccountId>),
+    AskRemove(Option<AccountId>),
+    ConfirmRemove(AccountId),
+    RefreshCatalog,
+    /// Ask the catch-up question for the current account.
+    SyncEntries,
+    /// Re-enter credentials for an account that needs attention.
+    Reconnect(AccountId),
+    DefaultSyncMode(AccountId, SyncMode),
+    LocalKindChanged(LocalItem),
+    LocalNameChanged(String),
+    AddLocalItem,
+    // Catch-up question.
+    CatchUp,
+    DismissCatchUp,
+    CatchUpDetails,
+    IncludeUnmatched(bool),
 }
 
 /// Side effects requested by [`App::update`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    OpenWindow,
+    OpenWindow(WindowKind),
     FocusWindow(window::Id),
     CloseWindow(window::Id),
     DetectTheme,
@@ -55,10 +105,12 @@ pub enum Effect {
     /// macOS: allow the pending `applicationShouldTerminate:`.
     ReplyTerminate,
     ApplyStartAtLogin(bool),
+    OpenUrl(String),
 }
 
+/// State of one window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MainWindow {
+pub enum WindowState {
     Closed,
     Opening,
     Open(window::Id),
@@ -69,6 +121,47 @@ enum Lifecycle {
     Running,
     Quitting,
     Done,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Windows {
+    main: WindowState,
+    settings: WindowState,
+    welcome: WindowState,
+}
+
+impl Windows {
+    fn get(&self, kind: WindowKind) -> WindowState {
+        match kind {
+            WindowKind::Main => self.main,
+            WindowKind::Settings => self.settings,
+            WindowKind::Welcome => self.welcome,
+        }
+    }
+
+    fn set(&mut self, kind: WindowKind, state: WindowState) {
+        match kind {
+            WindowKind::Main => self.main = state,
+            WindowKind::Settings => self.settings = state,
+            WindowKind::Welcome => self.welcome = state,
+        }
+    }
+
+    fn kind_of(&self, id: window::Id) -> Option<WindowKind> {
+        [WindowKind::Main, WindowKind::Settings, WindowKind::Welcome]
+            .into_iter()
+            .find(|k| self.get(*k) == WindowState::Open(id))
+    }
+
+    fn open_ids(&self) -> Vec<window::Id> {
+        [self.main, self.settings, self.welcome]
+            .into_iter()
+            .filter_map(|w| match w {
+                WindowState::Open(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// Launch-time behavior switches.
@@ -87,28 +180,40 @@ pub struct Deps {
     pub options: Options,
     /// Released on Quit so a relaunch during shutdown starts a fresh instance.
     pub instance: Option<InstanceHandle>,
+    /// Core worker configuration (store, providers, secrets).
+    pub core: CoreConfig,
 }
 
 impl Deps {
-    /// Default settings and options.
+    /// Default settings and options; an in-memory store, no providers and no
+    /// credential store (tests).
     pub fn new(store: SettingsStore) -> Self {
+        let mut core = CoreConfig::new(
+            store.clone(),
+            None,
+            ProviderRegistry::new(),
+            Arc::new(KeyringSecrets::unavailable()),
+        );
+        core.watch_network = false;
         Self {
             store,
             settings: Settings::default(),
             options: Options::default(),
             instance: None,
+            core,
         }
     }
 }
 
+#[allow(clippy::struct_excessive_bools)] // independent flags
 pub struct App {
-    window: MainWindow,
+    windows: Windows,
     lifecycle: Lifecycle,
     /// macOS asked to terminate and waits for our reply.
     terminate_pending: bool,
     core: Option<UnboundedSender<Command>>,
     core_state: AppState,
-    store: SettingsStore,
+    core_config: CoreConfig,
     settings: Settings,
     /// Settings changed before the core worker was ready.
     unsaved: bool,
@@ -119,17 +224,32 @@ pub struct App {
     os_theme: Option<Theme>,
     options: Options,
     instance: Option<InstanceHandle>,
+    /// The onboarding decision was made (first state from core).
+    onboarding_checked: bool,
+    welcome_flow: Flow,
+    /// "Add account" or re-enter credentials in settings.
+    settings_flow: Option<Flow>,
+    confirm_remove: Option<AccountId>,
+    catch_up_details: bool,
+    include_unmatched: bool,
+    local_kind: LocalItem,
+    local_name: String,
+    notice: Option<String>,
 }
 
 impl App {
     pub fn new(deps: Deps) -> Self {
         Self {
-            window: MainWindow::Closed,
+            windows: Windows {
+                main: WindowState::Closed,
+                settings: WindowState::Closed,
+                welcome: WindowState::Closed,
+            },
             lifecycle: Lifecycle::Running,
             terminate_pending: false,
             core: None,
             core_state: AppState::default(),
-            store: deps.store,
+            core_config: deps.core,
             settings: deps.settings,
             unsaved: false,
             start_at_login_error: None,
@@ -138,6 +258,15 @@ impl App {
             os_theme: None,
             options: deps.options,
             instance: deps.instance,
+            onboarding_checked: false,
+            welcome_flow: Flow::new(),
+            settings_flow: None,
+            confirm_remove: None,
+            catch_up_details: false,
+            include_unmatched: true,
+            local_kind: LocalItem::default(),
+            local_name: String::new(),
+            notice: None,
         }
     }
 
@@ -145,15 +274,19 @@ impl App {
     /// reconcile the login item with the settings.
     pub fn boot(deps: Deps) -> (Self, Vec<Effect>) {
         let mut app = Self::new(deps);
-        let mut effects = app.show_window();
+        let mut effects = app.show(WindowKind::Main);
         if app.options.manage_login_items {
             effects.push(Effect::ApplyStartAtLogin(app.settings.start_at_login));
         }
         (app, effects)
     }
 
-    pub fn window(&self) -> MainWindow {
-        self.window
+    pub fn window(&self) -> WindowState {
+        self.windows.main
+    }
+
+    pub fn window_state(&self, kind: WindowKind) -> WindowState {
+        self.windows.get(kind)
     }
 
     pub fn core_state(&self) -> &AppState {
@@ -179,11 +312,20 @@ impl App {
         }
     }
 
+    fn send(&mut self, command: Command) {
+        if let Some(tx) = &self.core
+            && tx.send(command).is_err()
+        {
+            tracing::warn!("core worker is gone");
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per message
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         tracing::debug!(?message, "update");
         match message {
             Message::Core(event) => self.on_core_event(event),
-            Message::Activate | Message::Reopen => self.show_window(),
+            Message::Activate | Message::Reopen => self.show(WindowKind::Main),
             Message::TerminateRequested => {
                 self.terminate_pending = true;
                 if self.lifecycle == Lifecycle::Done {
@@ -192,11 +334,14 @@ impl App {
                     self.quit()
                 }
             }
-            Message::WindowOpened(id) if self.lifecycle != Lifecycle::Running => {
+            Message::WindowOpened(_, id) if self.lifecycle != Lifecycle::Running => {
                 vec![Effect::CloseWindow(id)]
             }
-            Message::WindowOpened(id) => {
-                self.window = MainWindow::Open(id);
+            Message::WindowOpened(kind, id) => {
+                self.windows.set(kind, WindowState::Open(id));
+                if kind == WindowKind::Main {
+                    self.send(Command::WindowOpened);
+                }
                 let mut effects = self.detect_theme();
                 if self.options.background {
                     effects.push(Effect::ReturnFocus);
@@ -204,8 +349,8 @@ impl App {
                 effects
             }
             Message::CloseRequested(id) => self.close_window(id),
-            Message::CloseMainWindow => match self.window {
-                MainWindow::Open(id) => self.close_window(id),
+            Message::CloseMainWindow => match self.windows.main {
+                WindowState::Open(id) => self.close_window(id),
                 _ => vec![],
             },
             Message::WindowClosed(id) => {
@@ -250,7 +395,134 @@ impl App {
                 self.start_at_login_error = result.err();
                 vec![]
             }
+            Message::OpenSettings => self.show(WindowKind::Settings),
+            Message::RetryNow => {
+                self.send(Command::RetryNow);
+                vec![]
+            }
+            Message::DismissNotice => {
+                self.notice = None;
+                vec![]
+            }
+            Message::Connect(owner, msg) => self.on_connect(owner, msg),
+            Message::AddAccount => {
+                self.settings_flow = Some(Flow::new());
+                vec![]
+            }
+            Message::CancelConnect => {
+                self.settings_flow = None;
+                vec![]
+            }
+            Message::ContinueLocal => self.finish_onboarding(false),
+            Message::MakeCurrent(id) => {
+                self.send(Command::SetCurrentAccount(id));
+                vec![]
+            }
+            Message::AskRemove(id) => {
+                self.confirm_remove = id;
+                vec![]
+            }
+            Message::ConfirmRemove(id) => {
+                self.confirm_remove = None;
+                self.send(Command::RemoveAccount(id));
+                vec![]
+            }
+            Message::RefreshCatalog => {
+                self.send(Command::RefreshCatalog);
+                vec![]
+            }
+            Message::SyncEntries => {
+                self.send(Command::OfferCatchUp);
+                self.show(WindowKind::Main)
+            }
+            Message::Reconnect(id) => {
+                if let Some(a) = self.core_state.accounts.iter().find(|a| a.account.id == id) {
+                    self.settings_flow = Some(Flow::for_kind(a.account.kind.clone(), Some(id)));
+                }
+                self.show(WindowKind::Settings)
+            }
+            Message::DefaultSyncMode(id, mode) => {
+                self.send(Command::SetDefaultSyncMode(id, mode));
+                vec![]
+            }
+            Message::LocalKindChanged(kind) => {
+                self.local_kind = kind;
+                vec![]
+            }
+            Message::LocalNameChanged(name) => {
+                self.local_name = name;
+                vec![]
+            }
+            Message::AddLocalItem => {
+                let name = std::mem::take(&mut self.local_name);
+                if !name.trim().is_empty() {
+                    self.send(Command::AddLocalItem {
+                        item: self.local_kind,
+                        name,
+                    });
+                }
+                vec![]
+            }
+            Message::CatchUp => {
+                self.catch_up_details = false;
+                self.send(Command::CatchUp {
+                    include_unmatched: self.include_unmatched,
+                });
+                vec![]
+            }
+            Message::DismissCatchUp => {
+                self.catch_up_details = false;
+                self.send(Command::DismissCatchUp);
+                vec![]
+            }
+            Message::CatchUpDetails => {
+                self.catch_up_details = true;
+                vec![]
+            }
+            Message::IncludeUnmatched(include) => {
+                self.include_unmatched = include;
+                vec![]
+            }
         }
+    }
+
+    /// The connect flows, welcome first; the settings one only while open.
+    fn flows(&mut self) -> impl Iterator<Item = &mut Flow> {
+        std::iter::once(&mut self.welcome_flow).chain(self.settings_flow.as_mut())
+    }
+
+    fn on_connect(&mut self, owner: Owner, msg: connect::Msg) -> Vec<Effect> {
+        let providers = &self.core_state.providers;
+        let flow = match owner {
+            Owner::Welcome => Some(&mut self.welcome_flow),
+            Owner::Settings => self.settings_flow.as_mut(),
+        };
+        let output = flow.map_or(connect::Output::None, |f| f.update(msg, providers));
+        match output {
+            connect::Output::None => vec![],
+            connect::Output::Send(command) => {
+                self.send(command);
+                vec![]
+            }
+            connect::Output::OpenUrl(url) => vec![Effect::OpenUrl(url)],
+        }
+    }
+
+    /// Any exit of the welcome dialog marks onboarding as done; finishing a
+    /// connection opens the main window (start form).
+    fn finish_onboarding(&mut self, connected: bool) -> Vec<Effect> {
+        if !self.settings.onboarding_done {
+            self.settings.onboarding_done = true;
+            self.save_settings();
+        }
+        let mut effects = Vec::new();
+        if let WindowState::Open(id) = self.windows.welcome {
+            effects.extend(self.close_window(id));
+        }
+        if connected {
+            effects.extend(self.show(WindowKind::Main));
+        }
+        effects
     }
 
     fn on_core_event(&mut self, event: worker::Event) -> Vec<Effect> {
@@ -263,14 +535,61 @@ impl App {
                 if self.lifecycle == Lifecycle::Quitting {
                     return self.stop_core();
                 }
+                if let WindowState::Open(_) = self.windows.main {
+                    self.send(Command::WindowOpened);
+                }
                 vec![]
             }
             worker::Event::State(state) => {
-                self.core_state = state;
+                self.core_state = *state;
+                if self.core_state.catch_up.is_none() {
+                    self.catch_up_details = false;
+                }
+                // With an unreadable store the account list is not real.
+                if !self.onboarding_checked
+                    && self.lifecycle == Lifecycle::Running
+                    && self.core_state.store_error.is_none()
+                {
+                    self.onboarding_checked = true;
+                    if onboarding::should_show(
+                        self.settings.onboarding_done,
+                        !self.core_state.accounts.is_empty(),
+                    ) {
+                        return self.show(WindowKind::Welcome);
+                    }
+                }
                 vec![]
             }
             worker::Event::SaveFailed(error) => {
                 self.save_error = Some(error);
+                vec![]
+            }
+            worker::Event::Verified { kind, result } => {
+                let providers = self.core_state.providers.clone();
+                // Only a flow waiting for this provider's verification takes it.
+                if let Some(flow) = self.flows().find(|f| matches!(&f.step, connect::Step::Credentials { kind: k, verifying: true, .. } if *k == kind)) {
+                    flow.verified(&kind, result, &providers);
+                }
+                vec![]
+            }
+            worker::Event::AccountSaved(_) => {
+                if self.welcome_flow.is_saving() {
+                    self.welcome_flow = Flow::new();
+                    return self.finish_onboarding(true);
+                }
+                if self.settings_flow.as_ref().is_some_and(Flow::is_saving) {
+                    self.settings_flow = None;
+                }
+                vec![]
+            }
+            worker::Event::AccountFailed(message) => {
+                if !self.flows().any(|f| f.save_failed(&message)) {
+                    self.notice = Some(message);
+                }
+                vec![]
+            }
+            worker::Event::Notice(message) => {
+                self.notice = Some(message);
                 vec![]
             }
             worker::Event::Stopped => {
@@ -280,29 +599,48 @@ impl App {
         }
     }
 
-    fn show_window(&mut self) -> Vec<Effect> {
-        match self.window {
+    fn show(&mut self, kind: WindowKind) -> Vec<Effect> {
+        match self.windows.get(kind) {
             _ if self.lifecycle != Lifecycle::Running => vec![],
-            MainWindow::Closed => {
-                self.window = MainWindow::Opening;
-                vec![Effect::OpenWindow]
+            WindowState::Closed => {
+                self.windows.set(kind, WindowState::Opening);
+                vec![Effect::OpenWindow(kind)]
             }
-            MainWindow::Opening => vec![],
+            WindowState::Opening => vec![],
             // A background (dev/test) instance never takes focus.
-            MainWindow::Open(_) if self.options.background => vec![],
-            MainWindow::Open(id) => vec![Effect::FocusWindow(id)],
+            WindowState::Open(_) if self.options.background => vec![],
+            WindowState::Open(id) => vec![Effect::FocusWindow(id)],
         }
     }
 
     fn close_window(&mut self, id: window::Id) -> Vec<Effect> {
+        let welcome = self.windows.welcome == WindowState::Open(id);
         self.forget_window(id);
-        vec![Effect::CloseWindow(id)]
+        let mut effects = vec![Effect::CloseWindow(id)];
+        // Closing the welcome dialog without choosing counts as a choice.
+        if welcome && self.lifecycle == Lifecycle::Running {
+            effects.extend(self.finish_onboarding(false));
+        }
+        effects
     }
 
     fn forget_window(&mut self, id: window::Id) {
-        if self.window == MainWindow::Open(id) {
-            self.window = MainWindow::Closed;
-            self.show_about = false;
+        match self.windows.kind_of(id) {
+            Some(WindowKind::Main) => {
+                self.windows.main = WindowState::Closed;
+                self.show_about = false;
+                self.send(Command::WindowClosed);
+            }
+            Some(WindowKind::Settings) => {
+                self.windows.settings = WindowState::Closed;
+                self.settings_flow = None;
+                self.confirm_remove = None;
+            }
+            Some(WindowKind::Welcome) => {
+                self.windows.welcome = WindowState::Closed;
+                self.welcome_flow = Flow::new();
+            }
+            None => {}
         }
     }
 
@@ -326,7 +664,7 @@ impl App {
             instance.release();
         }
         let mut effects = Vec::new();
-        if let MainWindow::Open(id) = self.window {
+        for id in self.windows.open_ids() {
             effects.extend(self.close_window(id));
         }
         effects.push(Effect::StartQuitTimer);
@@ -365,9 +703,9 @@ impl App {
     /// Turns effects into iced tasks.
     pub fn perform(effects: Vec<Effect>) -> Task<Message> {
         Task::batch(effects.into_iter().map(|effect| match effect {
-            Effect::OpenWindow => {
-                let (_, open) = window::open(main_window_settings());
-                open.map(Message::WindowOpened)
+            Effect::OpenWindow(kind) => {
+                let (_, open) = window::open(window_settings(kind));
+                open.map(move |id| Message::WindowOpened(kind, id))
             }
             Effect::FocusWindow(id) => window::gain_focus(id),
             Effect::CloseWindow(id) => window::close(id),
@@ -399,12 +737,20 @@ impl App {
             Effect::ApplyStartAtLogin(enabled) => {
                 Task::perform(apply_start_at_login(enabled), Message::StartAtLoginApplied)
             }
+            Effect::OpenUrl(url) => {
+                if let Err(e) = open::that_detached(&url) {
+                    tracing::warn!(%url, error = %e, "opening link failed");
+                }
+                Task::none()
+            }
         }))
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let core = Subscription::run_with(self.store.clone(), |store| worker::run(store.clone()))
-            .map(Message::Core);
+        let core = Subscription::run_with(self.core_config.clone(), |config| {
+            worker::run(config.clone())
+        })
+        .map(Message::Core);
         let windows = [
             window::close_requests().map(Message::CloseRequested),
             window::close_events().map(Message::WindowClosed),
@@ -420,20 +766,50 @@ impl App {
         Subscription::batch([core].into_iter().chain(windows).chain(keys))
     }
 
-    pub fn view(&self, _window: window::Id) -> Element<'_, Message> {
-        ui::main_window(&ui::MainView {
-            settings: &self.settings,
-            start_at_login_error: self.start_at_login_error.as_deref(),
-            save_error: self.save_error.as_deref(),
-            show_about: self.show_about,
-        })
+    pub fn view(&self, window: window::Id) -> Element<'_, Message> {
+        match self.windows.kind_of(window) {
+            Some(WindowKind::Settings) => ui::settings::window(&ui::settings::SettingsView {
+                settings: &self.settings,
+                start_at_login_error: self.start_at_login_error.as_deref(),
+                save_error: self.save_error.as_deref(),
+                core: &self.core_state,
+                flow: self.settings_flow.as_ref(),
+                confirm_remove: self.confirm_remove,
+                local_kind: self.local_kind,
+                local_name: &self.local_name,
+                notice: self.notice.as_deref(),
+            }),
+            Some(WindowKind::Welcome) => {
+                ui::welcome::window(&self.welcome_flow, &self.core_state.providers)
+            }
+            Some(WindowKind::Main) | None => ui::main_window(&ui::MainView {
+                core: &self.core_state,
+                show_about: self.show_about,
+                catch_up_details: self.catch_up_details,
+                include_unmatched: self.include_unmatched,
+                notice: self.notice.as_deref(),
+            }),
+        }
+    }
+
+    pub fn title(&self, window: window::Id) -> String {
+        match self.windows.kind_of(window) {
+            Some(WindowKind::Settings) => format!("Settings — {}", ui::APP_NAME),
+            Some(WindowKind::Welcome) => format!("Welcome — {}", ui::APP_NAME),
+            _ => ui::APP_NAME.to_owned(),
+        }
     }
 }
 
-fn main_window_settings() -> window::Settings {
+fn window_settings(kind: WindowKind) -> window::Settings {
+    let (size, min) = match kind {
+        WindowKind::Main => (Size::new(480.0, 360.0), Size::new(360.0, 280.0)),
+        WindowKind::Settings => (Size::new(560.0, 600.0), Size::new(420.0, 360.0)),
+        WindowKind::Welcome => (Size::new(520.0, 480.0), Size::new(400.0, 320.0)),
+    };
     window::Settings {
-        size: Size::new(480.0, 360.0),
-        min_size: Some(Size::new(360.0, 280.0)),
+        size,
+        min_size: Some(min),
         exit_on_close_request: false,
         ..window::Settings::default()
     }
@@ -467,349 +843,4 @@ pub fn is_quit_shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Mo
 }
 
 #[cfg(test)]
-mod tests {
-    use futures::StreamExt;
-    use iced::keyboard::key::Named;
-    use iced::keyboard::{Key, Modifiers};
-
-    use super::*;
-
-    fn deps(dir: &tempfile::TempDir) -> Deps {
-        Deps::new(SettingsStore::new(dir.path().join("settings.toml")))
-    }
-
-    fn app() -> (App, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
-        (App::new(deps(&dir)), dir)
-    }
-
-    /// Opens the main window and returns its id.
-    fn open(app: &mut App) -> window::Id {
-        assert_eq!(app.update(Message::Activate), [Effect::OpenWindow]);
-        let id = window::Id::unique();
-        assert_eq!(app.update(Message::WindowOpened(id)), [Effect::DetectTheme]);
-        id
-    }
-
-    fn with_core(app: &mut App) -> tokio::sync::mpsc::UnboundedReceiver<Command> {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        assert_eq!(app.update(Message::Core(worker::Event::Ready(tx))), []);
-        rx
-    }
-
-    #[test]
-    fn boot_opens_window_and_reconciles_login_item() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(App::boot(deps(&dir)).1, [Effect::OpenWindow]);
-
-        let mut managed = deps(&dir);
-        managed.options.manage_login_items = true;
-        managed.settings.start_at_login = true;
-        assert_eq!(
-            App::boot(managed).1,
-            [Effect::OpenWindow, Effect::ApplyStartAtLogin(true)]
-        );
-    }
-
-    #[test]
-    fn opening_window_is_not_duplicated() {
-        let (mut app, _dir) = app();
-        assert_eq!(app.update(Message::Activate), [Effect::OpenWindow]);
-        assert_eq!(app.window(), MainWindow::Opening);
-        assert_eq!(app.update(Message::Reopen), []);
-    }
-
-    #[test]
-    fn activate_and_reopen_open_or_focus_window() {
-        for message in [Message::Activate, Message::Reopen] {
-            let (mut app, _dir) = app();
-            assert_eq!(app.update(message.clone()), [Effect::OpenWindow]);
-            let id = window::Id::unique();
-            app.update(Message::WindowOpened(id));
-            assert_eq!(app.update(message), [Effect::FocusWindow(id)]);
-        }
-    }
-
-    #[test]
-    fn background_launch_never_takes_focus() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new(Deps {
-            options: Options {
-                background: true,
-                ..Options::default()
-            },
-            ..deps(&dir)
-        });
-        app.update(Message::Activate);
-        assert_eq!(
-            app.update(Message::WindowOpened(window::Id::unique())),
-            [Effect::DetectTheme, Effect::ReturnFocus]
-        );
-        assert_eq!(app.update(Message::Activate), []);
-    }
-
-    #[test]
-    fn close_request_closes_window_and_keeps_running() {
-        let (mut app, _dir) = app();
-        let id = open(&mut app);
-        assert_eq!(
-            app.update(Message::CloseRequested(id)),
-            [Effect::CloseWindow(id)]
-        );
-        assert_eq!(app.window(), MainWindow::Closed);
-        // Still running: a relaunch creates a new window.
-        assert_eq!(app.update(Message::Activate), [Effect::OpenWindow]);
-    }
-
-    #[test]
-    fn close_main_window_closes_only_when_open() {
-        let (mut app, _dir) = app();
-        assert_eq!(app.update(Message::CloseMainWindow), []);
-        let id = open(&mut app);
-        assert_eq!(
-            app.update(Message::CloseMainWindow),
-            [Effect::CloseWindow(id)]
-        );
-    }
-
-    #[test]
-    fn window_closed_elsewhere_is_tracked() {
-        let (mut app, _dir) = app();
-        let id = open(&mut app);
-        app.update(Message::WindowClosed(id));
-        assert_eq!(app.window(), MainWindow::Closed);
-    }
-
-    #[test]
-    fn theme_follows_detection() {
-        let (mut app, _dir) = app();
-        assert_eq!(app.theme(), None);
-        app.update(Message::OsThemeDetected(Theme::Dark));
-        assert_eq!(app.theme(), Some(Theme::Dark));
-    }
-
-    #[test]
-    fn focus_rereads_os_theme_only_for_system_setting() {
-        let (mut app, _dir) = app();
-        assert_eq!(app.update(Message::WindowFocused), [Effect::DetectTheme]);
-        let _rx = with_core(&mut app);
-        app.update(Message::ThemeChanged(ThemePreference::Light));
-        assert_eq!(app.update(Message::WindowFocused), []);
-        let id = window::Id::unique();
-        assert_eq!(app.update(Message::WindowOpened(id)), []);
-    }
-
-    #[test]
-    fn theme_change_applies_and_saves() {
-        let (mut app, _dir) = app();
-        let mut rx = with_core(&mut app);
-        app.update(Message::OsThemeDetected(Theme::Light));
-        assert_eq!(app.update(Message::ThemeChanged(ThemePreference::Dark)), []);
-        assert_eq!(app.theme(), Some(Theme::Dark));
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            Command::SaveSettings(Settings {
-                theme: ThemePreference::Dark,
-                ..Settings::default()
-            })
-        );
-        assert_eq!(
-            app.update(Message::ThemeChanged(ThemePreference::System)),
-            [Effect::DetectTheme]
-        );
-        assert_eq!(app.theme(), Some(Theme::Light));
-    }
-
-    #[test]
-    fn quit_waits_for_core_then_exits() {
-        let (mut app, _dir) = app();
-        let mut rx = with_core(&mut app);
-        let id = open(&mut app);
-        assert_eq!(
-            app.update(Message::Quit),
-            [Effect::CloseWindow(id), Effect::StartQuitTimer]
-        );
-        assert_eq!(rx.try_recv().unwrap(), Command::Quit);
-        assert_eq!(
-            app.update(Message::Core(worker::Event::Stopped)),
-            [Effect::Exit]
-        );
-        assert_eq!(app.update(Message::QuitTimedOut), []);
-        assert_eq!(app.update(Message::Quit), []);
-        assert_eq!(app.update(Message::Activate), []);
-    }
-
-    #[test]
-    fn quit_releases_single_instance() {
-        let dir = tempfile::tempdir().unwrap();
-        let instance = InstanceHandle::default();
-        let mut app = App::new(Deps {
-            instance: Some(instance.clone()),
-            ..deps(&dir)
-        });
-        assert!(!instance.is_released());
-        app.update(Message::Quit);
-        assert!(instance.is_released());
-    }
-
-    #[test]
-    fn quit_before_core_ready_stops_core_once_ready() {
-        let (mut app, _dir) = app();
-        app.update(Message::StartAtLoginToggled(true));
-        assert_eq!(app.update(Message::Quit), [Effect::StartQuitTimer]);
-        let mut rx = with_core(&mut app);
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            Command::SaveSettings(Settings {
-                start_at_login: true,
-                ..Settings::default()
-            })
-        );
-        assert_eq!(rx.try_recv().unwrap(), Command::Quit);
-    }
-
-    #[test]
-    fn window_opening_during_quit_is_closed() {
-        let (mut app, _dir) = app();
-        let _rx = with_core(&mut app);
-        app.update(Message::Activate);
-        app.update(Message::Quit);
-        let id = window::Id::unique();
-        assert_eq!(
-            app.update(Message::WindowOpened(id)),
-            [Effect::CloseWindow(id)]
-        );
-    }
-
-    #[test]
-    fn save_failure_is_shown_until_next_save() {
-        let (mut app, _dir) = app();
-        let _rx = with_core(&mut app);
-        app.update(Message::Core(worker::Event::SaveFailed("disk full".into())));
-        assert_eq!(app.save_error.as_deref(), Some("disk full"));
-        app.update(Message::ThemeChanged(ThemePreference::Dark));
-        assert_eq!(app.save_error, None);
-    }
-
-    #[test]
-    fn quit_with_dead_core_exits() {
-        let (mut app, _dir) = app();
-        drop(with_core(&mut app));
-        assert_eq!(
-            app.update(Message::Quit),
-            [Effect::StartQuitTimer, Effect::Exit]
-        );
-    }
-
-    #[test]
-    fn quit_timeout_exits() {
-        let (mut app, _dir) = app();
-        let _rx = with_core(&mut app);
-        app.update(Message::Quit);
-        assert_eq!(app.update(Message::QuitTimedOut), [Effect::Exit]);
-    }
-
-    #[test]
-    fn macos_terminate_replies_instead_of_exit() {
-        let (mut app, _dir) = app();
-        let _rx = with_core(&mut app);
-        assert_eq!(
-            app.update(Message::TerminateRequested),
-            [Effect::StartQuitTimer]
-        );
-        assert_eq!(
-            app.update(Message::Core(worker::Event::Stopped)),
-            [Effect::ReplyTerminate]
-        );
-    }
-
-    #[test]
-    fn terminate_after_quit_finished_is_answered() {
-        let (mut app, _dir) = app();
-        app.update(Message::Quit);
-        app.update(Message::QuitTimedOut);
-        assert_eq!(
-            app.update(Message::TerminateRequested),
-            [Effect::ReplyTerminate]
-        );
-    }
-
-    #[test]
-    fn toggle_start_at_login_saves_via_core_and_applies() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new(Deps {
-            options: Options {
-                manage_login_items: true,
-                ..Options::default()
-            },
-            ..deps(&dir)
-        });
-        let mut rx = with_core(&mut app);
-        assert_eq!(
-            app.update(Message::StartAtLoginToggled(true)),
-            [Effect::ApplyStartAtLogin(true)]
-        );
-        assert!(app.settings().start_at_login);
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            Command::SaveSettings(Settings {
-                start_at_login: true,
-                ..Settings::default()
-            })
-        );
-    }
-
-    #[test]
-    fn toggle_in_isolated_profile_leaves_login_items_alone() {
-        let (mut app, _dir) = app();
-        let _rx = with_core(&mut app);
-        assert_eq!(app.update(Message::StartAtLoginToggled(true)), []);
-    }
-
-    #[test]
-    fn quit_shortcut_is_ctrl_q() {
-        let q = Key::Character("q".into());
-        assert!(is_quit_shortcut(&q, Modifiers::CTRL));
-        assert!(is_quit_shortcut(
-            &Key::Character("Q".into()),
-            Modifiers::CTRL
-        ));
-        assert!(!is_quit_shortcut(&q, Modifiers::CTRL | Modifiers::SHIFT));
-        assert!(!is_quit_shortcut(&q, Modifiers::empty()));
-        assert!(!is_quit_shortcut(
-            &Key::Named(Named::Escape),
-            Modifiers::CTRL
-        ));
-    }
-
-    #[tokio::test]
-    async fn ping_round_trips_through_core() {
-        let (mut app, _dir) = app();
-        let mut events = Box::pin(worker::run(app.store.clone()));
-        let ready = events.next().await.unwrap();
-        let worker::Event::Ready(tx) = &ready else {
-            panic!("first event must be Ready");
-        };
-        tx.send(Command::Ping).unwrap();
-        app.update(Message::Core(ready));
-        app.update(Message::Core(events.next().await.unwrap()));
-        assert_eq!(app.core_state().pings, 1);
-    }
-
-    #[test]
-    fn about_dialog_shows_version() {
-        let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
-        let (mut app, _dir) = app();
-        let id = open(&mut app);
-
-        let mut ui = iced_test::simulator(app.view(id));
-        assert!(ui.find(version.as_str()).is_err());
-        ui.click("About").unwrap();
-        for message in ui.into_messages() {
-            app.update(message);
-        }
-
-        let mut ui = iced_test::simulator(app.view(id));
-        assert!(ui.find(version.as_str()).is_ok(), "About shows {version}");
-    }
-}
+mod tests;

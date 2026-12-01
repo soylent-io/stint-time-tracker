@@ -14,14 +14,21 @@ publish = false
 tt-core = { path = "crates/tt-core" }
 tt-platform = { path = "crates/tt-platform" }
 
+async-trait = "0.1"
 auto-launch = "0.6"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 dark-light = "3"
 directories = "6"
+fastrand = "2"
 futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["tokio", "tiny-skia", "crisp", "x11", "wayland"] }
 iced_test = "0.14"
+if-watch = { version = "3", features = ["tokio"] }
 interprocess = "2"
+keyring-core = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tempfile = "3"
 tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }
@@ -29,6 +36,7 @@ toml = "1"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -19,6 +19,7 @@ wgpu = ["iced/wgpu"]
 [dependencies]
 tt-core.workspace = true
 tt-platform.workspace = true
+chrono.workspace = true
 dark-light.workspace = true
 futures.workspace = true
 iced.workspace = true
@@ -26,6 +27,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
+open = "5"
 
 [dev-dependencies]
 iced_test.workspace = true
