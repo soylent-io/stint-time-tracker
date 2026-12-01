@@ -65,7 +65,7 @@ The app SHALL fetch the current provider's entries for the date range being view
 - **THEN** after the next sync the app shows that entry running
 
 ### Requirement: Local data is authoritative
-For entries the app already has, local data SHALL always win. When a pull finds an entry changed or deleted in the current provider, the app SHALL keep the local version and queue an update (or re-create) so the provider matches local data again.
+For entries the app already has, local data SHALL win over changes the user made in the provider's own apps: the app keeps the local version and queues an update (or re-create). Changes the provider reports as made by someone else, such as a manager's correction, or as locked by approval SHALL win: the app takes them into local data.
 
 #### Scenario: Edited in the web app
 - **WHEN** an entry synced to Jibble was edited in Jibble's web app
@@ -74,6 +74,14 @@ For entries the app already has, local data SHALL always win. When a pull finds 
 #### Scenario: Deleted in the web app
 - **WHEN** an entry synced to Jibble was deleted in Jibble's web app
 - **THEN** the entry stays in the history and is created in Jibble again
+
+#### Scenario: Manager correction
+- **WHEN** a manager changed an entry's end from 18:30 to 17:30 in Jibble
+- **THEN** after the next sync the local entry ends at 17:30, the change is not reverted, and other providers that have the entry are marked outdated
+
+#### Scenario: Manager deletion
+- **WHEN** a manager deleted an entry in Jibble
+- **THEN** after the next sync the entry is removed locally and marked pending delete for other providers that have it
 
 ### Requirement: Durable local store
 Entries and queued changes SHALL survive app restarts and crashes. The store MUST be upgraded automatically between app versions and the app MUST refuse to open a store written by a newer version.

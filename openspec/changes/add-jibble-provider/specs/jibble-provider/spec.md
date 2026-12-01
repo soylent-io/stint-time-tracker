@@ -103,6 +103,17 @@ The system SHALL pull Jibble punches and hour entries for the visible date range
 - **WHEN** an `Out` punch has no preceding `In` on or before its day
 - **THEN** it is ignored for entries and logged as a warning
 
+### Requirement: Manager corrections win
+A Jibble change made by another person (such as a manager editing or deleting the user's punches or hour entries), or any entry in an approved or locked pay period, SHALL be reported as a foreign change so it replaces local data instead of being reverted.
+
+#### Scenario: Manager moved a clock-out
+- **WHEN** a manager changed the user's `Out` punch from 18:30 to 17:30
+- **THEN** the change is reported as foreign and the local entry ends at 17:30
+
+#### Scenario: Approved period
+- **WHEN** a pay period containing the entry is approved and its values differ from local data
+- **THEN** the Jibble values are taken locally and Stint does not try to overwrite them
+
 ### Requirement: Jibble edit and delete
 Editing a clock in/out entry SHALL update the punches that bound it. Editing an hour entry SHALL update that hour entry. Deleting SHALL archive the corresponding Jibble records. Changing an entry's sync mode SHALL archive the old records and create new ones.
 

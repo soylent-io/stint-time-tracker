@@ -70,6 +70,7 @@ trait Provider: Send + Sync {
     async fn delete(&self, e: &TimeEntry) -> Result<()>;
     fn edit_impact(&self, before: &TimeEntry, after: &TimeEntry, neighbours: &[TimeEntry]) -> Vec<EntryChange> { vec![] } // other entries an edit also changes (e.g. Jibble shared punches)
     async fn list(&self, range: DateRange) -> Result<Vec<TimeEntry>>;
+    fn is_foreign_change(&self, remote: &RemoteEntry) -> bool { false } // made by someone else / locked: remote wins
 }
 ```
 

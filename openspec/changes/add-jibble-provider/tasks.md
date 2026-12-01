@@ -3,7 +3,7 @@
 ## 1. API spike
 
 - [ ] 1.0 Add a dev-only test helper (`tt-core` `test-support` feature) that loads `.env` from the main clone (parent of `git rev-parse --git-common-dir`), else the worktree's `.env`, and a `require_env!` macro that skips `#[ignore]`d contract tests with a message when keys are missing; verify unit tests for both lookup paths with a temp git repo and that no key value is ever printed
-- [ ] 1.1 Against the Jibble test environment (credentials from `.env` via the 1.0 helper), confirm: who can create API credentials (admin only or members too), how `belongsToDate` follows the organization's `TimeSheetTimeZone`, punch with past `time`, `PATCH` of punch `time`, `POST /v1/HourEntries`, response to a duplicate punch `id`, an `In` while already clocked in (switch), a backdated `In` inside an existing session, error bodies for policy and locked-period rejections; record findings in `crates/tt-provider-jibble/API_NOTES.md` and update design.md decisions if any assumption fails
+- [ ] 1.1 Against the Jibble test environment (credentials from `.env` via the 1.0 helper), confirm: who can create API credentials (admin only or members too), how `belongsToDate` follows the organization's `TimeSheetTimeZone`, which field shows who last modified a punch or hour entry, how approved/locked pay periods are exposed, punch with past `time`, `PATCH` of punch `time`, `POST /v1/HourEntries`, response to a duplicate punch `id`, an `In` while already clocked in (switch), a backdated `In` inside an existing session, error bodies for policy and locked-period rejections; record findings in `crates/tt-provider-jibble/API_NOTES.md` and update design.md decisions if any assumption fails
 - [ ] 1.2 Record wiremock fixtures for every endpoint in the design table under `crates/tt-provider-jibble/tests/fixtures/`; verify fixtures contain no real tokens or personal data
 
 ## 2. Client and auth
@@ -25,6 +25,7 @@
 - [ ] 4.4 Implement punch listing and the punch-timeline mapping (In→Out stop, In→In switch, running, orphan `Out`); verify with table-driven unit tests
 - [ ] 4.5 Implement switch as a single `In`, with `Out` + `In` fallback selected by the spike 1.1 result; verify wiremock tests for both strategies produce the same local entries
 - [ ] 4.6 Implement shared-boundary edits, split-on-backdated-start and delete of switch-bounded entries, plus `edit_impact` for the preview; verify with table-driven tests for each scenario in `specs/jibble-provider/spec.md`
+- [ ] 4.7 Implement `is_foreign_change` (editor ≠ token person, or approved/locked pay period per spike 1.1); verify wiremock tests for own edit (false), manager edit (true), approved period (true)
 
 ## 5. Hour entry mode
 
