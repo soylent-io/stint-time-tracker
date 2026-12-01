@@ -32,22 +32,30 @@ Account secrets (API keys, client secrets, tokens) MUST be stored only in the op
 - **WHEN** the OS credential store is unavailable (for example no Secret Service on Linux)
 - **THEN** the account is not saved and the app names the missing service
 
-### Requirement: One active account
-The app SHALL track time against exactly one active account at a time. The data model MUST allow several stored accounts.
+### Requirement: One current provider
+At most one account SHALL be current at a time; with none, the app is in local-only mode. New entries, the running timer and live sync SHALL use the current account and its catalog. The history SHALL show all entries on this computer with their per-provider sync status. The data model MUST allow several stored accounts.
 
-#### Scenario: Switching the active account
-- **WHEN** the user selects another stored account as active
-- **THEN** the start form, history and menu bar show only that account's data
+#### Scenario: Switching the current account
+- **WHEN** the user makes another stored account current
+- **THEN** the start form and menu bar use that account's catalog, and the history still shows all entries with their per-provider sync status
+
+#### Scenario: Switching while tracking
+- **WHEN** an entry is running and the user switches the current account
+- **THEN** the app asks to stop the running entry first and does not switch unless it is stopped
 
 ### Requirement: Remove an account
-The app SHALL let the user remove an account after confirmation. Removal MUST delete its secret, cached catalog, local entries and queued changes, and MUST warn when unsynced changes would be lost.
+The app SHALL let the user remove an account after confirmation. Removal MUST delete its secret, cached catalog, its sync targets and its queued changes, and MUST warn when unsynced changes would be lost. Entries SHALL stay on this computer.
 
 #### Scenario: Remove with pending changes
 - **WHEN** the user removes an account that has queued unsynced changes
 - **THEN** the confirmation states how many changes will be lost before anything is deleted
 
+#### Scenario: Entries kept after removal
+- **WHEN** the user removes a Jibble account
+- **THEN** its entries stay in the history with their names, and their Jibble sync status is removed
+
 ### Requirement: Catalog refresh
-The app SHALL cache the active account's clients, projects and activities locally and refresh them at startup, every hour while running, and on user request. Archived items MUST NOT be offered for new entries.
+The app SHALL cache the current account's clients, projects and activities locally and refresh them at startup, every hour while running, and on user request. Archived items MUST NOT be offered for new entries.
 
 #### Scenario: New project appears
 - **WHEN** a project is added in the provider's web app and the catalog refreshes
@@ -61,7 +69,7 @@ The app SHALL cache the active account's clients, projects and activities locall
 Each provider SHALL declare which features it supports (backdated start, running timers, editing, deleting, clients, activities, sync modes). The app MUST hide or disable controls for unsupported features and MUST reject unsupported operations.
 
 #### Scenario: Provider without activities
-- **WHEN** the active provider does not support activities
+- **WHEN** the current provider does not support activities
 - **THEN** no activity field is shown in the start and edit forms
 
 ### Requirement: Local-only provider
@@ -97,18 +105,25 @@ When the user connects a provider from onboarding, the dialog SHALL show that pr
 - **WHEN** verification fails and the user goes back
 - **THEN** the welcome choices are shown again and nothing is saved
 
-### Requirement: Upload local entries to a new account
-When the user connects an account while local-only entries exist, the app SHALL offer to upload them. Local clients, projects and activities SHALL be matched to the account's catalog by name, ignoring case. Before uploading, the app SHALL show how many entries match fully and how many do not, and the user SHALL choose to upload unmatched entries without the missing fields, skip them, or cancel.
+### Requirement: Catch-up sync when a provider becomes current
+When a provider becomes current (login, added, or switched to), and it is missing entries, has outdated entries or has pending deletes, the app SHALL ask once "Sync N entries to <provider>?", where N counts all three. Confirming SHALL send them. A Details view SHALL show the counts and the new entries whose client, project or activity names have no match in that provider (matched by name, ignoring case), which sync without those fields unless excluded.
 
-#### Scenario: All entries match
-- **WHEN** 12 local entries exist and all their projects exist in the Jibble catalog with the same names
-- **THEN** the preview shows 12 matched, and after confirming the 12 entries are queued for upload to Jibble and removed from local-only
+#### Scenario: Log in with local entries
+- **WHEN** 40 entries were tracked in local-only mode and the user logs in to Jibble
+- **THEN** the app asks "Sync 40 entries to Jibble?" and confirming sends them
 
-#### Scenario: Some entries do not match
-- **WHEN** 3 of 12 local entries use a project that does not exist in Jibble and the user chooses to skip them
-- **THEN** 9 entries are uploaded and the 3 stay in local-only
+#### Scenario: Switch back after changes elsewhere
+- **WHEN** Clockify becomes current after 2 entries were edited, 1 deleted and 3 created while Jibble was current
+- **THEN** the app asks "Sync 6 entries to Clockify?"
 
-#### Scenario: Keep local
-- **WHEN** the user declines the upload offer
-- **THEN** local entries stay in local-only and the offer is available later in account settings
+#### Scenario: Unmatched names
+- **WHEN** 3 of the new entries use a project name that Jibble does not have and the user opens Details and excludes them
+- **THEN** the other entries are synced and the 3 stay unsynced for Jibble
 
+#### Scenario: Not now
+- **WHEN** the user answers Not now
+- **THEN** nothing is sent, the entries keep their states, and the question returns on the next switch or from account settings
+
+#### Scenario: Nothing to sync
+- **WHEN** the provider that becomes current already has every entry up to date
+- **THEN** no question is shown

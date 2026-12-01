@@ -48,7 +48,9 @@ Dependency direction: `tt-app` → `tt-core`, `tt-platform`, providers; provider
 
 - `Account` — one configured provider connection (kind, display name, non-secret settings; secret in keychain).
 - `Client`, `Project` (optional `client_id`), `Activity` (Jibble activity / Clockify task; optional `project_id` for project-scoped tasks) — cached catalog per account.
-- `TimeEntry` — local id (UUID), account id, `kind` (`Work` or `Break { break_type_id }`), remote ids (provider-specific, e.g. Jibble In + Out ids), `start` (UTC), `end` (UTC, `None` = running), client/project/activity ids (all optional), description, `sync_mode` (provider-specific, e.g. Jibble `ClockInOut` / `HourEntry`), `sync_state` (`Synced`, `Pending`, `Failed{error}`), `updated_at`.
+- `TimeEntry` — local id (UUID), `kind` (`Work` or `Break { break_type }`), `start` (UTC), `end` (UTC, `None` = running), client/project/activity **names** (all optional), description, `updated_at`, and `targets`: one `SyncTarget` per provider it is synced to.
+- `SyncTarget` — account id, remote ids (provider-specific, e.g. Jibble In + Out ids), `sync_mode` (e.g. Jibble `ClockInOut` / `HourEntry`), that provider's client/project/activity ids (matched by name), `sync_state` (`Synced`, `Pending`, `Failed{error}`, `Outdated`, `PendingDelete`).
+- Only the current account (none = local-only) syncs live; others catch up after a "Sync N entries?" question when they become current.
 - `BreakType` — provider-defined break (id, name, planned duration, paid/unpaid), cached with the catalog.
 - At most one running entry per account; a running break counts as the running entry.
 

@@ -24,12 +24,27 @@ Unsent changes SHALL be retried automatically with increasing delay, capped at 1
 - **WHEN** an entry was started and stopped while offline
 - **THEN** the provider receives the start before the stop
 
-### Requirement: Per-entry sync state
-Each entry SHALL show whether it is synced, pending or failed. A failed entry MUST show the provider's error and offer retry.
+### Requirement: Per-provider sync state
+Each entry SHALL record a sync state for every provider it is synced to: synced, pending, failed, outdated (changed locally while that provider was not current) or pending delete. A failed state MUST show that provider's error and offer retry.
+
+#### Scenario: Synced to two providers
+- **WHEN** an entry was synced to Jibble and later to Clockify
+- **THEN** the entry shows Jibble and Clockify each with its own sync state
 
 #### Scenario: Provider rejects a change
-- **WHEN** the provider rejects a change with a non-retryable error
-- **THEN** the entry is marked failed with the error text, automatic retries stop for it, and the user can retry or edit it
+- **WHEN** the current provider rejects a change with a non-retryable error
+- **THEN** the entry is marked failed for that provider with the error text, automatic retries stop for it, and the user can retry or edit it
+
+### Requirement: Changes sync to the current provider only
+Edits and deletes SHALL apply locally at once and sync only to the current provider, without asking. Every other provider that has the entry SHALL be marked outdated (after an edit) or pending delete (after a delete) and SHALL receive the change only when it becomes current again and the user confirms the catch-up sync.
+
+#### Scenario: Edit while Jibble is current
+- **WHEN** an entry synced to Jibble and Clockify is edited while Jibble is current
+- **THEN** the update is sent to Jibble and the entry is marked outdated for Clockify, with no prompt
+
+#### Scenario: Delete while Jibble is current
+- **WHEN** that entry is deleted while Jibble is current
+- **THEN** it disappears from the history, is deleted in Jibble, and is kept as pending delete for Clockify until Clockify catches up
 
 ### Requirement: Errors are never silent
 Provider and network errors SHALL be reported to the user and logged. Authentication failures MUST mark the account as needing attention.
@@ -39,25 +54,25 @@ Provider and network errors SHALL be reported to the user and logged. Authentica
 - **THEN** the account is marked as needing attention, syncing pauses, and the settings window prompts for new credentials
 
 ### Requirement: Pull and merge remote entries
-The app SHALL fetch the provider's entries for the date range being viewed and merge them with local entries by remote id. Remote entries unknown locally MUST be added; synced local entries missing remotely MUST be removed locally.
+The app SHALL fetch the current provider's entries for the date range being viewed and merge them with local entries by remote id. Remote entries unknown locally MUST be added; when an entry is missing remotely, its target for that provider MUST be removed, and the entry removed locally if no other provider has it.
 
 #### Scenario: Entry created in the web app
-- **WHEN** an entry for today was created in the provider's web app and the list refreshes
+- **WHEN** an entry for today was created in the current provider's web app and the list refreshes
 - **THEN** it appears in the history
 
 #### Scenario: Entry deleted in the web app
-- **WHEN** a synced entry was deleted remotely and the list for its date refreshes
+- **WHEN** an entry synced only to the current provider was deleted remotely and the list for its date refreshes
 - **THEN** it disappears from the history
 
 ### Requirement: Conflict rule
-When an entry changed both locally and remotely, the remote version SHALL win unless the local entry has unsent changes; in that case the local version MUST be sent and overwrite the remote one.
+When an entry changed both locally and in the current provider, the remote version SHALL win unless the entry has unsent or outdated changes for that provider; in that case the local version MUST be sent and overwrite the remote one.
 
 #### Scenario: Remote edit, no local changes
-- **WHEN** an entry without pending local changes was edited remotely
-- **THEN** the local entry takes the remote values
+- **WHEN** an entry without pending local changes for the current provider was edited in that provider
+- **THEN** the local entry takes the remote values, and other providers that have it are marked outdated
 
 #### Scenario: Both edited
-- **WHEN** an entry with pending local changes was also edited remotely
+- **WHEN** an entry with pending or outdated local changes for the current provider was also edited there
 - **THEN** the local values are sent and replace the remote ones
 
 ### Requirement: Durable local store
@@ -72,7 +87,7 @@ Entries and queued changes SHALL survive app restarts and crashes. The store MUS
 - **THEN** it shows an error and does not modify the store
 
 ### Requirement: Connection status in the main window
-The main window SHALL show the active account's connection status at its top, as text with an icon (never color alone): Online; Syncing with the number of pending changes; Offline with the time it went offline and the number of waiting changes; Provider error (rejected credentials or service failure); or Local only for the `LocalOnly` provider.
+The main window SHALL show the current account's connection status at its top, as text with an icon (never color alone): Online; Syncing with the number of pending changes; Offline with the time it went offline and the number of waiting changes; Provider error (rejected credentials or service failure); or Local only for the `LocalOnly` provider.
 
 #### Scenario: Online and synced
 - **WHEN** the last provider request succeeded and no changes are pending
@@ -87,7 +102,7 @@ The main window SHALL show the active account's connection status at its top, as
 - **THEN** the status shows a provider error naming the provider and the reason, not "Offline"
 
 #### Scenario: Local only
-- **WHEN** the active account uses the `LocalOnly` provider
+- **WHEN** no account is current (local-only mode)
 - **THEN** the status shows "Local only" and never "Offline"
 
 ### Requirement: Offline and recovery detection
