@@ -41,6 +41,8 @@ pub struct FakeState {
     pub hold_create: Option<Arc<tokio::sync::Notify>>,
     /// When set, `list` takes its snapshot, then waits for this (a slow pull).
     pub hold_list: Option<Arc<tokio::sync::Notify>>,
+    /// Ranges passed to `list`, in order.
+    pub listed: Vec<DateRange>,
 }
 
 /// Fake provider: records calls, returns scripted errors and keeps remote
@@ -227,7 +229,8 @@ impl Provider for FakeProvider {
     async fn list(&self, range: DateRange) -> Result<Vec<RemoteEntry>> {
         self.call("list", None)?;
         let (entries, hold) = {
-            let s = self.state.lock().unwrap();
+            let mut s = self.state.lock().unwrap();
+            s.listed.push(range);
             let entries: Vec<_> = s
                 .remote
                 .values()

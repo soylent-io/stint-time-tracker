@@ -48,3 +48,15 @@ Result: tiny-skia stays. Its binary is 3.6 MB smaller and its own memory with th
 | macOS 26.7 x86_64 | 4.9 MB | 52.4 MB | 52.4 MB | 0.00 % | RSS with no window: 52.4 MB vs ~50 MB. Shared system frameworks make up ~34 MB of it; the footprint is 18.5 MB. |
 | Windows 11 x64 | — | — | — | — | not measured yet |
 | Linux x86_64 | — | — | — | — | not measured yet |
+
+## History list (change 7, task 2.6)
+
+macOS 26.7, Intel Core i5-1038NG7, release build, main window open (520×560), measured 12 s after launch with `STINT_BACKGROUND=1` and a throwaway profile. Entries were inserted straight into the database, all within the first 14-day page, so every row is built at once.
+
+| Entries loaded | RSS | Footprint |
+|---|---|---|
+| 0 | 44 MB | 20 MB |
+| 1,000 (the row cap) | 85 MB | 48 MB |
+| 5,000 | 181 MB | 161 MB |
+
+Memory grows by roughly 28 KB per loaded row. At the 1,000-row cap the window stays under the ~100 MB target. 5,000 rows on one page (about 350 entries a day) is far beyond normal use. Scrolling past the cap keeps growing until the user scrolls back to the top, where the oldest pages are dropped. If that turns out to matter, the next step is a virtualized list that builds only the visible rows.

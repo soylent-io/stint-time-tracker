@@ -61,7 +61,9 @@ pub enum Message {
     ShowAbout(bool),
     StartForm(ui::start_form::Msg),
     Running(ui::running_entry::Msg),
-    /// Once a second while an entry runs and the main window is open.
+    History(ui::history::Msg),
+    /// While the main window is open: every second while an entry runs,
+    /// otherwise every minute.
     Tick,
     StartAtLoginToggled(bool),
     StartAtLoginApplied(Result<(), String>),
@@ -175,6 +177,8 @@ pub struct Options {
     pub manage_login_items: bool,
     /// Open windows without taking focus.
     pub background: bool,
+    /// 24-hour or AM/PM times.
+    pub time_format: ui::TimeFormat,
 }
 
 /// Everything [`App::new`] needs from the outside world.
@@ -241,6 +245,7 @@ pub struct App {
     notice: Option<String>,
     start_form: ui::start_form::StartForm,
     running_view: ui::running_entry::RunningView,
+    history: ui::history::HistoryView,
     /// Wall clock for the views (elapsed time, "now"); updated by ticks and
     /// state snapshots.
     pub(crate) now: jiff::Timestamp,
@@ -278,6 +283,7 @@ impl App {
             notice: None,
             start_form: ui::start_form::StartForm::default(),
             running_view: ui::running_entry::RunningView::default(),
+            history: ui::history::HistoryView::default(),
             now: jiff::Timestamp::now(),
         }
     }
@@ -513,8 +519,19 @@ impl App {
                 }
                 vec![]
             }
+            Message::History(msg) => {
+                self.now = jiff::Timestamp::now();
+                let time = self.options.time_format;
+                if let Some(command) = self.history.update(msg, &self.core_state, self.now, time) {
+                    self.send(command);
+                }
+                vec![]
+            }
             Message::Tick => {
                 self.now = jiff::Timestamp::now();
+                // A new day changes the day labels.
+                self.history
+                    .refresh(&self.core_state, self.now, self.options.time_format);
                 vec![]
             }
         }
@@ -583,6 +600,8 @@ impl App {
                 self.core_state = *state;
                 self.now = jiff::Timestamp::now();
                 self.start_form.refresh(&self.core_state);
+                self.history
+                    .refresh(&self.core_state, self.now, self.options.time_format);
                 if self.core_state.catch_up.is_none() {
                     self.catch_up_details = false;
                 }
@@ -805,8 +824,15 @@ impl App {
         #[cfg(target_os = "macos")]
         let keys = None;
         let main_open = matches!(self.windows.main, WindowState::Open(_));
-        let tick = (self.core_state.running.is_some() && main_open)
-            .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
+        // Every second for the elapsed time; otherwise every minute for "now"
+        // and the day labels.
+        let every = if self.core_state.running.is_some() {
+            1
+        } else {
+            60
+        };
+        let tick =
+            main_open.then(|| iced::time::every(Duration::from_secs(every)).map(|_| Message::Tick));
         Subscription::batch([core].into_iter().chain(windows).chain(keys).chain(tick))
     }
 
@@ -834,7 +860,9 @@ impl App {
                 notice: self.notice.as_deref(),
                 start_form: &self.start_form,
                 running_view: &self.running_view,
+                history: &self.history,
                 now: self.now,
+                time: self.options.time_format,
             }),
         }
     }

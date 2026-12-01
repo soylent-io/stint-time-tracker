@@ -1,0 +1,336 @@
+//! History of finished entries: grouped by the local day of their end, day
+//! totals split at midnight, loaded in 14-day pages.
+
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ToSpan};
+
+use crate::model::{AccountId, TimeEntry};
+use crate::provider::DateRange;
+
+/// Days per page.
+pub const PAGE_DAYS: i64 = 14;
+/// Paging stops after this many empty pages in a row.
+pub const EMPTY_PAGES_AT_END: usize = 3;
+/// Rows (entries and day headers) kept loaded; beyond it the oldest pages
+/// are dropped once the user scrolls back to the top.
+pub const ROW_CAP: usize = 1_000;
+
+/// The local day of `t`.
+pub fn local_date(t: Timestamp, tz: &TimeZone) -> Date {
+    t.to_zoned_datetime(tz.clone()).date()
+}
+
+/// The first instant of `d` in `tz` (after a DST gap at midnight, the
+/// first instant that exists).
+pub fn start_of_day(d: Date, tz: &TimeZone) -> Timestamp {
+    d.to_zoned_datetime(tz.clone())
+        .and_then(|z| z.start_of_day())
+        .map_or(Timestamp::MIN, |z| z.timestamp())
+}
+
+/// The first instant after `d` in `tz`.
+fn end_of_day(d: Date, tz: &TimeZone) -> Timestamp {
+    d.tomorrow()
+        .map_or(Timestamp::MAX, |next| start_of_day(next, tz))
+}
+
+/// The newest `pages` pages: from the first day of the oldest page to the
+/// end of today.
+pub fn page_range(pages: usize, now: Timestamp, tz: &TimeZone) -> DateRange {
+    let today = local_date(now, tz);
+    let pages = i64::try_from(pages.max(1)).unwrap_or(i64::MAX / PAGE_DAYS);
+    let first = today
+        .checked_sub((PAGE_DAYS * pages - 1).days())
+        .unwrap_or(Date::MIN);
+    DateRange::new(start_of_day(first, tz), end_of_day(today, tz))
+}
+
+/// The page (0 = newest) of `date`.
+fn page_of(date: Date, today: Date) -> usize {
+    let days = (today - date).get_days().max(0);
+    usize::try_from(i64::from(days) / PAGE_DAYS).unwrap_or(usize::MAX)
+}
+
+/// A day header with the entries that ended that day, newest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Day<'a> {
+    pub date: Date,
+    /// Tracked time inside this day (entries split at midnight).
+    pub total: SignedDuration,
+    pub entries: Vec<&'a TimeEntry>,
+}
+
+/// Groups finished entries, given newest end first, by the local day of
+/// their end. Totals count only each entry's time inside the day.
+pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone) -> Vec<Day<'a>> {
+    // Days with their bounds, and each entry's start date and day index.
+    let mut days: Vec<(Day<'a>, Timestamp, Timestamp)> = Vec::new();
+    let mut spans = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(end) = entry.end else { continue };
+        let date = local_date(end, tz);
+        match days.last_mut() {
+            Some((day, ..)) if day.date == date => day.entries.push(entry),
+            _ => days.push((
+                Day {
+                    date,
+                    total: SignedDuration::ZERO,
+                    entries: vec![entry],
+                },
+                start_of_day(date, tz),
+                end_of_day(date, tz),
+            )),
+        }
+        spans.push((
+            entry.start,
+            end,
+            local_date(entry.start, tz),
+            days.len() - 1,
+        ));
+    }
+    for (start, end, start_date, index) in spans {
+        // From the end day toward older days with a header.
+        for (day, day_start, day_end) in &mut days[index..] {
+            if day.date < start_date {
+                break;
+            }
+            let (from, to) = (start.max(*day_start), end.min(*day_end));
+            if to > from {
+                day.total += to.duration_since(from);
+            }
+        }
+    }
+    days.into_iter().map(|(day, ..)| day).collect()
+}
+
+/// How many days after its start an entry ends (0 = same local day).
+pub fn days_spanned(entry: &TimeEntry, tz: &TimeZone) -> i32 {
+    entry.end.map_or(0, |end| {
+        (local_date(end, tz) - local_date(entry.start, tz)).get_days()
+    })
+}
+
+/// Rows (a header per day plus its entries) on each of the `pages` pages.
+pub fn rows_per_page(days: &[Day<'_>], pages: usize, today: Date) -> Vec<usize> {
+    let mut rows = vec![0; pages.max(1)];
+    for day in days {
+        if let Some(n) = rows.get_mut(page_of(day.date, today)) {
+            *n += day.entries.len() + 1;
+        }
+    }
+    rows
+}
+
+/// The most pages (at least 1) whose rows fit in `cap`.
+pub fn pages_within_cap(rows_per_page: &[usize], cap: usize) -> usize {
+    let mut total = 0;
+    rows_per_page
+        .iter()
+        .take_while(|rows| {
+            total += **rows;
+            total <= cap
+        })
+        .count()
+        .max(1)
+}
+
+/// Whether the oldest [`EMPTY_PAGES_AT_END`] of the `pages` loaded pages
+/// are empty, given the oldest day with entries: nothing older to load.
+pub fn end_reached(oldest: Option<Date>, pages: usize, today: Date) -> bool {
+    oldest.map_or(pages >= EMPTY_PAGES_AT_END, |d| {
+        page_of(d, today) + EMPTY_PAGES_AT_END < pages
+    })
+}
+
+/// What a row shows about the entry's sync with the current provider.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SyncMark {
+    /// Local-only mode: nothing to show.
+    None,
+    Synced,
+    /// Pending, failed (with the error), outdated or never sent.
+    NotSynced {
+        error: Option<String>,
+    },
+}
+
+pub fn sync_mark(entry: &TimeEntry, current: Option<AccountId>) -> SyncMark {
+    let Some(account) = current else {
+        return SyncMark::None;
+    };
+    match entry.target(account).map(|t| &t.state) {
+        Some(state) if state.is_synced() => SyncMark::Synced,
+        state => SyncMark::NotSynced {
+            error: state.and_then(|s| s.error()).map(str::to_owned),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn berlin() -> TimeZone {
+        TimeZone::get("Europe/Berlin").unwrap()
+    }
+
+    /// `2026-11-dd hh:mm` in UTC.
+    fn t(day: i8, h: i8, m: i8) -> Timestamp {
+        jiff::civil::date(2026, 11, day)
+            .at(h, m, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+    }
+
+    use crate::store::tests::finished as entry;
+    use crate::timer::format_duration;
+
+    #[test]
+    fn groups_by_end_day_with_totals() {
+        let tz = TimeZone::UTC;
+        let entries = [
+            entry(t(2, 13, 0), t(2, 15, 0)),
+            entry(t(2, 9, 30), t(2, 11, 0)),
+            entry(t(1, 9, 0), t(1, 10, 0)),
+        ];
+        let days = days(&entries, &tz);
+        assert_eq!(days.len(), 2);
+        assert_eq!(days[0].date, jiff::civil::date(2026, 11, 2));
+        assert_eq!(days[0].entries.len(), 2);
+        assert_eq!(format_duration(days[0].total), "3:30");
+        assert_eq!(format_duration(days[1].total), "1:00");
+        assert_eq!(rows_per_page(&days, 1, jiff::civil::date(2026, 11, 2)), [5]);
+    }
+
+    #[test]
+    fn overnight_entry_splits_totals() {
+        let tz = TimeZone::UTC;
+        let entries = [
+            entry(t(2, 8, 0), t(2, 9, 0)),
+            entry(t(1, 23, 30), t(2, 1, 15)),
+            entry(t(1, 10, 0), t(1, 11, 0)),
+        ];
+        let days = days(&entries, &tz);
+        assert_eq!(days[0].entries.len(), 2, "listed under the end day");
+        assert_eq!(format_duration(days[0].total), "2:15");
+        assert_eq!(format_duration(days[1].total), "1:30");
+        assert_eq!(days_spanned(&entries[1], &tz), 1);
+        assert_eq!(days_spanned(&entries[0], &tz), 0);
+    }
+
+    #[test]
+    fn days_follow_the_time_zone() {
+        // 23:30 UTC on Nov 1 is 00:30 on Nov 2 in Berlin.
+        let entries = [entry(t(1, 22, 0), t(1, 23, 30))];
+        assert_eq!(days(&entries, &TimeZone::UTC)[0].date.day(), 1);
+        let berlin = days(&entries, &berlin());
+        assert_eq!(berlin[0].date.day(), 2);
+        assert_eq!(format_duration(berlin[0].total), "0:30");
+    }
+
+    #[test]
+    fn dst_change_day_has_25_hours() {
+        let tz = berlin();
+        // Berlin's clocks went back on 2026-10-25: that day lasts 25 hours.
+        let start = start_of_day(jiff::civil::date(2026, 10, 25), &tz);
+        let end = start_of_day(jiff::civil::date(2026, 10, 26), &tz);
+        let entries = [entry(start, end - SignedDuration::from_secs(60))];
+        let days = days(&entries, &tz);
+        assert_eq!(format_duration(days[0].total), "24:59");
+        assert_eq!(days_spanned(&entries[0], &tz), 0);
+    }
+
+    #[test]
+    fn page_boundaries() {
+        let tz = TimeZone::UTC;
+        let now = t(30, 12, 0);
+        let one = page_range(1, now, &tz);
+        assert_eq!(
+            (one.start, one.end),
+            (t(17, 0, 0), t(30, 0, 0) + SignedDuration::from_hours(24))
+        );
+        let two = page_range(2, now, &tz);
+        assert_eq!(two.start, t(3, 0, 0));
+        assert_eq!(
+            page_of(
+                jiff::civil::date(2026, 11, 17),
+                jiff::civil::date(2026, 11, 30)
+            ),
+            0
+        );
+        assert_eq!(
+            page_of(
+                jiff::civil::date(2026, 11, 16),
+                jiff::civil::date(2026, 11, 30)
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn end_after_three_empty_pages() {
+        let today = jiff::civil::date(2026, 11, 30);
+        let recent = Some(jiff::civil::date(2026, 11, 29));
+        assert!(!end_reached(recent, 1, today));
+        assert!(!end_reached(recent, 3, today), "2 empty pages");
+        assert!(end_reached(recent, 4, today));
+        assert!(end_reached(None, 3, today));
+        assert!(!end_reached(None, 2, today));
+        // An entry on the oldest page keeps paging going.
+        assert!(!end_reached(Some(jiff::civil::date(2026, 11, 1)), 3, today));
+    }
+
+    #[test]
+    fn row_cap_keeps_the_newest_pages() {
+        let tz = TimeZone::UTC;
+        // Page 0: 2 entries on one day (3 rows); page 1: 1 entry (2 rows).
+        let entries = [
+            entry(t(29, 9, 0), t(29, 10, 0)),
+            entry(t(29, 8, 0), t(29, 9, 0)),
+            entry(t(10, 9, 0), t(10, 10, 0)),
+        ];
+        let rows = rows_per_page(&days(&entries, &tz), 3, jiff::civil::date(2026, 11, 30));
+        assert_eq!(rows, [3, 2, 0]);
+        assert_eq!(pages_within_cap(&rows, 5), 3);
+        assert_eq!(pages_within_cap(&rows, 4), 1);
+        assert_eq!(pages_within_cap(&rows, 1), 1, "never below one page");
+    }
+
+    #[test]
+    fn sync_marks() {
+        use crate::model::{SyncMode, SyncState, SyncTarget};
+        let account = AccountId::new();
+        let mut e = entry(t(2, 9, 0), t(2, 10, 0));
+        assert_eq!(sync_mark(&e, None), SyncMark::None);
+        assert_eq!(
+            sync_mark(&e, Some(account)),
+            SyncMark::NotSynced { error: None }
+        );
+        let mut target = SyncTarget::new(account, SyncMode::Timer);
+        target.state = SyncState::Synced;
+        e.targets.push(target);
+        assert_eq!(sync_mark(&e, Some(account)), SyncMark::Synced);
+        for state in [
+            SyncState::Pending,
+            SyncState::Outdated,
+            SyncState::PendingDelete,
+        ] {
+            e.targets[0].state = state;
+            assert_eq!(
+                sync_mark(&e, Some(account)),
+                SyncMark::NotSynced { error: None }
+            );
+        }
+        e.targets[0].state = SyncState::Failed {
+            error: "locked".into(),
+        };
+        assert_eq!(
+            sync_mark(&e, Some(account)),
+            SyncMark::NotSynced {
+                error: Some("locked".into())
+            }
+        );
+    }
+}

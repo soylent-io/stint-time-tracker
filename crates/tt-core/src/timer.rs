@@ -172,6 +172,12 @@ pub fn check_start(
     check_capabilities(req, start, now, caps, provider)
 }
 
+/// A duration as `h:mm` (hours unbounded); negative shows `0:00`.
+pub fn format_duration(d: SignedDuration) -> String {
+    let mins = d.as_mins().max(0);
+    format!("{}:{:02}", mins / 60, mins % 60)
+}
+
 /// Elapsed time as `H:MM:SS` (hours unbounded); negative spans show `0:00:00`.
 pub fn format_elapsed(start: Timestamp, now: Timestamp) -> String {
     let secs = (now - start).as_secs().max(0);

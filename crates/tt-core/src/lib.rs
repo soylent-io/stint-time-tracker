@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod clock;
 pub mod dirs;
+pub mod history;
 pub mod launch;
 pub mod local_only;
 pub mod model;

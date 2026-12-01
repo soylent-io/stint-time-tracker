@@ -106,6 +106,7 @@ pub fn run() -> ExitCode {
                 options: Options {
                     manage_login_items: launch.profile_dir.is_none(),
                     background: launch.background,
+                    time_format: ui::TimeFormat::system(),
                 },
                 instance: instance.clone(),
                 core: core.clone(),

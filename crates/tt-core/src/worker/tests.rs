@@ -756,20 +756,11 @@ async fn remove_account_reports_pending_and_keeps_entries() {
 async fn pull_imports_remote_entries() {
     let mut h = Harness::new().await;
     h.add_account().await;
-    h.fake.put_remote(RemoteEntry {
-        remote: crate::model::RemoteRef::new("web-1"),
-        sync_mode: SyncMode::Timer,
-        kind: crate::model::EntryKind::Work,
-        start: h.clock.now() - SignedDuration::from_hours(2),
-        end: Some(h.clock.now() - SignedDuration::from_hours(1)),
-        client_id: None,
-        project_id: None,
-        activity_id: None,
-        description: "from web".into(),
-        deleted: false,
-        modified_by: None,
-        locked: false,
-    });
+    h.fake.put_remote(remote_entry(
+        "from web",
+        h.clock.now() - SignedDuration::from_hours(2),
+        h.clock.now() - SignedDuration::from_hours(1),
+    ));
     h.send(Command::Refresh);
     h.idle(5).await;
     let store = store_of(&h);
@@ -1213,4 +1204,85 @@ async fn start_and_stop_reach_the_provider_in_order() {
         .filter(|m| matches!(*m, "start" | "stop"))
         .collect();
     assert_eq!(m, ["start", "stop"]);
+}
+
+// ---- history (change 7) ----
+
+fn remote_entry(key: &str, start: Timestamp, end: Timestamp) -> RemoteEntry {
+    RemoteEntry {
+        remote: crate::model::RemoteRef::new(key),
+        sync_mode: SyncMode::Timer,
+        kind: crate::model::EntryKind::Work,
+        start,
+        end: Some(end),
+        client_id: None,
+        project_id: None,
+        activity_id: None,
+        description: key.into(),
+        deleted: false,
+        modified_by: None,
+        locked: false,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn history_pages_pull_only_the_new_range() {
+    let mut h = Harness::new().await;
+    let tz = jiff::tz::TimeZone::system();
+    let now = h.clock.now();
+    let (one, two) = (
+        crate::history::page_range(1, now, &tz),
+        crate::history::page_range(2, now, &tz),
+    );
+    h.add_account().await;
+    h.wait(|s| s.history_complete).await;
+    // 20 days ago: on the second page.
+    let day = SignedDuration::from_hours(24);
+    h.fake.put_remote(remote_entry(
+        "old",
+        now - day * 20,
+        now - day * 20 + SignedDuration::from_hours(1),
+    ));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut s = h.fake.state.lock().unwrap();
+        s.listed.clear();
+        s.hold_list = Some(gate.clone());
+    }
+    h.send(Command::SetHistoryPages(2));
+    h.wait(|s| s.history_loading && !s.history_complete).await;
+    h.fake.state.lock().unwrap().hold_list = None;
+    gate.notify_one();
+    let s = h
+        .wait(|s| s.history.iter().any(|e| e.description == "old"))
+        .await;
+    assert!(s.history_complete && !s.history_loading);
+    assert_eq!(
+        h.fake.state.lock().unwrap().listed,
+        [DateRange::new(two.start, one.start)]
+    );
+
+    // Shrinking pulls nothing; Refresh pulls all that is loaded.
+    h.send(Command::SetHistoryPages(1));
+    h.idle(5).await;
+    assert_eq!(h.fake.state.lock().unwrap().listed.len(), 1);
+    assert!(
+        h.state.history.is_empty(),
+        "the old entry is outside the range"
+    );
+    h.send(Command::SetHistoryPages(2));
+    h.send(Command::Refresh);
+    h.idle(5).await;
+    let listed = h.fake.state.lock().unwrap().listed.clone();
+    assert_eq!(listed.last().map(|r| r.start), Some(two.start));
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_only_history_is_complete() {
+    let mut h = Harness::new().await;
+    let e = h.start_entry("a");
+    h.idle(60).await;
+    h.stop_entry(&e);
+    let s = h.wait(|s| s.history.len() == 1).await;
+    assert!(s.history_complete && !s.history_loading);
 }
