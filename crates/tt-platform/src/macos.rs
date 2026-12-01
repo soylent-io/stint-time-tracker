@@ -1,4 +1,5 @@
-//! macOS application hooks: Dock reopen, app-menu Quit, and focus hand-back.
+//! macOS application hooks: Dock reopen, app-menu Quit, focus hand-back and
+//! the Dock icon (activation policy).
 //!
 //! winit owns the `NSApplicationDelegate` and does not expose the reopen and
 //! terminate callbacks, so the methods are added to its delegate class at runtime.
@@ -14,7 +15,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
 use objc2::sel;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSRunningApplication, NSWorkspace,
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
+    NSRunningApplication, NSWorkspace,
 };
 use objc2_foundation::MainThreadMarker;
 
@@ -151,5 +153,27 @@ pub fn restore_frontmost_app() {
         if let Some(app) = app {
             app.activateWithOptions(NSApplicationActivationOptions::empty());
         }
+    }
+}
+
+/// Shows or hides the Dock icon (`Regular` / `Accessory` activation policy).
+/// `activate` brings the app to front, so a window opened next gets focus.
+pub fn set_dock_icon(visible: bool, activate: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        tracing::error!("set_dock_icon called off the main thread");
+        return;
+    };
+    let policy = if visible {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    if !app.setActivationPolicy(policy) {
+        tracing::warn!(?policy, "activation policy not changed");
+    }
+    if activate {
+        #[allow(deprecated)] // replacement `activate` needs macOS 14
+        app.activateIgnoringOtherApps(true);
     }
 }

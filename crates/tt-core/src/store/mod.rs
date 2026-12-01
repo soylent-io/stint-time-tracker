@@ -21,6 +21,7 @@ use crate::model::{
     SyncMode, SyncState, SyncTarget, TimeEntry,
 };
 use crate::provider::DateRange;
+use crate::timer::RecentProject;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -692,6 +693,25 @@ impl Store {
         )
     }
 
+    /// Up to `limit` distinct client/project/activity combinations (at least
+    /// one name set), most recently started first.
+    pub fn recent_projects(&self, limit: usize) -> Result<Vec<RecentProject>> {
+        self.rows(
+            "SELECT client, project, activity FROM time_entries
+             WHERE deleted = 0
+               AND (client IS NOT NULL OR project IS NOT NULL OR activity IS NOT NULL)
+             GROUP BY client, project, activity ORDER BY MAX(start_ms) DESC LIMIT ?1",
+            [i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| {
+                Ok(RecentProject {
+                    client: r.get(0)?,
+                    project: r.get(1)?,
+                    activity: r.get(2)?,
+                })
+            },
+        )
+    }
+
     /// Finished entries ending at or after `from`, newest end first.
     pub fn history(&self, from: Timestamp) -> Result<Vec<TimeEntry>> {
         self.query_entries(
@@ -762,6 +782,14 @@ impl Store {
     pub fn pending_count(&self, account: AccountId) -> Result<usize> {
         self.count(
             "SELECT COUNT(*) FROM sync_queue WHERE account_id = ?1",
+            [account.to_string()],
+        )
+    }
+
+    /// Entries whose sync to `account` failed (needs the user).
+    pub fn failed_entries(&self, account: AccountId) -> Result<usize> {
+        self.count(
+            "SELECT COUNT(DISTINCT entry_id) FROM sync_queue WHERE account_id = ?1 AND failed = 1",
             [account.to_string()],
         )
     }

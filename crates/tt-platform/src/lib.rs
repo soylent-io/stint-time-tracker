@@ -6,5 +6,6 @@ pub mod keychain;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod single_instance;
+pub mod tray;
 #[cfg(windows)]
 pub mod windows;

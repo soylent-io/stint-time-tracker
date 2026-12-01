@@ -49,6 +49,31 @@ Result: tiny-skia stays. Its binary is 3.6 MB smaller and its own memory with th
 | Windows 11 x64 | — | — | — | — | not measured yet |
 | Linux x86_64 | — | — | — | — | not measured yet |
 
+## Idle wakeups with the tray (add-menu-bar)
+
+macOS 26.7, release build, background launch, sampled with `top -l 2 -s 30 -stats pid,cpu,idlew` after 10 s:
+
+| Build | State | Idle wakeups / 30 s | CPU |
+|---|---|---|---|
+| Before the tray (e0891c7) | window open | 0 | 0.0 % |
+| With the tray | window open | 0 | 0.0 % |
+| With the tray | no window (menu bar only) | 0 | 0.0 % |
+
+The tray adds no timers: menu and click events arrive through event handlers and the menu changes only with core state. Windows (`powercfg /energy`) and Linux (`powertop`) are not measured yet.
+
+## Tray status ticking (add-tray-status)
+
+macOS 26.7 (Intel), release build, no window, a running entry, `top -l 3 -s 30` after 10 s:
+
+| Status text | Ticks | CPU |
+|---|---|---|
+| Not tracking | none | 0.0 % |
+| `HH:MM:SS` (default) | 1/s | 1.5 % — **misses the 0.5 % target** |
+| `HH:MM` ("Show seconds" off) | 1/min | 0.0 % |
+| Off ("Show time in menu bar" off; tooltip only) | 1/min | 0.0 % |
+
+`sample` shows the per-second cost is AppKit redrawing the status item and its Control Center snapshot after each title change; Stint's own work per tick is a few percent of it. Turning seconds off removes it. Windows and Linux are not measured yet.
+
 ## History list (change 7, task 2.6)
 
 macOS 26.7, Intel Core i5-1038NG7, release build, main window open (520×560), measured 12 s after launch with `STINT_BACKGROUND=1` and a throwaway profile. Entries were inserted straight into the database, all within the first 14-day page, so every row is built at once.

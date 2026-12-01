@@ -34,7 +34,7 @@ use crate::sync::catchup::{self, CatchUpPlan};
 use crate::sync::connectivity::{Connectivity, ErrorKind, OFFLINE_CHECK_EVERY, Reaction, Tracker};
 use crate::sync::local::{self, Current};
 use crate::sync::{merge, push};
-use crate::timer::{self, StartRequest};
+use crate::timer::{self, RecentProject, StartRequest};
 
 /// Regular pull while a window is open or an entry runs.
 pub const PULL_EVERY: Duration = Duration::from_mins(5);
@@ -208,6 +208,8 @@ pub struct AppState {
     pub running: Option<TimeEntry>,
     /// End of the latest finished entry (overlap check in the start form).
     pub last_end: Option<Timestamp>,
+    /// Entries whose sync to the current account failed.
+    pub failed_entries: usize,
     /// Recently used names, most recent first.
     pub recent: Recent,
     /// History pages loaded (see [`Command::SetHistoryPages`]).
@@ -227,7 +229,12 @@ pub struct Recent {
     pub clients: Vec<String>,
     pub projects: Vec<String>,
     pub activities: Vec<String>,
+    /// Client/project/activity combinations (menu bar Start submenu).
+    pub combinations: Vec<RecentProject>,
 }
+
+/// How many recent client/project/activity combinations the menu bar offers.
+pub const RECENT_PROJECTS: usize = 5;
 
 /// How many recent names the selectors show first.
 pub const RECENT: usize = 5;
@@ -247,6 +254,7 @@ impl Default for AppState {
             catch_up: None,
             running: None,
             last_end: None,
+            failed_entries: 0,
             recent: Recent::default(),
             history_pages: 1,
             history: Arc::default(),
@@ -1589,6 +1597,7 @@ impl Worker {
                     clients: s.recent_names(NameKind::Client, RECENT)?,
                     projects: s.recent_names(NameKind::Project, RECENT)?,
                     activities: s.recent_names(NameKind::Activity, RECENT)?,
+                    combinations: s.recent_projects(RECENT_PROJECTS)?,
                 },
                 last_end: s.last_end()?,
                 history: Arc::new(s.history(from)?),
@@ -1609,6 +1618,10 @@ impl Worker {
             catch_up: self.catch_up.clone(),
             running: s.running_entry()?,
             last_end: entries.last_end,
+            failed_entries: match current {
+                Some(account) => s.failed_entries(account)?,
+                None => 0,
+            },
             recent: entries.recent,
             history_pages: self.history_pages,
             history: entries.history,

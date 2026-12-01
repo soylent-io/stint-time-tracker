@@ -11,10 +11,20 @@ use tt_core::worker::{AccountView, AppState};
 
 use super::connect::{self, Flow};
 use super::style::{STYLE, body, small, title};
-use crate::app::{Message, Owner};
+use crate::app::{Message, Owner, StatusSetting};
+
+pub const SHOW_TIME: &str = "Show time in menu bar";
+pub const SHOW_SECONDS: &str = "Show seconds";
+pub const SHOW_PROJECT: &str = "Show project name";
 
 pub struct SettingsView<'a> {
     pub settings: &'a Settings,
+    /// macOS: offer "Menu bar only".
+    pub menu_bar_only_setting: bool,
+    /// The tray shows text next to its icon: offer the status text settings.
+    pub status_settings: bool,
+    /// No tray icon: why, and how to get one.
+    pub tray_hint: Option<String>,
     pub start_at_login_error: Option<&'a str>,
     pub save_error: Option<&'a str>,
     pub core: &'a AppState,
@@ -50,6 +60,40 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center),
     ]
     .spacing(STYLE.spacing);
+    if view.menu_bar_only_setting {
+        col = col.push(
+            checkbox(view.settings.menu_bar_only)
+                .label("Menu bar only (no Dock icon while windows are closed)")
+                .on_toggle(Message::MenuBarOnlyToggled)
+                .text_size(STYLE.text_size),
+        );
+    }
+    if view.status_settings {
+        let toggle = |label, on, setting| {
+            checkbox(on)
+                .label(label)
+                .on_toggle(move |on| Message::StatusSetting(setting, on))
+                .text_size(STYLE.text_size)
+        };
+        let s = view.settings;
+        col = col.push(toggle(SHOW_TIME, s.show_time, StatusSetting::ShowTime));
+        if s.show_time {
+            col = col
+                .push(toggle(
+                    SHOW_SECONDS,
+                    s.show_seconds,
+                    StatusSetting::ShowSeconds,
+                ))
+                .push(toggle(
+                    SHOW_PROJECT,
+                    s.show_project,
+                    StatusSetting::ShowProject,
+                ));
+        }
+    }
+    if let Some(hint) = &view.tray_hint {
+        col = col.push(small(hint.clone()));
+    }
     if let Some(error) = view.save_error {
         col = col.push(small(format!("Could not save settings: {error}")));
     }

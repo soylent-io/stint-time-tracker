@@ -8,17 +8,21 @@ use std::time::Duration;
 
 use iced::{Element, Size, Subscription, Task, Theme, window};
 use tokio::sync::mpsc::UnboundedSender;
+use tt_core::clock::SystemClock;
 use tt_core::local_only::LocalItem;
 use tt_core::model::{AccountId, EntryId, SyncMode};
 use tt_core::onboarding;
+use tt_core::os::Os;
 use tt_core::registry::ProviderRegistry;
 use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::{Settings, SettingsStore, ThemePreference};
 use tt_core::worker::{self, AppState, Change, Command, CoreConfig};
 use tt_platform::single_instance::InstanceHandle;
+use tt_platform::tray::{Recorder, Status, StatusChange, Tray, TrayEvent, TrayMenu, Unavailable};
 
+use crate::tray::MenuAction;
 use crate::ui::connect::{self, Flow};
-use crate::{theme, ui};
+use crate::{status, theme, tray, ui};
 
 /// How long Quit waits for the core worker before exiting anyway.
 pub const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -65,10 +69,16 @@ pub enum Message {
     Edit(ui::edit_entry::Msg),
     /// Answer to "Delete this entry?".
     ConfirmDelete(bool),
-    /// While the main window is open: every second while an entry runs,
-    /// otherwise every minute.
+    /// Every minute while the main window is open and nothing runs.
     Tick,
     StartAtLoginToggled(bool),
+    MenuBarOnlyToggled(bool),
+    StatusSetting(StatusSetting, bool),
+    /// A start-aligned tick while an entry runs (window and tray status).
+    RunningTick(jiff::Timestamp),
+    /// Create the tray icon; sent once, right after boot (the event loop runs).
+    CreateTray,
+    Tray(TrayEvent),
     StartAtLoginApplied(Result<(), String>),
     OpenSettings,
     /// Connection status clicked: check now and push pending changes.
@@ -115,6 +125,13 @@ pub enum Effect {
     ReplyTerminate,
     ApplyStartAtLogin(bool),
     OpenUrl(String),
+    /// Deliver [`Message::CreateTray`] once the event loop runs.
+    CreateTray,
+    /// macOS: show or hide the Dock icon; `activate` brings the app to front.
+    SetDockIcon {
+        visible: bool,
+        activate: bool,
+    },
 }
 
 /// State of one window.
@@ -162,6 +179,13 @@ impl Windows {
             .find(|k| self.get(*k) == WindowState::Open(id))
     }
 
+    /// A window is open or opening.
+    fn any(&self) -> bool {
+        [self.main, self.settings, self.welcome]
+            .iter()
+            .any(|w| *w != WindowState::Closed)
+    }
+
     fn open_ids(&self) -> Vec<window::Id> {
         [self.main, self.settings, self.welcome]
             .into_iter()
@@ -184,6 +208,26 @@ pub struct Options {
     pub time_format: ui::TimeFormat,
 }
 
+/// Settings for the text next to the tray icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusSetting {
+    ShowTime,
+    ShowSeconds,
+    ShowProject,
+}
+
+/// Creates the tray icon; called on the main thread after boot.
+pub type TrayFactory = Box<dyn FnOnce() -> Result<Box<dyn Tray>, Unavailable>>;
+
+enum TrayState {
+    /// Not created yet (before the first post-boot message).
+    Pending(TrayFactory),
+    Present(Box<dyn Tray>),
+    Absent(Unavailable),
+    /// Dropped at quit, which removes the icon.
+    Removed,
+}
+
 /// Everything [`App::new`] needs from the outside world.
 pub struct Deps {
     pub store: SettingsStore,
@@ -193,11 +237,14 @@ pub struct Deps {
     pub instance: Option<InstanceHandle>,
     /// Core worker configuration (store, providers, secrets).
     pub core: CoreConfig,
+    pub tray: TrayFactory,
+    /// Whose platform rules to follow (tests pick one).
+    pub os: Os,
 }
 
 impl Deps {
-    /// Default settings and options; an in-memory store, no providers and no
-    /// credential store (tests).
+    /// Default settings and options; an in-memory store, no providers, no
+    /// credential store and a recording tray (tests).
     pub fn new(store: SettingsStore) -> Self {
         let mut core = CoreConfig::new(
             store.clone(),
@@ -212,6 +259,8 @@ impl Deps {
             options: Options::default(),
             instance: None,
             core,
+            tray: Box::new(|| Ok(Box::new(Recorder::default()))),
+            os: Os::current(),
         }
     }
 }
@@ -257,6 +306,16 @@ pub struct App {
     /// Wall clock for the views (elapsed time, "now"); updated by ticks and
     /// state snapshots.
     pub(crate) now: jiff::Timestamp,
+    tray: TrayState,
+    /// The menu and status last given to the tray.
+    tray_menu: Option<TrayMenu>,
+    tray_status: Option<Status>,
+    /// Bumped on every state snapshot; restarts the status ticker so it
+    /// re-aligns after sleep or clock changes.
+    snapshots: u64,
+    /// macOS: Dock icon state last applied; `None` before the first change.
+    dock_icon: Option<bool>,
+    os: Os,
 }
 
 impl App {
@@ -296,14 +355,24 @@ impl App {
             saved_edit: None,
             confirm_delete: None,
             now: jiff::Timestamp::now(),
+            tray: TrayState::Pending(deps.tray),
+            tray_menu: None,
+            tray_status: None,
+            snapshots: 0,
+            dock_icon: None,
+            os: deps.os,
         }
     }
 
-    /// Initial state plus the effects of launching: open the main window and
-    /// reconcile the login item with the settings.
+    /// Initial state plus the effects of launching: create the tray, open the
+    /// main window (on macOS in menu-bar-only mode, only if there is no tray)
+    /// and reconcile the login item with the settings.
     pub fn boot(deps: Deps) -> (Self, Vec<Effect>) {
         let mut app = Self::new(deps);
-        let mut effects = app.show(WindowKind::Main);
+        let mut effects = vec![Effect::CreateTray];
+        if !app.menu_bar_only() {
+            effects.extend(app.show(WindowKind::Main));
+        }
         if app.options.manage_login_items {
             effects.push(Effect::ApplyStartAtLogin(app.settings.start_at_login));
         }
@@ -324,6 +393,11 @@ impl App {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// macOS "Menu bar only" is in effect.
+    fn menu_bar_only(&self) -> bool {
+        self.os == Os::MacOs && self.settings.menu_bar_only
     }
 
     /// `None` lets iced follow the system theme.
@@ -364,9 +438,17 @@ impl App {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // one arm per message
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         tracing::debug!(?message, "update");
+        let effects = self.handle(message);
+        // The Dock icon goes first, so a window opened next can take focus.
+        let mut all = self.dock_icon_effects();
+        all.extend(effects);
+        all
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per message
+    fn handle(&mut self, message: Message) -> Vec<Effect> {
         match message {
             Message::Core(event) => self.on_core_event(event),
             Message::Activate | Message::Reopen => self.show(WindowKind::Main),
@@ -394,14 +476,12 @@ impl App {
                 effects
             }
             Message::CloseRequested(id) => self.close_window(id),
+            // A tool request (footprint runs): closes, never quits.
             Message::CloseMainWindow => match self.windows.main {
-                WindowState::Open(id) => self.close_window(id),
+                WindowState::Open(id) => self.close(id, false),
                 _ => vec![],
             },
-            Message::WindowClosed(id) => {
-                self.forget_window(id);
-                vec![]
-            }
+            Message::WindowClosed(id) => self.forget_window(id, true),
             Message::WindowFocused => self.detect_theme(),
             Message::OsThemeDetected(theme) => {
                 self.os_theme = Some(theme);
@@ -433,6 +513,33 @@ impl App {
                     vec![]
                 }
             }
+            Message::MenuBarOnlyToggled(on) => {
+                self.settings.menu_bar_only = on;
+                self.save_settings();
+                vec![]
+            }
+            Message::StatusSetting(setting, on) => {
+                let field = match setting {
+                    StatusSetting::ShowTime => &mut self.settings.show_time,
+                    StatusSetting::ShowSeconds => &mut self.settings.show_seconds,
+                    StatusSetting::ShowProject => &mut self.settings.show_project,
+                };
+                *field = on;
+                self.save_settings();
+                self.refresh_status();
+                vec![]
+            }
+            Message::RunningTick(now) => {
+                self.now = now;
+                if matches!(self.windows.main, WindowState::Open(_)) {
+                    self.history
+                        .refresh(&self.core_state, self.now, self.options.time_format);
+                }
+                self.refresh_status();
+                vec![]
+            }
+            Message::CreateTray => self.create_tray(),
+            Message::Tray(event) => self.on_tray(&event),
             Message::StartAtLoginApplied(result) => {
                 if let Err(e) = &result {
                     tracing::error!(error = %e, "updating login item failed");
@@ -673,8 +780,10 @@ impl App {
                     self.running_view.reset();
                 }
                 self.core_state = *state;
+                self.snapshots += 1;
                 self.now = jiff::Timestamp::now();
                 self.start_form.refresh(&self.core_state);
+                self.refresh_tray();
                 self.history
                     .refresh(&self.core_state, self.now, self.options.time_format);
                 if self.core_state.catch_up.is_none() {
@@ -743,6 +852,123 @@ impl App {
         }
     }
 
+    fn create_tray(&mut self) -> Vec<Effect> {
+        if self.lifecycle != Lifecycle::Running {
+            return vec![];
+        }
+        let factory = match std::mem::replace(&mut self.tray, TrayState::Removed) {
+            TrayState::Pending(factory) => factory,
+            other => {
+                self.tray = other;
+                return vec![];
+            }
+        };
+        match factory() {
+            Ok(tray) => {
+                self.tray = TrayState::Present(tray);
+                self.refresh_tray();
+                vec![]
+            }
+            Err(e) => {
+                tracing::warn!(reason = %e, "running without a tray icon");
+                self.tray = TrayState::Absent(e);
+                self.show(WindowKind::Main)
+            }
+        }
+    }
+
+    /// Gives the tray the menu and status for the current state.
+    fn refresh_tray(&mut self) {
+        if let TrayState::Present(tray) = &mut self.tray {
+            let menu = tray::menu(&self.core_state, self.options.time_format);
+            if self.tray_menu.as_ref() != Some(&menu) {
+                tray.set_menu(&menu);
+                self.tray_menu = Some(menu);
+            }
+        }
+        self.refresh_status();
+    }
+
+    /// Gives the tray what changed in its status (the menu has no clock).
+    fn refresh_status(&mut self) {
+        let TrayState::Present(tray) = &mut self.tray else {
+            return;
+        };
+        let status =
+            status::derive(&self.core_state, None, self.now, &self.settings).into_status(self.os);
+        let change = StatusChange::between(self.tray_status.as_ref(), &status);
+        if !change.is_empty() {
+            tray.set_status(&change);
+            self.tray_status = Some(status);
+        }
+    }
+
+    /// The tray draws the status title (macOS; Linux label hosts).
+    fn tray_shows_title(&self) -> bool {
+        matches!(&self.tray, TrayState::Present(tray) if tray.shows_title())
+    }
+
+    /// While an entry runs: every second with the window open, else as often
+    /// as the tray status changes; `None` without either.
+    fn running_tick(&self) -> Option<Duration> {
+        self.core_state.running.as_ref()?;
+        if matches!(self.windows.main, WindowState::Open(_)) {
+            Some(status::SECOND)
+        } else if matches!(self.tray, TrayState::Present(_)) {
+            status::tick_period(&self.core_state, &self.settings, self.tray_shows_title())
+        } else {
+            None
+        }
+    }
+
+    fn on_tray(&mut self, event: &TrayEvent) -> Vec<Effect> {
+        let action = match event {
+            TrayEvent::Activate => Some(MenuAction::OpenWindow),
+            TrayEvent::Menu(id) => MenuAction::parse(id),
+        };
+        let Some(action) = action else {
+            tracing::debug!(?event, "tray item without action");
+            return vec![];
+        };
+        match action {
+            MenuAction::Stop => {
+                self.send(Command::Stop { end: None });
+                vec![]
+            }
+            MenuAction::StartRecent(key) => {
+                let recent = &self.core_state.recent.combinations;
+                if let Some(recent) = recent.iter().find(|r| tray::recent_key(r) == key) {
+                    let request = recent.start_request();
+                    self.send(Command::Start {
+                        request,
+                        mode: None,
+                    });
+                }
+                vec![]
+            }
+            MenuAction::StartForm | MenuAction::OpenWindow => self.show(WindowKind::Main),
+            MenuAction::Settings => self.show(WindowKind::Settings),
+            MenuAction::Quit => self.quit(),
+        }
+    }
+
+    /// macOS: the Dock icon effect when its wanted state changed.
+    fn dock_icon_effects(&mut self) -> Vec<Effect> {
+        if self.os != Os::MacOs || self.lifecycle != Lifecycle::Running {
+            return vec![];
+        }
+        let any_window = self.windows.any();
+        let visible = tray::dock_icon_visible(self.settings.menu_bar_only, any_window);
+        if self.dock_icon == Some(visible) {
+            return vec![];
+        }
+        self.dock_icon = Some(visible);
+        vec![Effect::SetDockIcon {
+            visible,
+            activate: visible && any_window && !self.options.background,
+        }]
+    }
+
     fn show(&mut self, kind: WindowKind) -> Vec<Effect> {
         match self.windows.get(kind) {
             _ if self.lifecycle != Lifecycle::Running => vec![],
@@ -758,9 +984,13 @@ impl App {
     }
 
     fn close_window(&mut self, id: window::Id) -> Vec<Effect> {
+        self.close(id, true)
+    }
+
+    fn close(&mut self, id: window::Id, quit_without_tray: bool) -> Vec<Effect> {
         let welcome = self.windows.welcome == WindowState::Open(id);
-        self.forget_window(id);
         let mut effects = vec![Effect::CloseWindow(id)];
+        effects.extend(self.forget_window(id, quit_without_tray));
         // Closing the welcome dialog without choosing counts as a choice.
         if welcome && self.lifecycle == Lifecycle::Running {
             effects.extend(self.finish_onboarding(false));
@@ -768,12 +998,16 @@ impl App {
         effects
     }
 
-    fn forget_window(&mut self, id: window::Id) {
+    /// Without a tray, closing the main window quits (if `quit_without_tray`).
+    fn forget_window(&mut self, id: window::Id, quit_without_tray: bool) -> Vec<Effect> {
         match self.windows.kind_of(id) {
             Some(WindowKind::Main) => {
                 self.windows.main = WindowState::Closed;
                 self.show_about = false;
                 self.send(Command::WindowClosed);
+                if quit_without_tray && matches!(self.tray, TrayState::Absent(_)) {
+                    return self.quit();
+                }
             }
             Some(WindowKind::Settings) => {
                 self.windows.settings = WindowState::Closed;
@@ -786,6 +1020,7 @@ impl App {
             }
             None => {}
         }
+        vec![]
     }
 
     /// The core worker is the only settings writer; changes made before it is
@@ -837,6 +1072,8 @@ impl App {
             return vec![];
         }
         self.lifecycle = Lifecycle::Done;
+        // Removes the icon before the process exits.
+        self.tray = TrayState::Removed;
         if self.terminate_pending {
             vec![Effect::ReplyTerminate]
         } else {
@@ -881,6 +1118,14 @@ impl App {
             Effect::ApplyStartAtLogin(enabled) => {
                 Task::perform(apply_start_at_login(enabled), Message::StartAtLoginApplied)
             }
+            Effect::CreateTray => Task::done(Message::CreateTray),
+            Effect::SetDockIcon { visible, activate } => {
+                #[cfg(target_os = "macos")]
+                tt_platform::macos::set_dock_icon(visible, activate);
+                #[cfg(not(target_os = "macos"))]
+                let _ = (visible, activate);
+                Task::none()
+            }
             Effect::OpenUrl(url) => {
                 if let Err(e) = open::that_detached(&url) {
                     tracing::warn!(%url, error = %e, "opening link failed");
@@ -908,22 +1153,39 @@ impl App {
         #[cfg(target_os = "macos")]
         let keys = None;
         let main_open = matches!(self.windows.main, WindowState::Open(_));
-        // Every second for the elapsed time; otherwise every minute for "now"
-        // and the day labels.
-        let every = if self.core_state.running.is_some() {
-            1
-        } else {
-            60
-        };
-        let tick =
-            main_open.then(|| iced::time::every(Duration::from_secs(every)).map(|_| Message::Tick));
-        Subscription::batch([core].into_iter().chain(windows).chain(keys).chain(tick))
+        // One start-aligned ticker while an entry runs; otherwise the window
+        // ticks every minute for "now" and the day labels.
+        let running_tick = self
+            .running_tick()
+            .zip(self.core_state.running.as_ref())
+            .map(|(period, e)| {
+                Subscription::run_with((e.start, period, self.snapshots), |&(start, period, _)| {
+                    status::ticks(Arc::new(SystemClock), start, period)
+                })
+                .map(Message::RunningTick)
+            });
+        let tick = (main_open && self.core_state.running.is_none())
+            .then(|| iced::time::every(status::MINUTE).map(|_| Message::Tick));
+        Subscription::batch(
+            [core]
+                .into_iter()
+                .chain(windows)
+                .chain(keys)
+                .chain(running_tick)
+                .chain(tick),
+        )
     }
 
     pub fn view(&self, window: window::Id) -> Element<'_, Message> {
         match self.windows.kind_of(window) {
             Some(WindowKind::Settings) => ui::settings::window(&ui::settings::SettingsView {
                 settings: &self.settings,
+                menu_bar_only_setting: self.os == Os::MacOs,
+                status_settings: self.tray_shows_title(),
+                tray_hint: match &self.tray {
+                    TrayState::Absent(reason) => Some(tray::no_tray_hint(reason)),
+                    _ => None,
+                },
                 start_at_login_error: self.start_at_login_error.as_deref(),
                 save_error: self.save_error.as_deref(),
                 core: &self.core_state,
