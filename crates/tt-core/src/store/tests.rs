@@ -25,7 +25,7 @@ pub(crate) fn account(name: &str) -> Account {
         identity: Identity {
             person: "Ada".into(),
             organization: "Org".into(),
-            warnings: vec![],
+            ..Identity::default()
         },
         default_sync_mode: SyncMode::Timer,
         needs_attention: None,

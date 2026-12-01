@@ -1,0 +1,13 @@
+{
+  "data": [
+    {
+      "id": "e7e3f9bf-20d9-471f-b8a9-d19efc071aac",
+      "organization": {
+        "id": "c21d95b5-b58d-47e7-a8e7-0851378e9a21",
+        "name": "Acme",
+        "currency": "EUR"
+      },
+      "role": "employee"
+    }
+  ]
+}

@@ -290,6 +290,19 @@ impl std::error::Error for ProviderError {}
 
 pub type Result<T> = std::result::Result<T, ProviderError>;
 
+/// The default [`Provider::matches_local`]: kind, times to the second,
+/// description and catalog ids equal.
+pub fn same_entry(local: &TimeEntry, target: &SyncTarget, remote: &RemoteEntry) -> bool {
+    let secs = |t: Timestamp| t.as_second();
+    local.kind == remote.kind
+        && secs(local.start) == secs(remote.start)
+        && local.end.map(secs) == remote.end.map(secs)
+        && local.description == remote.description
+        && (remote.client_id.is_none() || target.client_id == remote.client_id)
+        && target.project_id == remote.project_id
+        && target.activity_id == remote.activity_id
+}
+
 /// A time-tracking service. See the module docs for the contract.
 ///
 /// Write methods get the entry and the provider's own [`SyncTarget`] (remote
@@ -371,16 +384,11 @@ pub trait Provider: Send + Sync {
     }
 
     /// Whether the remote version shows the same entry as the local one (no
-    /// update needed). Default: kind, times, description and catalog ids equal.
-    /// Providers that keep less (e.g. a date and duration) compare only that.
+    /// update needed). Default: kind, times (to the second, as most services
+    /// store them), description and catalog ids equal. Providers that keep
+    /// less (e.g. a date and duration) compare only that.
     fn matches_local(&self, local: &TimeEntry, target: &SyncTarget, remote: &RemoteEntry) -> bool {
-        local.kind == remote.kind
-            && local.start == remote.start
-            && local.end == remote.end
-            && local.description == remote.description
-            && (remote.client_id.is_none() || target.client_id == remote.client_id)
-            && target.project_id == remote.project_id
-            && target.activity_id == remote.activity_id
+        same_entry(local, target, remote)
     }
 
     /// The remote version was made by someone else or is locked, so it wins
@@ -483,6 +491,19 @@ mod tests {
         async fn list(&self, _: DateRange) -> Result<Vec<RemoteEntry>> {
             Ok(vec![])
         }
+    }
+
+    #[test]
+    fn default_match_ignores_sub_second_differences() {
+        let start: Timestamp = "2026-01-01T09:00:00.4Z".parse().unwrap();
+        let mut local = TimeEntry::started(start);
+        local.end = Some(start + jiff::SignedDuration::from_mins(30));
+        let target = SyncTarget::new(crate::model::AccountId::new(), SyncMode::Timer);
+        let mut remote = RemoteEntry::from_local(&local, &target, RemoteRef::new("r"));
+        remote.start = "2026-01-01T09:00:00Z".parse().unwrap();
+        assert!(Minimal.matches_local(&local, &target, &remote));
+        remote.start = "2026-01-01T09:00:01Z".parse().unwrap();
+        assert!(!Minimal.matches_local(&local, &target, &remote));
     }
 
     #[tokio::test]

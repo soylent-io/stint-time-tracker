@@ -114,7 +114,7 @@ impl Harness {
             identity: Identity {
                 person: "Ada".into(),
                 organization: "Engines".into(),
-                warnings: vec![],
+                ..Identity::default()
             },
             default_sync_mode: SyncMode::Timer,
             replace: None,
@@ -956,7 +956,7 @@ async fn reconnecting_updates_identity() {
         identity: Identity {
             person: "Grace".into(),
             organization: "Navy".into(),
-            warnings: vec![],
+            ..Identity::default()
         },
         default_sync_mode: SyncMode::Timer,
         replace: Some(id),

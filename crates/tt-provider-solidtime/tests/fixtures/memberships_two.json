@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "id": "198be6fe-4c51-4bd2-92e9-4b6d1b63c892",
+      "organization": {
+        "id": "8686dbac-54dd-43a3-951e-cde1934b6a4d",
+        "name": "Side Org",
+        "currency": "EUR"
+      },
+      "role": "owner"
+    },
+    {
+      "id": "29bcbc33-4dbb-4283-8955-c8d35e5d8a64",
+      "organization": {
+        "id": "c21d95b5-b58d-47e7-a8e7-0851378e9a21",
+        "name": "Acme",
+        "currency": "EUR"
+      },
+      "role": "owner"
+    }
+  ]
+}

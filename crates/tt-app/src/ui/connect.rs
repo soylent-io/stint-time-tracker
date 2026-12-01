@@ -1,5 +1,6 @@
 //! The shared "connect a provider" flow: choose → steps, link and credential
-//! fields → verify → "Connected as", default sync mode and warnings → save.
+//! fields → verify → "Connected as", organization (when there are several),
+//! default sync mode and warnings → save.
 //! Used by the welcome dialog and by "Add account" in settings. Nothing is
 //! saved until verification succeeded and the user finishes.
 
@@ -7,7 +8,9 @@ use std::fmt;
 
 use iced::widget::{button, column, pick_list, row, text_input};
 use iced::{Alignment, Element};
-use tt_core::model::{AccountId, Identity, ProviderKind, SyncMode};
+use tt_core::model::{
+    AccountId, Identity, ORGANIZATION_KEY, OrganizationChoice, ProviderKind, SyncMode,
+};
 use tt_core::provider::Credentials;
 use tt_core::registry::ProviderInfo;
 use tt_core::worker::{Command, VerifyFailure};
@@ -27,6 +30,8 @@ pub enum Step {
     Verified {
         kind: ProviderKind,
         identity: Identity,
+        /// Picked from `identity.organizations`; preset when there is one.
+        organization: Option<OrganizationChoice>,
         mode: SyncMode,
         saving: bool,
         error: Option<String>,
@@ -40,6 +45,9 @@ pub struct Flow {
     values: Credentials,
     /// Re-entering credentials for an account that needs attention.
     pub replace: Option<AccountId>,
+    /// The replaced account's organization: the only one offered, since its
+    /// synced entries belong to it.
+    keep_organization: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -49,6 +57,7 @@ pub enum Msg {
     Verify,
     Back,
     Mode(SyncMode),
+    Organization(OrganizationChoice),
     Finish,
     OpenLink(String),
 }
@@ -62,6 +71,7 @@ impl fmt::Debug for Msg {
             Self::Verify => f.write_str("Verify"),
             Self::Back => f.write_str("Back"),
             Self::Mode(m) => write!(f, "Mode({m:?})"),
+            Self::Organization(o) => write!(f, "Organization({})", o.id),
             Self::Finish => f.write_str("Finish"),
             Self::OpenLink(url) => write!(f, "OpenLink({url})"),
         }
@@ -93,7 +103,15 @@ impl Flow {
             },
             values: Credentials::new(),
             replace,
+            keep_organization: None,
         }
+    }
+
+    /// Offers only `organization` when the credentials reach several.
+    #[must_use]
+    pub fn keeping_organization(mut self, organization: String) -> Self {
+        self.keep_organization = Some(organization);
+        self
     }
 
     pub fn is_saving(&self) -> bool {
@@ -139,22 +157,30 @@ impl Flow {
                 self.step = Step::Choose;
             }
             (Msg::Mode(m), Step::Verified { mode, .. }) => *mode = m,
+            (Msg::Organization(o), Step::Verified { organization, .. }) => *organization = Some(o),
             (
                 Msg::Finish,
                 Step::Verified {
                     kind,
                     identity,
+                    organization,
                     mode,
                     saving: saving @ false,
                     error,
                 },
             ) => {
+                let Some(identity) = chosen_identity(identity, organization.as_ref()) else {
+                    return Output::None;
+                };
+                if let Some(org) = organization {
+                    self.values.insert(ORGANIZATION_KEY.into(), org.id.clone());
+                }
                 *saving = true;
                 *error = None;
                 return Output::Send(Command::AddAccount {
                     kind: kind.clone(),
                     credentials: self.values.clone(),
-                    identity: identity.clone(),
+                    identity,
                     default_sync_mode: *mode,
                     replace: self.replace,
                 });
@@ -175,9 +201,29 @@ impl Flow {
         if !matches!(&self.step, Step::Credentials { kind: k, verifying: true, .. } if k == kind) {
             return;
         }
+        let result = result.and_then(|mut identity| {
+            if let Some(keep) = &self.keep_organization
+                && !identity.organizations.is_empty()
+            {
+                identity.organizations.retain(|o| &o.name == keep);
+                if identity.organizations.is_empty() {
+                    return Err(VerifyFailure {
+                        message: format!(
+                            "these credentials have no access to {keep} (if it was renamed, remove the account and add it again); add another organization as a new account"
+                        ),
+                        network: false,
+                    });
+                }
+            }
+            Ok(identity)
+        });
         self.step = match result {
             Ok(identity) => Step::Verified {
                 kind: kind.clone(),
+                organization: match identity.organizations.as_slice() {
+                    [only] => Some(only.clone()),
+                    _ => None,
+                },
                 identity,
                 mode: ProviderInfo::find(providers, kind)
                     .and_then(|p| p.capabilities.sync_modes.first().copied())
@@ -234,6 +280,54 @@ pub fn choices<'a, M: Clone + 'a>(
         .collect()
 }
 
+fn failure_text(name: &str, failure: &VerifyFailure) -> String {
+    if failure.network {
+        format!(
+            "Could not reach {name}: {}. Check the connection and try again.",
+            failure.message
+        )
+    } else {
+        format!("{name} rejected the credentials: {}", failure.message)
+    }
+}
+
+/// The identity to save: with the picked organization when there was a
+/// choice; `None` while the choice is missing.
+fn chosen_identity(
+    identity: &Identity,
+    organization: Option<&OrganizationChoice>,
+) -> Option<Identity> {
+    if identity.organizations.is_empty() {
+        return Some(identity.clone());
+    }
+    let org = organization?;
+    Some(Identity {
+        person: identity.person.clone(),
+        organization: org.name.clone(),
+        warnings: org.warnings.clone(),
+        organizations: Vec::new(),
+    })
+}
+
+fn connected_as(identity: &Identity) -> String {
+    if identity.organization.is_empty() {
+        format!("Connected as {}", identity.person)
+    } else {
+        format!(
+            "Connected as {} · {}",
+            identity.person, identity.organization
+        )
+    }
+}
+
+/// A control with its label in front.
+fn labeled<'a, M: 'a>(label: &'a str, control: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    row![body(label), control.into()]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center)
+        .into()
+}
+
 /// The steps after "Choose" (the choice list is rendered by the caller).
 pub fn view<'a, M: Clone + 'a>(
     flow: &'a Flow,
@@ -280,16 +374,8 @@ pub fn view<'a, M: Clone + 'a>(
                 }
                 col = col.push(column![small(field.label.as_str()), input].spacing(2));
             }
-            let name = &p.setup.display_name;
             if let Some(failure) = error {
-                col = col.push(body(if failure.network {
-                    format!(
-                        "Could not reach {name}: {}. Check the connection and try again.",
-                        failure.message
-                    )
-                } else {
-                    format!("{name} rejected the credentials: {}", failure.message)
-                }));
+                col = col.push(body(failure_text(&p.setup.display_name, failure)));
             }
             let label = match (verifying, error) {
                 (true, _) => "Verifying…",
@@ -302,29 +388,38 @@ pub fn view<'a, M: Clone + 'a>(
         }
         Step::Verified {
             identity,
+            organization,
             mode,
             saving,
             error,
             ..
         } => {
-            col = col.push(body(format!(
-                "Connected as {} · {}",
-                identity.person, identity.organization
-            )));
-            if p.capabilities.sync_modes.len() > 1 {
-                col = col.push(
-                    row![
-                        body("Default sync mode"),
-                        pick_list(p.capabilities.sync_modes.clone(), Some(*mode), move |m| {
-                            wrap(Msg::Mode(m))
-                        })
-                        .text_size(STYLE.text_size),
-                    ]
-                    .spacing(STYLE.spacing)
-                    .align_y(Alignment::Center),
-                );
+            // Name and warnings follow the picked organization.
+            let chosen = chosen_identity(identity, organization.as_ref());
+            let shown = chosen.as_ref().unwrap_or(identity);
+            col = col.push(body(connected_as(shown)));
+            if identity.organizations.len() > 1 {
+                col = col.push(labeled(
+                    "Organization",
+                    pick_list(
+                        identity.organizations.clone(),
+                        organization.clone(),
+                        move |o| wrap(Msg::Organization(o)),
+                    )
+                    .placeholder("Choose…")
+                    .text_size(STYLE.text_size),
+                ));
             }
-            for warning in &identity.warnings {
+            if p.capabilities.sync_modes.len() > 1 {
+                col = col.push(labeled(
+                    "Default sync mode",
+                    pick_list(p.capabilities.sync_modes.clone(), Some(*mode), move |m| {
+                        wrap(Msg::Mode(m))
+                    })
+                    .text_size(STYLE.text_size),
+                ));
+            }
+            for warning in &shown.warnings {
                 col = col.push(body(format!("⚠ {warning}")));
             }
             if let Some(e) = error {
@@ -332,7 +427,7 @@ pub fn view<'a, M: Clone + 'a>(
             }
             buttons = buttons.push(
                 button(body(if *saving { "Saving…" } else { "Finish" }))
-                    .on_press_maybe((!*saving).then(|| wrap(Msg::Finish))),
+                    .on_press_maybe((!*saving && chosen.is_some()).then(|| wrap(Msg::Finish))),
             );
         }
     }
@@ -409,7 +504,7 @@ mod tests {
             Ok(Identity {
                 person: "Ada".into(),
                 organization: "Org".into(),
-                warnings: vec![],
+                ..Identity::default()
             }),
             &p,
         );
@@ -435,6 +530,102 @@ mod tests {
         flow.save_failed("no keychain");
         assert!(
             matches!(&flow.step, Step::Verified { error: Some(e), saving: false, .. } if e == "no keychain")
+        );
+    }
+
+    fn org(id: &str, name: &str, warnings: &[&str]) -> OrganizationChoice {
+        OrganizationChoice {
+            id: id.into(),
+            name: name.into(),
+            warnings: warnings.iter().map(|w| (*w).to_owned()).collect(),
+        }
+    }
+
+    /// A flow verified as Ada with these organizations to pick from.
+    fn verified_with(p: &[ProviderInfo], organizations: Vec<OrganizationChoice>) -> Flow {
+        let mut flow = Flow::for_kind(kind(), None);
+        flow.update(Msg::Field("id".into(), "a".into()), p);
+        flow.update(Msg::Field("secret".into(), "b".into()), p);
+        flow.update(Msg::Verify, p);
+        flow.verified(
+            &kind(),
+            Ok(Identity {
+                person: "Ada".into(),
+                organizations,
+                ..Identity::default()
+            }),
+            p,
+        );
+        flow
+    }
+
+    fn saved(output: Output) -> (Credentials, Identity) {
+        let Output::Send(Command::AddAccount {
+            credentials,
+            identity,
+            ..
+        }) = output
+        else {
+            panic!("not saved");
+        };
+        (credentials, identity)
+    }
+
+    #[test]
+    fn several_organizations_need_a_choice_before_saving() {
+        let p = providers(vec![SyncMode::Timer]);
+        let side = org("o2", "Side", &["Your role is Employee"]);
+        let mut flow = verified_with(&p, vec![org("o1", "Acme", &[]), side.clone()]);
+        assert_eq!(flow.update(Msg::Finish, &p), Output::None, "no choice yet");
+        flow.update(Msg::Organization(side), &p);
+        let (credentials, identity) = saved(flow.update(Msg::Finish, &p));
+        assert_eq!(
+            credentials.get(ORGANIZATION_KEY).map(String::as_str),
+            Some("o2")
+        );
+        assert_eq!(identity.organization, "Side");
+        assert_eq!(identity.warnings, ["Your role is Employee"]);
+        assert_eq!(identity.organizations, []);
+    }
+
+    #[test]
+    fn single_organization_is_saved_without_asking() {
+        let p = providers(vec![SyncMode::Timer]);
+        let mut flow = verified_with(&p, vec![org("o1", "Acme", &[])]);
+        let (credentials, identity) = saved(flow.update(Msg::Finish, &p));
+        assert_eq!(
+            credentials.get(ORGANIZATION_KEY).map(String::as_str),
+            Some("o1")
+        );
+        assert_eq!(identity.organization, "Acme");
+    }
+
+    #[test]
+    fn reconnecting_offers_only_the_accounts_organization() {
+        let p = providers(vec![SyncMode::Timer]);
+        let identity = |orgs| Identity {
+            person: "Ada".into(),
+            organizations: orgs,
+            ..Identity::default()
+        };
+        let verify = |orgs| {
+            let mut flow =
+                Flow::for_kind(kind(), Some(AccountId::new())).keeping_organization("Side".into());
+            flow.update(Msg::Field("id".into(), "a".into()), &p);
+            flow.update(Msg::Field("secret".into(), "b".into()), &p);
+            flow.update(Msg::Verify, &p);
+            flow.verified(&kind(), Ok(identity(orgs)), &p);
+            flow
+        };
+        let mut flow = verify(vec![org("o1", "Acme", &[]), org("o2", "Side", &[])]);
+        let (credentials, _) = saved(flow.update(Msg::Finish, &p));
+        assert_eq!(
+            credentials.get(ORGANIZATION_KEY).map(String::as_str),
+            Some("o2")
+        );
+        let flow = verify(vec![org("o1", "Acme", &[])]);
+        assert!(
+            matches!(&flow.step, Step::Credentials { error: Some(f), .. } if f.message.contains("no access to Side"))
         );
     }
 

@@ -83,6 +83,9 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
         heading.push_str(" (current)");
     }
     let mut col = column![body(heading)].spacing(4);
+    for warning in &identity.warnings {
+        col = col.push(small(format!("⚠ {warning}")));
+    }
     if let Some(reason) = &a.account.needs_attention {
         col = col.push(
             row![

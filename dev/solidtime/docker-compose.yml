@@ -1,0 +1,37 @@
+# Local solidtime for API spikes and contract tests, based on
+# solidtime-io/self-hosting-examples (1-docker-with-database), HTTP only.
+# Usage: dev/solidtime/README.md
+name: stint-solidtime
+services:
+  app:
+    image: "solidtime/solidtime:${SOLIDTIME_IMAGE_TAG:-latest}"
+    ports:
+      - "127.0.0.1:${SOLIDTIME_PORT:-8765}:8000"
+    environment:
+      CONTAINER_MODE: http
+      AUTO_DB_MIGRATE: "true"
+    env_file: [laravel.env]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8000/health-check/up"]
+      interval: 3s
+      start_period: 180s
+    volumes:
+      - app-storage:/var/www/html/storage
+    depends_on:
+      database:
+        condition: service_healthy
+  database:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: solidtime
+      POSTGRES_USER: solidtime
+      POSTGRES_PASSWORD: solidtime
+    volumes:
+      - database-storage:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-d", "solidtime", "-U", "solidtime"]
+      interval: 2s
+      retries: 30
+volumes:
+  database-storage:
+  app-storage:

@@ -126,7 +126,7 @@ impl Provider for LocalOnly {
         Ok(Identity {
             person: "You".into(),
             organization: "This computer".into(),
-            warnings: vec![],
+            ..Identity::default()
         })
     }
 

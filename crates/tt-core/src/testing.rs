@@ -56,7 +56,7 @@ impl FakeProvider {
         fake.state.lock().unwrap().identity = Identity {
             person: "Ada Lovelace".into(),
             organization: "Analytical Engines".into(),
-            warnings: vec![],
+            ..Identity::default()
         };
         fake
     }
