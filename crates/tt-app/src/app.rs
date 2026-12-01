@@ -826,20 +826,26 @@ async fn apply_start_at_login(enabled: bool) -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 fn quit_shortcut(event: iced::keyboard::Event) -> Option<Message> {
     match event {
-        iced::keyboard::Event::KeyPressed { key, modifiers, .. }
-            if is_quit_shortcut(&key, modifiers) =>
-        {
-            Some(Message::Quit)
-        }
+        iced::keyboard::Event::KeyPressed {
+            key,
+            physical_key,
+            modifiers,
+            ..
+        } if is_quit_shortcut(&key, physical_key, modifiers) => Some(Message::Quit),
         _ => None,
     }
 }
 
-/// Ctrl+Q (Windows, Linux).
-pub fn is_quit_shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> bool {
-    use iced::keyboard::{Key, Modifiers};
-    modifiers == Modifiers::CTRL
-        && matches!(key.as_ref(), Key::Character(c) if c.eq_ignore_ascii_case("q"))
+/// Ctrl+Q (Windows, Linux); with a non-Latin layout, the key at the Q position.
+pub fn is_quit_shortcut(
+    key: &iced::keyboard::Key,
+    physical_key: iced::keyboard::key::Physical,
+    modifiers: iced::keyboard::Modifiers,
+) -> bool {
+    modifiers == iced::keyboard::Modifiers::CTRL
+        && key
+            .to_latin(physical_key)
+            .is_some_and(|c| c.eq_ignore_ascii_case(&'q'))
 }
 
 #[cfg(test)]

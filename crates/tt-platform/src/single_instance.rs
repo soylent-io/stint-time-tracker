@@ -128,6 +128,20 @@ impl InstanceKey {
         }
     }
 
+    /// Exclusive lock on `<socket>.lock`, released on drop or process exit.
+    /// Best effort: without it, launches only race as before.
+    #[cfg(unix)]
+    fn lock(&self) -> Option<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.path.with_extension("lock"))
+            .and_then(|file| file.lock().map(|()| file));
+        file.inspect_err(|e| tracing::warn!(error = %e, "single-instance lock unavailable"))
+            .ok()
+    }
+
     fn name(&self) -> io::Result<Name<'_>> {
         #[cfg(unix)]
         {
@@ -241,6 +255,9 @@ pub fn send(key: &InstanceKey, request: Request) -> io::Result<Reply> {
 ///
 /// A socket left behind by a crashed instance is detected (nobody accepts) and replaced.
 pub fn acquire(key: &InstanceKey) -> io::Result<Instance> {
+    // Unix: launches take turns, so one cannot replace another's fresh socket.
+    #[cfg(unix)]
+    let _lock = key.lock();
     let start = Instant::now();
     loop {
         match send(key, Request::Activate) {
@@ -248,7 +265,15 @@ pub fn acquire(key: &InstanceKey) -> io::Result<Instance> {
             Ok(Reply::Quitting) if start.elapsed() > QUIT_PATIENCE => {
                 return Err(io::Error::other("running instance did not finish quitting"));
             }
-            Err(e) if is_absent(&e) => break,
+            Err(e) if is_absent(&e) => match listen(key) {
+                Ok(listener) => return Ok(Instance::Primary(PrimaryInstance { listener })),
+                // Windows: a concurrent launch created the pipe first; activate it.
+                Err(e)
+                    if cfg!(windows)
+                        && e.kind() == io::ErrorKind::PermissionDenied
+                        && start.elapsed() <= BUSY_PATIENCE => {}
+                Err(e) => return Err(e),
+            },
             // Another user's pipe or socket: retrying cannot help.
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(e),
             // Busy (e.g. all pipe instances in use) or transient.
@@ -257,7 +282,10 @@ pub fn acquire(key: &InstanceKey) -> io::Result<Instance> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    // Nobody listens: replace a stale socket file, never a live listener's.
+}
+
+/// Nobody listens: replace a stale socket file, never a live listener's.
+fn listen(key: &InstanceKey) -> io::Result<Listener> {
     let options = ListenerOptions::new().name(key.name()?).try_overwrite(true);
     #[cfg(windows)]
     let options = match user_only_descriptor() {
@@ -270,8 +298,7 @@ pub fn acquire(key: &InstanceKey) -> io::Result<Instance> {
             options
         }
     };
-    let listener = options.create_sync()?;
-    Ok(Instance::Primary(PrimaryInstance { listener }))
+    options.create_sync()
 }
 
 /// Pipe access for this user only (elevated or not) and SYSTEM. The default
@@ -407,6 +434,30 @@ mod tests {
         assert_eq!(Request::parse("activate\n"), Some(Request::Activate));
         assert_eq!(Request::parse("close-window"), Some(Request::CloseWindow));
         assert_eq!(Request::parse("quit"), None);
+    }
+
+    #[test]
+    fn concurrent_launches_yield_one_primary() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = InstanceKey::in_profile("tt-test", dir.path());
+        let barrier = Arc::new(std::sync::Barrier::new(8));
+        let launches: Vec<_> = (0..8)
+            .map(|_| {
+                let (key, barrier) = (key.clone(), Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    match acquire(&key).unwrap() {
+                        Instance::Primary(primary) => primary.serve(|_| {}).map(Some).unwrap(),
+                        Instance::Secondary => None,
+                    }
+                })
+            })
+            .collect();
+        let primaries = launches
+            .into_iter()
+            .filter_map(|t| t.join().unwrap())
+            .count();
+        assert_eq!(primaries, 1);
     }
 
     #[cfg(unix)]
