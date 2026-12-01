@@ -13,7 +13,7 @@ test-support = []
 
 [dependencies]
 async-trait.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 directories.workspace = true
 fastrand.workspace = true
 futures.workspace = true

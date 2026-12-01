@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -99,7 +99,7 @@ pub struct Account {
     pub default_sync_mode: SyncMode,
     /// Set when the provider rejected the credentials; syncing pauses.
     pub needs_attention: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// How an entry is recorded at the provider.
@@ -368,14 +368,14 @@ pub enum EntryKind {
 pub struct TimeEntry {
     pub id: EntryId,
     pub kind: EntryKind,
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// `None` while running.
-    pub end: Option<DateTime<Utc>>,
+    pub end: Option<Timestamp>,
     pub client: Option<String>,
     pub project: Option<String>,
     pub activity: Option<String>,
     pub description: String,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// Deleted locally; kept as a tombstone until no provider has it.
     pub deleted: bool,
     pub targets: Vec<SyncTarget>,
@@ -383,7 +383,7 @@ pub struct TimeEntry {
 
 impl TimeEntry {
     /// A new running work entry.
-    pub fn started(start: DateTime<Utc>) -> Self {
+    pub fn started(start: Timestamp) -> Self {
         Self {
             id: EntryId::new(),
             kind: EntryKind::Work,
@@ -425,9 +425,11 @@ impl TimeEntry {
 
 #[cfg(test)]
 mod tests {
+    use jiff::SignedDuration;
+
     use super::*;
 
-    use crate::store::tests::at;
+    use crate::store::tests::{CHRONO_ENTRY_JSON, at};
 
     #[test]
     fn entry_round_trips_through_json() {
@@ -451,6 +453,25 @@ mod tests {
             back.targets[0].remote.as_ref().unwrap().get("out"),
             Some("out-1")
         );
+    }
+
+    #[test]
+    fn entry_reads_chrono_json() {
+        let entry: TimeEntry = serde_json::from_str(CHRONO_ENTRY_JSON).unwrap();
+        assert_eq!(entry.start, at(9, 0));
+        assert_eq!(
+            entry.end,
+            Some(at(10, 30) + SignedDuration::from_millis(123))
+        );
+        assert_eq!(
+            entry.updated_at,
+            at(10, 30) + SignedDuration::from_nanos(123_456_789)
+        );
+        let micros: Timestamp = serde_json::from_str("\"2026-11-02T09:00:00.123456Z\"").unwrap();
+        assert_eq!(micros, at(9, 0) + SignedDuration::from_micros(123_456));
+        // Re-serialized entries read back unchanged.
+        let json = serde_json::to_string(&entry).unwrap();
+        assert_eq!(serde_json::from_str::<TimeEntry>(&json).unwrap(), entry);
     }
 
     #[test]

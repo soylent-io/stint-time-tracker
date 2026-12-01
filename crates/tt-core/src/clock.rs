@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 pub trait Clock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 pub type SharedClock = Arc<dyn Clock>;
@@ -14,20 +14,20 @@ pub type SharedClock = Arc<dyn Clock>;
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }
 
 /// Wall clock driven by tokio's clock: advances with `tokio::time::advance`
 /// and auto-advance in paused-time tests.
 pub struct TokioClock {
-    base: DateTime<Utc>,
+    base: Timestamp,
     origin: tokio::time::Instant,
 }
 
 impl TokioClock {
-    pub fn starting_at(base: DateTime<Utc>) -> Self {
+    pub fn starting_at(base: Timestamp) -> Self {
         Self {
             base,
             origin: tokio::time::Instant::now(),
@@ -36,9 +36,9 @@ impl TokioClock {
 }
 
 impl Clock for TokioClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         let elapsed = tokio::time::Instant::now() - self.origin;
-        self.base + chrono::Duration::from_std(elapsed).unwrap_or_default()
+        self.base + elapsed
     }
 }
 
@@ -48,9 +48,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn tokio_clock_follows_paused_time() {
-        let base = Utc::now();
+        let base = Timestamp::now();
         let clock = TokioClock::starting_at(base);
         tokio::time::advance(std::time::Duration::from_secs(90)).await;
-        assert_eq!(clock.now() - base, chrono::Duration::seconds(90));
+        assert_eq!(clock.now() - base, jiff::SignedDuration::from_secs(90));
     }
 }

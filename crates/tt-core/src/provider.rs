@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
@@ -72,26 +72,26 @@ impl<const N: usize> From<[(String, String); N]> for Credentials {
 /// A half-open UTC range `[start, end)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DateRange {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: Timestamp,
+    pub end: Timestamp,
 }
 
 impl DateRange {
-    pub fn new(start: DateTime<Utc>, end: DateTime<Utc>) -> Self {
+    pub fn new(start: Timestamp, end: Timestamp) -> Self {
         Self { start, end }
     }
 
-    pub fn contains(&self, t: DateTime<Utc>) -> bool {
+    pub fn contains(&self, t: Timestamp) -> bool {
         self.start <= t && t < self.end
     }
 
     /// A span from `start` to `end` (`None` = running) overlaps the range.
-    pub fn overlaps(&self, start: DateTime<Utc>, end: Option<DateTime<Utc>>) -> bool {
+    pub fn overlaps(&self, start: Timestamp, end: Option<Timestamp>) -> bool {
         start < self.end && end.is_none_or(|end| end > self.start)
     }
 
     /// A finished span lies completely inside the range.
-    pub fn encloses(&self, start: DateTime<Utc>, end: Option<DateTime<Utc>>) -> bool {
+    pub fn encloses(&self, start: Timestamp, end: Option<Timestamp>) -> bool {
         start >= self.start && end.is_some_and(|end| end <= self.end)
     }
 }
@@ -170,8 +170,8 @@ pub struct RemoteEntry {
     pub remote: RemoteRef,
     pub sync_mode: SyncMode,
     pub kind: EntryKind,
-    pub start: DateTime<Utc>,
-    pub end: Option<DateTime<Utc>>,
+    pub start: Timestamp,
+    pub end: Option<Timestamp>,
     pub client_id: Option<String>,
     pub project_id: Option<String>,
     pub activity_id: Option<String>,
@@ -208,8 +208,8 @@ impl RemoteEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryChange {
     pub id: EntryId,
-    pub start: DateTime<Utc>,
-    pub end: Option<DateTime<Utc>>,
+    pub start: Timestamp,
+    pub end: Option<Timestamp>,
 }
 
 /// What the engine does with a failure.
@@ -392,9 +392,8 @@ mod tests {
 
     #[test]
     fn range_is_half_open() {
-        use chrono::TimeZone;
-        let a = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let b = Utc.with_ymd_and_hms(2026, 1, 2, 0, 0, 0).unwrap();
+        let a: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let b: Timestamp = "2026-01-02T00:00:00Z".parse().unwrap();
         let range = DateRange::new(a, b);
         assert!(range.contains(a));
         assert!(!range.contains(b));
@@ -449,8 +448,8 @@ mod tests {
         assert_eq!(p.ping().await, Ok(()));
         assert_eq!(
             p.edit_impact(
-                &TimeEntry::started(Utc::now()),
-                &TimeEntry::started(Utc::now()),
+                &TimeEntry::started(Timestamp::now()),
+                &TimeEntry::started(Timestamp::now()),
                 &[]
             ),
             Vec::new()

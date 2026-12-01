@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::catalog;
 use crate::model::{AccountId, Catalog, EntryId, SyncMode, SyncState, TimeEntry};
@@ -125,8 +125,8 @@ pub fn record_stop(
     store: &Store,
     current: Option<&Current>,
     id: EntryId,
-    end: DateTime<Utc>,
-    now: DateTime<Utc>,
+    end: Timestamp,
+    now: Timestamp,
 ) -> Result<TimeEntry> {
     store.tx(|s| {
         let mut entry = load(s, id)?;
@@ -153,7 +153,7 @@ pub fn record_edit(
     store: &Store,
     current: Option<&Current>,
     mut after: TimeEntry,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<TimeEntry> {
     store.tx(|s| {
         let before = load(s, after.id)?;
@@ -184,7 +184,7 @@ pub fn record_delete(
     store: &Store,
     current: Option<&Current>,
     id: EntryId,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<()> {
     store.tx(|s| {
         let mut entry = load(s, id)?;

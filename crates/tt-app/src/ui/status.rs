@@ -2,9 +2,9 @@
 //! state (never color alone). Clicking it while Offline or on a provider error
 //! retries at once; rejected credentials open the account settings.
 
-use chrono::{DateTime, Local, Utc};
 use iced::widget::{button, container, text};
 use iced::{Element, Length};
+use jiff::Timestamp;
 use tt_core::sync::connectivity::{Connectivity, ErrorKind};
 
 use super::style::STYLE;
@@ -14,14 +14,14 @@ fn changes(n: usize) -> String {
     super::style::plural(n, "change", "changes")
 }
 
-fn local_time(t: DateTime<Utc>) -> String {
-    t.with_timezone(&Local).format("%H:%M").to_string()
+pub(crate) fn local_time(t: Timestamp) -> String {
+    super::local_time(t, "%H:%M")
 }
 
 /// Icon and text for a state.
 pub fn label(
     state: &Connectivity,
-    fmt_time: impl Fn(DateTime<Utc>) -> String,
+    fmt_time: impl Fn(Timestamp) -> String,
 ) -> (&'static str, String) {
     match state {
         Connectivity::LocalOnly => ("⌂", "Local only".into()),
@@ -91,17 +91,15 @@ pub fn bar<'a>(state: &Connectivity) -> Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
-
     use super::*;
 
     fn t(state: &Connectivity) -> String {
-        label(state, |d| d.format("%H:%M").to_string()).1
+        label(state, |d| d.strftime("%H:%M").to_string()).1
     }
 
     #[test]
     fn every_state_has_text() {
-        let since = Utc.with_ymd_and_hms(2026, 11, 2, 10, 42, 0).unwrap();
+        let since: Timestamp = "2026-11-02T10:42:00Z".parse().unwrap();
         assert_eq!(t(&Connectivity::Online), "Online");
         assert_eq!(t(&Connectivity::LocalOnly), "Local only");
         assert_eq!(t(&Connectivity::Checking), "Checking…");
@@ -134,7 +132,7 @@ mod tests {
 
     #[test]
     fn clicks_retry_or_open_settings() {
-        let since = Utc::now();
+        let since = Timestamp::now();
         assert!(matches!(
             on_click(&Connectivity::Offline { since, pending: 0 }),
             Some(Message::RetryNow)
@@ -152,7 +150,7 @@ mod tests {
     #[test]
     fn clicking_offline_bar_emits_retry() {
         let state = Connectivity::Offline {
-            since: Utc::now(),
+            since: Timestamp::now(),
             pending: 2,
         };
         let mut ui = iced_test::simulator(bar(&state));

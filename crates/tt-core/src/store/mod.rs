@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use rusqlite::types::Type;
 use rusqlite::{Connection, Params, Row, params};
 use uuid::Uuid;
@@ -111,7 +111,7 @@ pub struct QueueItem {
     /// Entry state before the change (`update`) or the deleted entry (`delete`).
     pub before: Option<TimeEntry>,
     pub attempts: u32,
-    pub next_attempt_at: DateTime<Utc>,
+    pub next_attempt_at: Timestamp,
     pub last_error: Option<String>,
     /// Rejected by the provider; skipped until retried.
     pub failed: bool,
@@ -122,7 +122,7 @@ pub struct QueueItem {
 pub struct QueueHead {
     pub id: i64,
     pub entry_id: EntryId,
-    pub next_attempt_at: DateTime<Utc>,
+    pub next_attempt_at: Timestamp,
     pub failed: bool,
 }
 
@@ -131,12 +131,12 @@ pub struct Store {
     tx_depth: Cell<u32>,
 }
 
-fn ms(t: DateTime<Utc>) -> i64 {
-    t.timestamp_millis()
+fn ms(t: Timestamp) -> i64 {
+    t.as_millisecond()
 }
 
-fn from_ms(v: i64) -> DateTime<Utc> {
-    Utc.timestamp_millis_opt(v).single().unwrap_or_default()
+fn from_ms(v: i64) -> Timestamp {
+    Timestamp::from_millisecond(v).unwrap_or_default()
 }
 
 /// A column value that does not decode.
@@ -746,7 +746,7 @@ impl Store {
         &self,
         id: i64,
         attempts: u32,
-        next: DateTime<Utc>,
+        next: Timestamp,
         error: &str,
     ) -> Result<()> {
         self.exec(

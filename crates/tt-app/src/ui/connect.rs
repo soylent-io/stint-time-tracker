@@ -69,6 +69,8 @@ impl fmt::Debug for Msg {
 }
 
 /// What the app must do after a flow update.
+// Short-lived return value; boxing `Command` would buy nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
     None,

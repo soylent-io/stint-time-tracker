@@ -11,6 +11,7 @@ Shared decisions every change builds on. Changes reference this file instead of 
 | Tray / menu bar | `tray-icon` + `muda` on macOS/Windows; `ksni` (D-Bus StatusNotifierItem) on Linux | `tray-icon` supports macOS menu-bar title text; `ksni` avoids pulling GTK into a winit app |
 | Async / HTTP | `tokio` via iced's executor + `reqwest` with `rustls` | One runtime, no extra thread; no OpenSSL dependency |
 | Local storage | SQLite via `rusqlite` (`bundled`) | Offline queue, cache, history; single file |
+| Date/time | `jiff`: `Timestamp` (UTC instants), `ZonedDateTime` with `TimeZone::system()` (local display, day boundaries), `SignedDuration` | Maintained, DST-correct; `chrono` is unmaintained (RUSTSEC-2026-0543) |
 | Secrets | `keyring` crate (Keychain, Credential Manager, Secret Service) | Never store API keys in plain files |
 | Config | TOML in the platform config dir (`directories` crate) | Human-readable, non-secret settings |
 | Notifications | `notify-rust` | Idle prompts, Pomodoro, update available |
@@ -50,7 +51,7 @@ Dependency direction: `tt-app` → `tt-core`, `tt-platform`, providers; provider
 
 - `Account` — one configured provider connection (kind, display name, non-secret settings; secret in keychain).
 - `Client`, `Project` (optional `client_id`), `Activity` (Jibble activity / Clockify task; optional `project_id` for project-scoped tasks) — cached catalog per account.
-- `TimeEntry` — local id (UUID), `kind` (`Work` or `Break { break_type }`), `start` (UTC), `end` (UTC, `None` = running), client/project/activity **names** (all optional), description, `updated_at`, and `targets`: one `SyncTarget` per provider it is synced to.
+- `TimeEntry` — local id (UUID), `kind` (`Work` or `Break { break_type }`), `start` (UTC `jiff::Timestamp`), `end` (UTC, `None` = running), client/project/activity **names** (all optional), description, `updated_at`, and `targets`: one `SyncTarget` per provider it is synced to.
 - `SyncTarget` — account id, remote ids (provider-specific, e.g. Jibble In + Out ids), `sync_mode` (e.g. Jibble `ClockInOut` / `HourEntry`), that provider's client/project/activity ids (matched by name), `sync_state` (`Synced`, `Pending`, `Failed{error}`, `Outdated`, `PendingDelete`).
 - Only the current account (none = local-only) syncs live; others catch up after a "Sync N entries?" question when they become current.
 - `BreakType` — provider-defined break (id, name, planned duration, paid/unpaid), cached with the catalog.
