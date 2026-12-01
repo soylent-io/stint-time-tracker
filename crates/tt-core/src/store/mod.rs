@@ -62,6 +62,14 @@ impl From<rusqlite::Error> for StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+/// Which entry name a query is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameKind {
+    Client,
+    Project,
+    Activity,
+}
+
 /// A queued provider operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
@@ -122,6 +130,7 @@ pub struct QueueItem {
 pub struct QueueHead {
     pub id: i64,
     pub entry_id: EntryId,
+    pub op: Op,
     pub next_attempt_at: Timestamp,
     pub failed: bool,
 }
@@ -220,16 +229,20 @@ fn target_row(r: &Row<'_>) -> rusqlite::Result<(EntryId, SyncTarget)> {
     ))
 }
 
+fn op_at(r: &Row<'_>, idx: usize) -> rusqlite::Result<Op> {
+    let op: String = r.get(idx)?;
+    Op::ALL
+        .into_iter()
+        .find(|o| o.as_str() == op)
+        .ok_or_else(|| bad(idx, format!("queue op {op}")))
+}
+
 fn queue_row(r: &Row<'_>) -> rusqlite::Result<QueueItem> {
-    let op: String = r.get(3)?;
     Ok(QueueItem {
         id: r.get(0)?,
         entry_id: EntryId(uuid_at(r, 1)?),
         account_id: AccountId(uuid_at(r, 2)?),
-        op: Op::ALL
-            .into_iter()
-            .find(|o| o.as_str() == op)
-            .ok_or_else(|| bad(3, format!("queue op {op}")))?,
+        op: op_at(r, 3)?,
         before: opt_json_at(r, 4)?,
         attempts: r.get(5)?,
         next_attempt_at: from_ms(r.get(6)?),
@@ -653,6 +666,38 @@ impl Store {
             .pop())
     }
 
+    /// Rows changed through this store so far; a cheap "anything written?" check.
+    pub fn total_changes(&self) -> u64 {
+        self.conn.total_changes()
+    }
+
+    /// Up to `limit` distinct client, project or activity names, most
+    /// recently started first.
+    pub fn recent_names(&self, kind: NameKind, limit: usize) -> Result<Vec<String>> {
+        let column = match kind {
+            NameKind::Client => "client",
+            NameKind::Project => "project",
+            NameKind::Activity => "activity",
+        };
+        self.rows(
+            &format!(
+                "SELECT {column} FROM time_entries WHERE deleted = 0 AND {column} IS NOT NULL
+                 GROUP BY {column} ORDER BY MAX(start_ms) DESC LIMIT ?1"
+            ),
+            [i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| r.get(0),
+        )
+    }
+
+    /// End of the latest finished entry.
+    pub fn last_end(&self) -> Result<Option<Timestamp>> {
+        let v: Option<i64> = self
+            .conn
+            .prepare_cached("SELECT MAX(end_ms) FROM time_entries WHERE deleted = 0")?
+            .query_row([], |r| r.get(0))?;
+        Ok(v.map(from_ms))
+    }
+
     // ---- queue ----
 
     pub fn enqueue(
@@ -686,9 +731,9 @@ impl Store {
     /// Scheduling fields of every queued operation of `account`, in order.
     pub fn queue_heads(&self, account: AccountId) -> Result<Vec<QueueHead>> {
         self.rows(
-            "SELECT id, entry_id, next_attempt_ms, failed FROM sync_queue WHERE account_id = ?1 ORDER BY id",
+            "SELECT id, entry_id, next_attempt_ms, failed, op FROM sync_queue WHERE account_id = ?1 ORDER BY id",
             [account.to_string()],
-            |r| Ok(QueueHead { id: r.get(0)?, entry_id: EntryId(uuid_at(r, 1)?), next_attempt_at: from_ms(r.get(2)?), failed: r.get(3)? }),
+            |r| Ok(QueueHead { id: r.get(0)?, entry_id: EntryId(uuid_at(r, 1)?), op: op_at(r, 4)?, next_attempt_at: from_ms(r.get(2)?), failed: r.get(3)? }),
         )
     }
 

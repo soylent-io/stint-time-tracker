@@ -3,12 +3,15 @@
 pub mod about;
 pub mod catch_up;
 pub mod connect;
+pub mod running_entry;
 pub mod settings;
+pub mod start_form;
 pub mod status;
 pub mod style;
+pub mod time_input;
 pub mod welcome;
 
-use iced::widget::{button, center, column, container, opaque, row, space, stack, text};
+use iced::widget::{button, center, column, opaque, row, rule, scrollable, space, stack, text};
 use iced::{Element, Length};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -35,6 +38,9 @@ pub struct MainView<'a> {
     pub catch_up_details: bool,
     pub include_unmatched: bool,
     pub notice: Option<&'a str>,
+    pub start_form: &'a start_form::StartForm,
+    pub running_view: &'a running_entry::RunningView,
+    pub now: Timestamp,
 }
 
 /// A refused command or failure, with a Dismiss button.
@@ -56,10 +62,29 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     if let Some(notice) = view.notice {
         content = content.push(notice_row(notice));
     }
+    let mut tracking = column![].spacing(STYLE.spacing);
+    if let Some(entry) = &view.core.running {
+        tracking = tracking
+            .push(running_entry::view(
+                view.running_view,
+                entry,
+                view.now,
+                Message::Running,
+            ))
+            .push(rule::horizontal(1));
+    }
+    tracking = tracking.push(start_form::view(
+        view.start_form,
+        view.core,
+        view.now,
+        Message::StartForm,
+    ));
     let content = content
-        .push(text(APP_NAME).size(STYLE.title_size))
-        // Empty content area; later changes add tracking and history here.
-        .push(container(space()).width(Length::Fill).height(Length::Fill))
+        .push(
+            scrollable(tracking)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
         .push(
             row![
                 space::horizontal(),

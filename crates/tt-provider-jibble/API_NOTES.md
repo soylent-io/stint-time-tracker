@@ -101,7 +101,7 @@ holds it is named so the spike can flip it.
 | A4 | `PATCH TimeEntries({id})` accepts `time` | Edits patch `time`, `projectId`, `activityId`, `note` | `Jibble::update` |
 | A5 | `POST /v1/HourEntries` exists | Hour entry mode hidden (`HOUR_ENTRY_CREATE = false`); listing still read | `provider.rs` |
 | A6 | Duplicate punch/hour-entry `id` → 409 | 409 on a create counts as done | `Client::create` |
-| A7 | `In` while clocked in is a switch | `SWITCH = SingleIn`; `OutThenIn` implemented and tested | `provider.rs` |
+| A7 | `In` while clocked in is a switch | `SWITCH = SingleIn`: a switch (core coalesces stop + start) sends one `In`; `OutThenIn` implemented and tested | `Jibble::switch` |
 | A8 | Backdated `In` inside a session is accepted | Split preview via `edit_impact`; Jibble's answer only changes the error shown | `edit_impact` |
 | A9 | An editor field names who changed a record | Not read (`EDITOR_DETECTION = false`); approved/locked periods only | `wire.rs`, `is_foreign_change` |
 | A10 | `PayPeriodSummary` is readable by members, `locked`/`status` mark frozen periods | Frozen = `locked` or status `Approved`/`Locked`/`Closed`; unreadable → no lock detection (warned once) | `wire::PayPeriod::frozen` |

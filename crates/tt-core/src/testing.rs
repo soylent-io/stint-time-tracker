@@ -33,6 +33,8 @@ pub struct FakeState {
     pub foreign: Vec<String>,
     pub capabilities: Capabilities,
     pub impact: Vec<EntryChange>,
+    /// Records one `switch` call instead of `stop` + `start`.
+    pub native_switch: bool,
     /// Every sync mode runs locally until stop (like Jibble hour entries).
     pub runs_locally: bool,
     /// When set, `create` waits for this to be notified (an in-flight call).
@@ -175,6 +177,24 @@ impl Provider for FakeProvider {
     async fn stop(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
         self.call("stop", Some(entry))?;
         Ok(self.store(entry, target))
+    }
+
+    fn has_switch(&self) -> bool {
+        self.state.lock().unwrap().native_switch
+    }
+
+    async fn switch(
+        &self,
+        stopped: &TimeEntry,
+        stopped_target: &SyncTarget,
+        started: &TimeEntry,
+        started_target: &SyncTarget,
+    ) -> Result<(RemoteRef, RemoteRef)> {
+        self.call("switch", Some(started))?;
+        Ok((
+            self.store(stopped, stopped_target),
+            self.store(started, started_target),
+        ))
     }
 
     async fn create(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {

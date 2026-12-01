@@ -31,17 +31,22 @@ pub struct PushReport {
     pub next_due: Option<Timestamp>,
 }
 
-/// The next due operation, respecting per-entry order.
+/// The next due operation, respecting per-entry order. A start also waits
+/// for an earlier stop that is waiting to be retried: the stop may end the
+/// entry the start switches from, and sent late it would end the new one.
 fn next_due_head(queue: &[QueueHead], now: Timestamp) -> Option<i64> {
     let mut blocked = HashSet::new();
+    let mut stop_waiting = false;
     queue
         .iter()
         .find(|q| {
-            if blocked.contains(&q.entry_id) {
+            if blocked.contains(&q.entry_id) || (stop_waiting && q.op == Op::Start) {
+                blocked.insert(q.entry_id);
                 return false;
             }
             if q.failed || q.next_attempt_at > now {
                 blocked.insert(q.entry_id);
+                stop_waiting |= !q.failed && q.op == Op::Stop;
                 return false;
             }
             true
@@ -71,14 +76,8 @@ async fn send(
     item: &QueueItem,
     entry: &TimeEntry,
 ) -> Result<Call, ProviderError> {
-    let Some(target) = entry.target(item.account_id) else {
+    let Some(target) = &keyed_target(item, entry) else {
         return Ok(Call::Gone);
-    };
-    // Stable across retries of this queued operation, different for any other
-    // (the entry id keeps it unique even when queue ids restart in a new database).
-    let target = &SyncTarget {
-        request_key: format!("{}:{}", entry.id, item.id),
-        ..target.clone()
     };
     let has_remote = target.remote.is_some();
     let before = item.before.as_ref().unwrap_or(entry);
@@ -147,7 +146,7 @@ pub async fn push(
     let mut report = PushReport::default();
     loop {
         let now = clock.now();
-        let (item, entry) = {
+        let (item, entry, next) = {
             let s = store.lock().unwrap();
             // Re-read each time: commands may queue changes meanwhile.
             let heads = s.queue_heads(account)?;
@@ -160,49 +159,155 @@ pub async fn push(
                 return Ok(report);
             };
             let entry = s.entry(item.entry_id)?;
-            (item, entry)
+            let next = match &entry {
+                Some(e) => switch_partner(&s, provider, &heads, &item, e, now)?,
+                None => None,
+            };
+            (item, entry, next)
         };
         // Queue rows go with their entry, so the entry exists.
         let Some(entry) = entry else { continue };
+        if let Some(pair) = next {
+            // A stop directly followed by a start at the same instant: one switch.
+            let result = provider
+                .switch(&entry, &pair.stopped, &pair.next_entry, &pair.started)
+                .await;
+            report.outcomes.push(result.as_ref().err().cloned());
+            match result {
+                Ok((stopped, started)) => {
+                    let s = store.lock().unwrap();
+                    report.pushed += 2;
+                    apply_success(&s, &item, Call::Ref(stopped))?;
+                    apply_success(&s, &pair.next, Call::Ref(started))?;
+                }
+                // A failed switch counts as the stop failing; the start follows later.
+                Err(error) => {
+                    if handle_failure(store, account, clock, &item, error, &mut report)? {
+                        return Ok(report);
+                    }
+                }
+            }
+            continue;
+        }
         let result = send(provider, &item, &entry).await;
         report.outcomes.push(result.as_ref().err().cloned());
-        let s = store.lock().unwrap();
-        let error = match result {
+        match result {
             Ok(call) => {
                 report.pushed += 1;
-                apply_success(&s, &item, call)?;
-                continue;
+                apply_success(&store.lock().unwrap(), &item, call)?;
             }
-            Err(error) => error,
-        };
-        tracing::warn!(op = ?item.op, entry = %item.entry_id, %error, "provider rejected a change");
-        match error.class() {
-            ErrorClass::Retryable => {
-                // Back off from when the request ended (it may have timed out).
-                let now = clock.now();
-                let attempts = item.attempts + 1;
-                let delay = backoff::random_delay(attempts);
-                s.defer_queue_item(item.id, attempts, now + delay, &error.to_string())?;
-                report.next_due = next_retry(&s.queue_heads(account)?, now);
-                report.stopped_on = Some(error);
-                return Ok(report);
-            }
-            ErrorClass::NonRetryable => {
-                s.fail_queue_item(item.id, error.message())?;
-                s.set_target_state(
-                    item.entry_id,
-                    account,
-                    &SyncState::Failed {
-                        error: error.message().to_owned(),
-                    },
-                )?;
-            }
-            ErrorClass::Auth => {
-                report.stopped_on = Some(error);
-                return Ok(report);
+            Err(error) => {
+                if handle_failure(store, account, clock, &item, error, &mut report)? {
+                    return Ok(report);
+                }
             }
         }
     }
+}
+
+/// Records a failed operation. Returns `true` when the batch must stop
+/// (retryable or auth error).
+fn handle_failure(
+    store: &Arc<Mutex<Store>>,
+    account: AccountId,
+    clock: &dyn Clock,
+    item: &QueueItem,
+    error: ProviderError,
+    report: &mut PushReport,
+) -> Result<bool, StoreError> {
+    tracing::warn!(op = ?item.op, entry = %item.entry_id, %error, "provider rejected a change");
+    let s = store.lock().unwrap();
+    match error.class() {
+        ErrorClass::Retryable => {
+            // Back off from when the request ended (it may have timed out).
+            let now = clock.now();
+            let attempts = item.attempts + 1;
+            let delay = backoff::random_delay(attempts);
+            s.defer_queue_item(item.id, attempts, now + delay, &error.to_string())?;
+            report.next_due = next_retry(&s.queue_heads(account)?, now);
+            report.stopped_on = Some(error);
+            Ok(true)
+        }
+        ErrorClass::NonRetryable => {
+            s.fail_queue_item(item.id, error.message())?;
+            s.set_target_state(
+                item.entry_id,
+                account,
+                &SyncState::Failed {
+                    error: error.message().to_owned(),
+                },
+            )?;
+            Ok(false)
+        }
+        ErrorClass::Auth => {
+            report.stopped_on = Some(error);
+            Ok(true)
+        }
+    }
+}
+
+/// The entry's target for the operation's account, with a request key that
+/// is stable across retries of this queued operation and different for any
+/// other (the entry id keeps it unique even when queue ids restart in a new
+/// database).
+fn keyed_target(item: &QueueItem, entry: &TimeEntry) -> Option<SyncTarget> {
+    let target = entry.target(item.account_id)?;
+    Some(SyncTarget {
+        request_key: format!("{}:{}", entry.id, item.id),
+        ..target.clone()
+    })
+}
+
+/// A due stop directly followed in the queue by a start that begins when the
+/// stopped entry ends: sent as one switch.
+struct SwitchPair {
+    next: QueueItem,
+    next_entry: TimeEntry,
+    stopped: SyncTarget,
+    started: SyncTarget,
+}
+
+/// The start to pair with `item`, if the provider has a native switch and
+/// both entries run at the provider.
+fn switch_partner(
+    s: &Store,
+    provider: &dyn Provider,
+    heads: &[QueueHead],
+    item: &QueueItem,
+    entry: &TimeEntry,
+    now: Timestamp,
+) -> Result<Option<SwitchPair>, StoreError> {
+    if item.op != Op::Stop || !provider.has_switch() {
+        return Ok(None);
+    }
+    let Some(head) = heads.iter().skip_while(|h| h.id != item.id).nth(1) else {
+        return Ok(None);
+    };
+    if head.failed || head.next_attempt_at > now || head.entry_id == item.entry_id {
+        return Ok(None);
+    }
+    let Some(next) = s.queue_item(head.id)?.filter(|n| n.op == Op::Start) else {
+        return Ok(None);
+    };
+    let Some(next_entry) = s
+        .entry(next.entry_id)?
+        .filter(|n| entry.end == Some(n.start))
+    else {
+        return Ok(None);
+    };
+    let remote = |t: Option<SyncTarget>| t.filter(|t| !provider.runs_locally(t.sync_mode));
+    let (Some(stopped), Some(started)) = (
+        remote(keyed_target(item, entry)),
+        remote(keyed_target(&next, &next_entry)),
+    ) else {
+        return Ok(None);
+    };
+    Ok(stopped.remote.is_some().then_some(SwitchPair {
+        next,
+        next_entry,
+        stopped,
+        started,
+    }))
 }
 
 #[cfg(test)]
@@ -430,6 +535,53 @@ mod tests {
         assert_eq!(env.state(&e), SyncState::Synced);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn switch_is_one_provider_call() {
+        let env = Env::new();
+        env.fake.state.lock().unwrap().native_switch = true;
+        let a = env.start("A");
+        env.push().await;
+        env.fake.clear_calls();
+        let b = {
+            let mut e = TimeEntry::started(env.clock.now());
+            e.description = "B".into();
+            local::record_start(
+                &env.store.lock().unwrap(),
+                Some(&env.current()),
+                e,
+                None,
+                env.clock.now(),
+            )
+            .unwrap()
+        };
+        assert_eq!(env.push().await.pushed, 2);
+        assert_eq!(env.fake.methods(), ["switch"]);
+        assert_eq!(env.state(&a), SyncState::Synced);
+        assert_eq!(env.state(&b), SyncState::Synced);
+        assert_eq!(env.pending(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn default_switch_stops_then_starts() {
+        let env = Env::new();
+        let a = env.start("A");
+        env.push().await;
+        env.fake.clear_calls();
+        let mut e = TimeEntry::started(env.clock.now());
+        e.description = "B".into();
+        local::record_start(
+            &env.store.lock().unwrap(),
+            Some(&env.current()),
+            e,
+            None,
+            env.clock.now(),
+        )
+        .unwrap();
+        env.push().await;
+        assert_eq!(env.fake.methods(), ["stop", "start"]);
+        assert_eq!(env.state(&a), SyncState::Synced);
+    }
+
     #[test]
     fn next_item_respects_entry_order() {
         let e1 = crate::model::EntryId::new();
@@ -437,6 +589,7 @@ mod tests {
         let item = |id, entry_id, failed, next_attempt_at| QueueHead {
             id,
             entry_id,
+            op: Op::Update,
             next_attempt_at,
             failed,
         };
@@ -450,5 +603,35 @@ mod tests {
         assert_eq!(next_due_head(&queue, now), None);
         assert_eq!(next_retry(&queue, now), Some(at(11, 0)));
         assert_eq!(next_due_head(&queue, at(11, 0)), Some(1));
+    }
+
+    #[test]
+    fn start_waits_for_a_stop_being_retried() {
+        let (a, b, c) = (
+            crate::model::EntryId::new(),
+            crate::model::EntryId::new(),
+            crate::model::EntryId::new(),
+        );
+        let head = |id, entry_id, op, failed, next_attempt_at| QueueHead {
+            id,
+            entry_id,
+            op,
+            next_attempt_at,
+            failed,
+        };
+        let now = at(10, 0);
+        let queue = [
+            head(1, a, Op::Stop, false, at(11, 0)), // deferred stop
+            head(2, b, Op::Start, false, at(9, 0)), // the switch's start
+            head(3, b, Op::Stop, false, at(9, 0)),  // behind it
+            head(4, c, Op::Update, false, at(9, 0)),
+        ];
+        assert_eq!(next_due_head(&queue, now), Some(4));
+        // A failed stop no longer holds starts back.
+        let queue = [
+            head(1, a, Op::Stop, true, at(9, 0)),
+            head(2, b, Op::Start, false, at(9, 0)),
+        ];
+        assert_eq!(next_due_head(&queue, now), Some(2));
     }
 }

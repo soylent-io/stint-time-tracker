@@ -358,3 +358,29 @@ fn timestamps_keep_millisecond_precision() {
     store.save_entry(&entry).unwrap();
     assert_eq!(store.entry(entry.id).unwrap().unwrap().start, start);
 }
+
+#[test]
+fn recent_names_and_last_end() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.last_end().unwrap(), None);
+    for (h, project) in [(8, "Old"), (9, "Website"), (10, "Old"), (11, "Docs")] {
+        let mut e = finished(at(h, 0), at(h, 30));
+        e.project = Some(project.into());
+        store.save_entry(&e).unwrap();
+    }
+    let mut gone = finished(at(12, 0), at(12, 30));
+    gone.project = Some("Deleted".into());
+    gone.deleted = true;
+    store.save_entry(&gone).unwrap();
+    store.save_entry(&TimeEntry::started(at(13, 0))).unwrap();
+    assert_eq!(
+        store.recent_names(NameKind::Project, 5).unwrap(),
+        ["Docs", "Old", "Website"]
+    );
+    assert_eq!(store.recent_names(NameKind::Project, 1).unwrap(), ["Docs"]);
+    assert_eq!(
+        store.recent_names(NameKind::Client, 5).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(store.last_end().unwrap(), Some(at(11, 30)));
+}
