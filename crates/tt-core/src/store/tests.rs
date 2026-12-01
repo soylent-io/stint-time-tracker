@@ -1,11 +1,16 @@
-use chrono::{Duration, TimeZone};
+use jiff::SignedDuration;
 
 use super::*;
 use crate::model::{Identity, RemoteRef};
 
-pub(crate) fn at(h: u32, m: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 2, h, m, 0).unwrap()
+pub(crate) fn at(h: u32, m: u32) -> Timestamp {
+    let day: Timestamp = "2026-11-02T00:00:00Z".parse().unwrap();
+    day + SignedDuration::from_mins(i64::from(h * 60 + m))
 }
+
+/// JSON written by the chrono-based version (queue payloads): `Z` suffix,
+/// 0, 3, 6 or 9 fractional digits.
+pub(crate) const CHRONO_ENTRY_JSON: &str = r#"{"id":"7f1c2a9e-4b1d-4c39-9a51-2f0c8e6d3b10","kind":"Work","start":"2026-11-02T09:00:00Z","end":"2026-11-02T10:30:00.123Z","client":null,"project":"Website","activity":null,"description":"","updated_at":"2026-11-02T10:30:00.123456789Z","deleted":false,"targets":[]}"#;
 
 /// The whole test day.
 pub(crate) fn day() -> DateRange {
@@ -28,7 +33,7 @@ pub(crate) fn account(name: &str) -> Account {
     }
 }
 
-fn finished(start: DateTime<Utc>, end: DateTime<Utc>) -> TimeEntry {
+fn finished(start: Timestamp, end: Timestamp) -> TimeEntry {
     let mut e = TimeEntry::started(start);
     e.end = Some(end);
     e
@@ -318,10 +323,38 @@ fn tx_rolls_back_on_error() {
 }
 
 #[test]
+fn reads_rows_written_by_chrono_version() {
+    let store = Store::open_in_memory().unwrap();
+    let acc = account("A");
+    store.insert_account(&acc).unwrap();
+    let entry = TimeEntry::started(at(9, 0));
+    store.save_entry(&entry).unwrap();
+    // 2026-11-02T09:00:00.123Z as written by `DateTime<Utc>::timestamp_millis`.
+    store
+        .conn
+        .execute(
+            "INSERT INTO sync_queue (entry_id, account_id, op, payload, next_attempt_ms) VALUES (?1, ?2, 'update', ?3, 1793610000123)",
+            params![
+                entry.id.to_string(),
+                acc.id.to_string(),
+                CHRONO_ENTRY_JSON
+            ],
+        )
+        .unwrap();
+    // The payload's own id need not match `entry_id` for this check.
+    let item = &store.queue(acc.id).unwrap()[0];
+    assert_eq!(
+        item.next_attempt_at,
+        at(9, 0) + SignedDuration::from_millis(123)
+    );
+    assert_eq!(item.before.as_ref().unwrap().start, at(9, 0));
+}
+
+#[test]
 fn timestamps_keep_millisecond_precision() {
     let store = Store::open_in_memory().unwrap();
-    let start = at(9, 0) + Duration::milliseconds(123);
-    let entry = finished(start, start + Duration::minutes(5));
+    let start = at(9, 0) + SignedDuration::from_millis(123);
+    let entry = finished(start, start + SignedDuration::from_mins(5));
     store.save_entry(&entry).unwrap();
     assert_eq!(store.entry(entry.id).unwrap().unwrap().start, start);
 }
