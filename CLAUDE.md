@@ -1,4 +1,4 @@
-# Time Tracker
+# Stint
 
 Native Rust desktop time tracker (iced UI, SQLite, Jibble/Clockify providers). Planned with OpenSpec:
 

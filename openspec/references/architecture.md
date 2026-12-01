@@ -28,7 +28,7 @@ time-tracker/
 │   ├── tt-provider-jibble/    # Jibble implementation of the provider trait
 │   ├── tt-provider-clockify/  # Clockify implementation
 │   ├── tt-platform/           # idle detection, sleep/lock events, autostart, single-instance, tray adapters
-│   └── tt-app/                # binary: iced UI (src/ui/*.rs), tray wiring, updater, app lifecycle
+│   └── tt-app/                # binary `stint`: iced UI (src/ui/*.rs), tray wiring, updater, app lifecycle
 ├── packaging/                 # icons, Info.plist, WiX source, .desktop file, rpm/deb metadata
 └── .github/workflows/         # ci.yml, release.yml
 ```

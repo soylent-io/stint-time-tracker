@@ -3,7 +3,7 @@
 ## 1. Identity and assets
 
 - [ ] 1.1 Add icon master under `packaging/icons/` and `scripts/render-icons` producing `.icns`, `.ico` and hicolor PNGs (16–512); verify generated files exist and open in an image viewer
-- [ ] 1.2 Set app id `io.soylent.time-tracker`, display name and version source (workspace version) in `crates/tt-app/Cargo.toml`; verify `cargo metadata` shows them
+- [ ] 1.2 Set app id `io.soylent.stint`, display name and version source (workspace version) in `crates/tt-app/Cargo.toml`; verify `cargo metadata` shows them
 
 ## 2. macOS
 
@@ -19,7 +19,7 @@
 
 ## 4. Linux
 
-- [ ] 4.1 Add `packaging/linux/io.soylent.time-tracker.desktop` and AppStream metainfo; verify `desktop-file-validate` and `appstreamcli validate` pass
+- [ ] 4.1 Add `packaging/linux/io.soylent.stint.desktop` and AppStream metainfo; verify `desktop-file-validate` and `appstreamcli validate` pass
 - [ ] 4.2 Configure `[package.metadata.deb]` (assets, `$auto` depends) and build with `cargo-deb`; verify install/remove on Ubuntu LTS in a container and `lintian` has no errors
 - [ ] 4.3 Configure `[package.metadata.generate-rpm]` (assets, explicit requires) and build with `cargo-generate-rpm`; verify install/remove on current Fedora in a container
 - [ ] 4.4 Document Linux install commands in `docs/install.md`; verify they run as written
@@ -27,6 +27,6 @@
 ## 5. Release workflow
 
 - [ ] 5.1 Add `.github/workflows/release.yml` on `v*` tags with `verify-version` job; verify a mismatched test tag fails before building
-- [ ] 5.2 Add native-runner build matrix producing all artifacts with naming `time-tracker_<version>_<os>_<arch>[-unsigned].<ext>` and the 25 MB size check; verify a test tag on a fork produces five artifacts
+- [ ] 5.2 Add native-runner build matrix producing all artifacts with naming `stint_<version>_<os>_<arch>[-unsigned].<ext>` and the 25 MB size check; verify a test tag on a fork produces five artifacts
 - [ ] 5.3 Add `publish` job writing `SHA256SUMS` and creating a draft GitHub Release; verify `sha256sum -c SHA256SUMS` passes on the downloaded assets
 - [ ] 5.4 Document the release procedure (bump version, tag, review draft, publish) and required secrets in `docs/release.md`; verify by doing a `v0.1.0` dry run on a fork

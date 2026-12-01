@@ -37,10 +37,10 @@ When `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `AP
 Azure Trusted Signing (`azure/trusted-signing-action`) when `AZURE_*` secrets are set; fallback `signtool` with a PFX secret. Sign the `.exe` before WiX packs it, then the `.msi`. Without secrets: unsigned, suffixed `-unsigned` (SmartScreen will warn).
 
 ### MSI details
-Per-user install (`%LOCALAPPDATA%\Programs\Soylent Time Tracker`) so no admin rights are needed and add-auto-update can upgrade silently; stable `UpgradeCode`, `MajorUpgrade` element so a newer MSI replaces the old one. Start-menu shortcut; no desktop shortcut.
+Per-user install (`%LOCALAPPDATA%\Programs\Stint`) so no admin rights are needed and add-auto-update can upgrade silently; stable `UpgradeCode`, `MajorUpgrade` element so a newer MSI replaces the old one. Start-menu shortcut; no desktop shortcut.
 
 ### Linux packages
-Binary at `/usr/bin/time-tracker`, desktop entry at `/usr/share/applications/io.soylent.time-tracker.desktop`, icons under `/usr/share/icons/hicolor/<size>/apps/`, AppStream metainfo at `/usr/share/metainfo/`. Runtime deps resolved by `cargo-deb` (`$auto`) and declared manually for rpm (`fontconfig`, `libxkbcommon`, `dbus-libs`, `mesa-libGL`). Linux packages are not signed in this change (GPG signing belongs with a package repository).
+Binary at `/usr/bin/stint`, desktop entry at `/usr/share/applications/io.soylent.stint.desktop`, icons under `/usr/share/icons/hicolor/<size>/apps/`, AppStream metainfo at `/usr/share/metainfo/`. Runtime deps resolved by `cargo-deb` (`$auto`) and declared manually for rpm (`fontconfig`, `libxkbcommon`, `dbus-libs`, `mesa-libGL`). Linux packages are not signed in this change (GPG signing belongs with a package repository).
 
 ### Release workflow
 `release.yml` on `push: tags: ['v*']`:
@@ -49,10 +49,10 @@ Binary at `/usr/bin/time-tracker`, desktop entry at `/usr/share/applications/io.
 3. Each job checks its artifact against the 25 MB budget and uploads it.
 4. `publish`: downloads all artifacts, writes `SHA256SUMS`, creates a **draft** GitHub Release with generated notes; a maintainer publishes it.
 
-Artifact names: `time-tracker_<version>_<os>_<arch>[-unsigned].<ext>`.
+Artifact names: `stint_<version>_<os>_<arch>[-unsigned].<ext>`.
 
 ### Identity
-App id `io.soylent.time-tracker` (bundle id, MSI product name base, desktop file id). Display name "Time Tracker". One icon master (SVG, 1024 px PNG) rendered to `.icns`, `.ico` and hicolor PNGs by a script.
+App id `io.soylent.stint` (bundle id, MSI product name base, desktop file id). Display name "Stint". One icon master (SVG, 1024 px PNG) rendered to `.icns`, `.ico` and hicolor PNGs by a script.
 
 ## Risks / Trade-offs
 
