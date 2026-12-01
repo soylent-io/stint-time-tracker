@@ -52,7 +52,7 @@ Binary at `/usr/bin/stint`, desktop entry at `/usr/share/applications/io.soylent
 Artifact names: `stint_<version>_<os>_<arch>[-unsigned].<ext>`.
 
 ### Identity
-App id `io.soylent.stint` (bundle id, MSI product name base, desktop file id). Display name "Stint". One icon master (`packaging/icons/stint.svg`, already in the repo) rendered to `.icns`, `.ico` and hicolor PNGs by a script.
+App id `io.soylent.stint` (bundle id, MSI product name base, desktop file id). Full name "Stint - Time Tracking" (`CFBundleDisplayName`, `.app` bundle name in Finder, MSI product name, Start-menu entry, `.desktop` `Name`, window title, About dialog); short name "stint" (`CFBundleName`, macOS app menu, tray tooltip prefix, binary). One icon master (`packaging/icons/stint.svg`, already in the repo) rendered to `.icns`, `.ico` and hicolor PNGs by a script.
 
 ## Risks / Trade-offs
 

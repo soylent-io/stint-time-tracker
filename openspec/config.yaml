@@ -1,7 +1,7 @@
 schema: spec-driven
 
 context: |
-  Greenfield desktop time tracker named Stint (app id `io.soylent.stint`, binary `stint`), MIT licensed, GitHub `soylent-io/stint`, SemVer starting at 26.11.0 (`LICENSE`, workspace `license = "MIT"`). Native Rust app, no Electron and no webview.
+  Greenfield desktop time tracker named "Stint - Time Tracking" (short name `stint`, app id `io.soylent.stint`, binary `stint`), MIT licensed, GitHub `soylent-io/stint`, SemVer starting at 26.11.0 (`LICENSE`, workspace `license = "MIT"`). Native Rust app, no Electron and no webview.
   UI: iced 0.14 (+ iced_aw widgets), `iced::daemon` so the app runs with no window open. Tray/menu bar: tray-icon + muda (macOS, Windows); ksni (Linux StatusNotifierItem).
   Targets: macOS (arm64 + x86_64, 12+), Windows 10/11 x64, Linux x86_64 (deb + rpm; X11 and Wayland).
   Footprint budgets: release binary <= 20 MB, installer <= 25 MB, RSS <= 40 MB with no window open,

@@ -1,4 +1,4 @@
-# Stint
+# Stint - Time Tracking
 
 A small, native time tracker for the menu bar on macOS, Windows and Linux. Written in Rust, no Electron or web view.
 

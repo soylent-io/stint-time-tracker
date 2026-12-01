@@ -3,7 +3,7 @@
 ## 1. Identity and assets
 
 - [ ] 1.1 Using the icon master `packaging/icons/stint.svg`, add `scripts/render-icons` producing `.icns`, `.ico` and hicolor PNGs (16–512); verify generated files exist and open in an image viewer
-- [ ] 1.2 Set app id `io.soylent.stint`, display name and version source (workspace version) in `crates/tt-app/Cargo.toml`; verify `cargo metadata` shows them
+- [ ] 1.2 Set app id `io.soylent.stint`, full name "Stint - Time Tracking", short name "stint" and version source (workspace version) in `crates/tt-app/Cargo.toml`; verify `cargo metadata` shows them
 
 ## 2. macOS
 
