@@ -57,6 +57,6 @@ After 1, two lanes can run independently:
 
 ## Workflow per change
 
-Each change is implemented in its own session (see `CLAUDE.md`): apply → fmt, clippy and tests green → `/simplify` → `/code-review` and fix loop until no findings (max 3 rounds) → archive.
+Each change is implemented in its own session (see `CLAUDE.md`): apply → fmt, clippy and tests green → `/simplify` → `/code-review` and fix loop until no new real findings (max 5 rounds, then ask) → archive.
 
 Set a change to ⏳ when its session starts and to ✅ when it is archived (`/opsx:archive`).

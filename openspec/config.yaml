@@ -30,7 +30,7 @@ operations:
       - Set the change to ⏳ in openspec/references/execution-plan.md when starting
       - When all tasks are done, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` must pass before review
       - Then run /simplify, re-run the tests, then run /code-review on the change's diff
-      - Fix every real finding, re-run the tests, and repeat /code-review until it reports no findings (after 3 rounds, stop and report what remains)
+      - "Fix every real finding, re-run the tests, and repeat /code-review until it reports no new real findings (at most 5 rounds, then ask the maintainer whether to run more; findings rejected with a recorded reason don't count again)"
       - Finish with a short summary of fixes per round; set the change to ✅ only after it is archived
   archive:
     guidance:
