@@ -13,12 +13,13 @@ Every user-facing feature reads and writes time entries that ultimately live in 
 - Add catalog refresh (clients, projects, activities): on start, on demand, and hourly.
 - Add a `LocalOnly` provider that keeps entries on this computer, for development, tests and users without an account.
 - Add an Accounts section to the settings window.
+- Add first-run onboarding: a one-time welcome dialog to connect a provider (guided credential setup, verification, default sync mode) or continue local-only, and an offer to upload local-only entries when an account is connected later.
 - Add offline detection and a connection status bar at the top of the main window (Online, Syncing, Offline since …, Provider error, Local only) with Retry now.
 
 ## Capabilities
 
 ### New Capabilities
-- `provider-accounts`: configuring provider connections, storing their secrets, refreshing their catalog, and exposing provider capabilities to the UI.
+- `provider-accounts`: first-run onboarding, configuring provider connections, uploading local-only entries, storing their secrets, refreshing their catalog, and exposing provider capabilities to the UI.
 - `entry-sync`: keeping the local store and the provider in agreement: offline queue, retries, per-entry sync state, pull and merge, conflict rule, error reporting, connectivity detection and status display.
 
 ### Modified Capabilities

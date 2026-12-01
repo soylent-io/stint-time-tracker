@@ -57,6 +57,7 @@ Dependency direction: `tt-app` → `tt-core`, `tt-platform`, providers; provider
 ```rust
 trait Provider: Send + Sync {
     fn capabilities(&self) -> Capabilities;           // backdated start, running timers, edit, delete, clients, activities, sync modes, required fields, reopen, breaks
+    fn setup_info(&self) -> SetupInfo;                 // onboarding: steps, credentials URL, fields (static)
     async fn verify(&self) -> Result<Identity>;
     async fn ping(&self) -> Result<()> { self.verify().await.map(|_| ()) } // cheapest reachability check
     async fn catalog(&self) -> Result<Catalog>;       // clients, projects, activities

@@ -44,6 +44,12 @@ Per-account `Connectivity` state in the sync engine: `Online { last_ok }`, `Sync
 - **Debounce.** Offline only after two consecutive network failures or a failure plus a failed check, to avoid flicker on one dropped request. Back to Online on the first success, which also wakes the queue worker so pending changes are pushed without waiting for backoff.
 - **OS network-change hints.** `if-watch` (interface address changes on macOS, Windows, Linux) triggers an immediate check. Hints never set the state themselves.
 
+### Onboarding
+Shown when `settings.onboarding_done` is false and no account exists; any exit (choice or close) sets it. Each provider supplies `Provider::setup_info() -> SetupInfo { display_name, steps: Vec<String>, credentials_url, fields: Vec<CredentialField> }` (static, no network), so the dialog is generic: choice → steps + link + fields → `verify()` → identity, provider options (e.g. default sync mode) and warnings → done. The same flow backs "Add account" in settings, so there is one code path. The dialog is an iced window opened from `boot` when needed; nothing is saved until verification succeeds.
+
+### Upload of local-only entries
+Offered after an account is added while local-only entries exist, and later from account settings. Matching is by case-insensitive name for client, project and activity against the new account's cached catalog (refreshed first). Preview counts fully matched vs unmatched entries; unmatched can be uploaded without the missing fields, skipped, or the whole upload cancelled. Upload = re-assign entries to the new account and queue `create` for each, oldest first, in the provider's default sync mode; the local copy is replaced only when its `create` succeeds, so a failed upload loses nothing. A running local-only entry is stopped first and included. Alternative: a manual mapping table per unmatched item — deferred; name matching plus the preview covers the common case of recreating the same names.
+
 ### Edit impact
 `Provider::edit_impact(before, after, neighbours) -> Vec<EntryChange>` is a pure function (no network) telling core which other local entries an edit will also change. Default: none. Jibble clock in/out returns neighbours that share a punch or get split. Core applies those changes locally in the same transaction and the editor previews them.
 

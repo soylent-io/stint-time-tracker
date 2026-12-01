@@ -33,7 +33,7 @@
 
 ## 6. Integration
 
-- [ ] 6.1 Register Jibble in account setup UI (client ID, secret, default sync mode, policy warnings); verify manually on macOS, Windows and Linux with a test account; plus `iced_test` tests for required-field validation and policy-warning display
+- [ ] 6.1 Register Jibble in account setup and onboarding: `setup_info()` (steps for creating API credentials, link, client ID and secret fields), default sync mode, policy warnings; verify manually on macOS, Windows and Linux with a test account; plus `iced_test` tests for required-field validation and policy-warning display
 - [ ] 6.2 Poll `LatestTimeEntry` every 5 min and on wake/unlock while a clock-mode entry runs; verify an external clock-out ends the local entry in an integration test with wiremock
 - [ ] 6.3 Add `workflow_dispatch` contract-test job running against the Jibble test environment using repository secrets; verify it passes once manually
 - [ ] 6.4 Document Jibble setup (where to create API credentials, choosing a sync mode, the mode comparison table) in `docs/providers/jibble.md`

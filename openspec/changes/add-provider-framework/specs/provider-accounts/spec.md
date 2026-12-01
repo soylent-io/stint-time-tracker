@@ -70,3 +70,45 @@ The app SHALL offer a local-only provider that needs no credentials, keeps entri
 #### Scenario: Tracking without an account
 - **WHEN** the user chooses the local-only provider
 - **THEN** starting, stopping, listing and editing entries work with no network access
+
+### Requirement: First-run onboarding
+On the first launch with no account configured, the app SHALL show a welcome dialog offering: connect a provider (one choice per available provider) or continue without an account. The dialog SHALL appear only once; it can be skipped, and every step stays available in account settings.
+
+#### Scenario: First launch
+- **WHEN** the app starts for the first time with no accounts
+- **THEN** the welcome dialog offers one connect choice per available provider (e.g. "Connect Jibble") and "Continue without an account"
+
+#### Scenario: Continue without an account
+- **WHEN** the user chooses "Continue without an account"
+- **THEN** the app uses the local-only provider and the welcome dialog does not appear on later launches
+
+#### Scenario: Skipped
+- **WHEN** the user closes the welcome dialog without choosing
+- **THEN** the app uses the local-only provider and the dialog does not appear again
+
+### Requirement: Guided account connection
+When the user connects a provider from onboarding, the dialog SHALL show that provider's setup steps with a link to where credentials are created, the credential fields, the verification result (person and organization), and the provider's default sync mode choice and policy warnings. Finishing SHALL open the start form.
+
+#### Scenario: Connect Jibble
+- **WHEN** the user chooses "Connect Jibble", follows the steps and enters valid credentials
+- **THEN** the dialog shows "Connected as" with the person's name and organization, offers the default sync mode, and finishing opens the start form
+
+#### Scenario: Back to choices
+- **WHEN** verification fails and the user goes back
+- **THEN** the welcome choices are shown again and nothing is saved
+
+### Requirement: Upload local entries to a new account
+When the user connects an account while local-only entries exist, the app SHALL offer to upload them. Local clients, projects and activities SHALL be matched to the account's catalog by name, ignoring case. Before uploading, the app SHALL show how many entries match fully and how many do not, and the user SHALL choose to upload unmatched entries without the missing fields, skip them, or cancel.
+
+#### Scenario: All entries match
+- **WHEN** 12 local entries exist and all their projects exist in the Jibble catalog with the same names
+- **THEN** the preview shows 12 matched, and after confirming the 12 entries are queued for upload to Jibble and removed from local-only
+
+#### Scenario: Some entries do not match
+- **WHEN** 3 of 12 local entries use a project that does not exist in Jibble and the user chooses to skip them
+- **THEN** 9 entries are uploaded and the 3 stay in local-only
+
+#### Scenario: Keep local
+- **WHEN** the user declines the upload offer
+- **THEN** local entries stay in local-only and the offer is available later in account settings
+

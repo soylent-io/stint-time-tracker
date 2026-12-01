@@ -43,4 +43,13 @@
 
 - [ ] 7.1 Add the Accounts page in iced (list, add with provider picker, verify, set active, remove with confirmation, "needs attention" badge, refresh catalog button); verify manually on macOS, Windows and Linux and with an `iced_test` test of the add flow; plus `update()` unit tests for set-active, remove confirmation and the needs-attention badge
 - [ ] 7.2 Add the connection status bar at the top of the main window (icon + text for each state, "Checking…", click for Retry now / open account settings on auth error); verify `iced_test` tests render each state's text and that clicking emits a retry command
-- [ ] 7.3 Document account setup and the local-only mode in `docs/accounts.md`; verify the doc lists each step shown in the UI and explains the connection states
+- [ ] 7.3 Add `Provider::setup_info()` and `SetupInfo` (steps, credentials URL, fields) with a `LocalOnly` and a test-double implementation; verify unit tests that the dialog model is built from it without network
+- [ ] 7.4 Document account setup and the local-only mode in `docs/accounts.md`; verify the doc lists each step shown in the UI and explains the connection states
+
+## 8. Onboarding and local upload
+
+- [ ] 8.1 Add `onboarding_done` setting and the decision function (first launch × accounts exist → show); verify unit tests for first launch, after skip, after choice, and with an existing account
+- [ ] 8.2 Build the welcome dialog (provider choices, continue without account, guided steps + link + fields, verification result, default sync mode and warnings, finish opens start form) on the shared add-account flow; verify `update()` tests for every transition and `iced_test` tests for the first-launch and connect scenarios in `specs/provider-accounts/spec.md`
+- [ ] 8.3 Implement name matching (case-insensitive) of local clients/projects/activities to the account catalog and the matched/unmatched preview; verify table-driven unit tests including partial matches and duplicate names
+- [ ] 8.4 Implement the upload (reassign, queue `create` oldest first, replace local copy only on success, stop and include a running local entry, skip/without-fields/cancel); verify in-memory provider tests for all-match, skip-unmatched, failure mid-upload and keep-local
+- [ ] 8.5 Document onboarding and local upload in `docs/accounts.md`; verify the doc matches the dialog steps
