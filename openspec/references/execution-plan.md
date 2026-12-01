@@ -26,6 +26,12 @@ Status legend: ⬜ not started · ⏳ in progress · ✅ done
 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.
 
+Ported together with the ↗ change that introduces or uses them (common infra):
+- **2 CI:** `.github/workflows/ci.yml`, the Linux-deps composite action, `deny.toml`, `.github/dependabot.yml`, size report.
+- **3 Installers:** packaging scripts and templates, `release.yml`, signing steps, `dot.env` (signing section only) and `scripts/push-secrets.sh` (signing variables only).
+- **13 Auto-update:** updater module, manifest signing in `release.yml`, `scripts/gen-update-key.sh`.
+- Not ported: anything provider-, time-tracking- or Stint-specific.
+
 ## Parallel lanes
 
 After 1, two lanes can run independently:
