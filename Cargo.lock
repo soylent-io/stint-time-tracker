@@ -4766,6 +4766,7 @@ dependencies = [
  "open",
  "tempfile",
  "tokio",
+ "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -4809,7 +4810,9 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "tempfile",
  "tracing",
+ "widestring",
  "windows-native-keyring-store",
+ "windows-sys 0.61.2",
  "zbus-secret-service-keyring-store",
 ]
 

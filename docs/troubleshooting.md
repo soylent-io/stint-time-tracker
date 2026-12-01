@@ -42,7 +42,7 @@ Account credentials are stored only in the OS credential store, one item per acc
 
 ## Start at login
 
-The setting is the source of truth: on every start the app re-creates or removes the OS entry to match it.
+The setting is the source of truth: on every start the app rewrites the OS entry with the current executable path (so it follows a moved app) or removes it, to match the setting.
 
 | OS | Entry |
 |---|---|
@@ -57,10 +57,12 @@ A second launch hands over to the running instance (which shows its window) and 
 | OS | Socket |
 |---|---|
 | macOS | `~/Library/Application Support/io.soylent.stint/instance.sock` |
-| Windows | named pipe `\\.\pipe\io.soylent.stint-<user>.sock` |
+| Windows | named pipe `\\.\pipe\io.soylent.stint-<user SID>.sock` |
 | Linux | `$XDG_RUNTIME_DIR/io.soylent.stint.sock`; without `XDG_RUNTIME_DIR` (e.g. some `ssh`/`su` sessions) `~/.local/share/stint/instance.sock`, so such a session does not see an instance running in the desktop session |
 
-A socket file left behind by a crash is detected and replaced on the next start.
+A socket file left behind by a crash is detected and replaced on the next start. On macOS and Linux, launches take turns through a lock file next to the socket (`instance.lock`, or `io.soylent.stint.lock` in `$XDG_RUNTIME_DIR`), so two simultaneous launches never both become the running instance.
+
+On Windows, pipe names are machine-wide. If the pipe belongs to a process of another user, the app ignores it and starts without the single-instance check; the log then contains `single-instance check failed, continuing` with `instance pipe belongs to another user`.
 
 ## Development environment variables
 

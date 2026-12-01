@@ -37,6 +37,8 @@ pub struct FakeState {
     pub runs_locally: bool,
     /// When set, `create` waits for this to be notified (an in-flight call).
     pub hold_create: Option<Arc<tokio::sync::Notify>>,
+    /// When set, `list` takes its snapshot, then waits for this (a slow pull).
+    pub hold_list: Option<Arc<tokio::sync::Notify>>,
 }
 
 /// Fake provider: records calls, returns scripted errors and keeps remote
@@ -204,15 +206,20 @@ impl Provider for FakeProvider {
 
     async fn list(&self, range: DateRange) -> Result<Vec<RemoteEntry>> {
         self.call("list", None)?;
-        Ok(self
-            .state
-            .lock()
-            .unwrap()
-            .remote
-            .values()
-            .filter(|e| range.overlaps(e.start, e.end))
-            .cloned()
-            .collect())
+        let (entries, hold) = {
+            let s = self.state.lock().unwrap();
+            let entries: Vec<_> = s
+                .remote
+                .values()
+                .filter(|e| range.overlaps(e.start, e.end))
+                .cloned()
+                .collect();
+            (entries, s.hold_list.clone())
+        };
+        if let Some(gate) = hold {
+            gate.notified().await;
+        }
+        Ok(entries)
     }
 
     fn edit_impact(&self, _: &TimeEntry, _: &TimeEntry, _: &[TimeEntry]) -> Vec<EntryChange> {

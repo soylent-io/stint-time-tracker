@@ -27,6 +27,8 @@ time-tracker/
 │   ├── tt-core/               # domain model, store (SQLite), sync engine, provider trait, timer, settings
 │   ├── tt-provider-jibble/    # Jibble implementation of the provider trait
 │   ├── tt-provider-clockify/  # Clockify implementation
+│   ├── tt-provider-kimai/     # Kimai implementation (self-hostable)
+│   ├── tt-provider-solidtime/ # solidtime implementation (self-hostable)
 │   ├── tt-platform/           # idle detection, sleep/lock events, autostart, single-instance, tray adapters
 │   └── tt-app/                # binary `stint`: iced UI (src/ui/*.rs), tray wiring, updater, app lifecycle
 ├── packaging/                 # icons, Info.plist, WiX source, .desktop file, rpm/deb metadata

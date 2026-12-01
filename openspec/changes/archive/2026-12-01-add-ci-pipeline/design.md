@@ -24,14 +24,14 @@ Workspace layout and platform targets: `openspec/references/architecture.md`. Fo
   | runner | target |
   |---|---|
   | `macos-latest` | `aarch64-apple-darwin` |
-  | `macos-13` (Intel) | `x86_64-apple-darwin` |
+  | `macos-15-intel` | `x86_64-apple-darwin` |
   | `windows-latest` | `x86_64-pc-windows-msvc` |
   | `ubuntu-latest` | `x86_64-unknown-linux-gnu` |
 
   Steps: `cargo nextest run --workspace --locked`, `cargo build --release -p tt-app --locked`, size check.
 - `fail-fast: false` so one OS failure does not hide others.
 
-Alternative for Intel macOS: cross-compile on `macos-latest` with `--target x86_64-apple-darwin` — builds but cannot run tests on arm64 without Rosetta guarantees. Use `macos-13` while GitHub provides it; switch to cross-compile + build-only when it is retired.
+Alternative for Intel macOS: cross-compile on `macos-latest` with `--target x86_64-apple-darwin` — builds but cannot run tests on arm64 without Rosetta guarantees. `macos-13` is retired; use `macos-15-intel`, GitHub's last Intel image, and switch to cross-compile + build-only when it is retired.
 
 ### Linux dependencies
 Install via apt before building: `libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxss-dev libdbus-1-dev libgl1-mesa-dev pkg-config`. Kept in one composite action (`.github/actions/linux-deps`) so release.yml reuses it.
@@ -41,12 +41,12 @@ UI tests call `update` directly and use `iced_test` (headless simulator with the
 
 ### cargo-deny
 `deny.toml`:
-- Licenses allow-list: MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0. No copyleft exceptions: iced and iced_aw are MIT.
+- Licenses allow-list: MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, plus the permissive 0BSD, BSL-1.0 and CC0-1.0 found in the current lockfile. No copyleft exceptions: iced and iced_aw are MIT.
 - Advisories: deny vulnerabilities and unmaintained, with reviewed exceptions listed inline.
 - Sources: crates.io only.
 
 ### Binary-size report
-After the release build, a shell step (bash on all runners, `shell: bash`) writes the binary size to the job summary and emits a GitHub `::warning` above the ~20 MB target; it never fails the job. The target lives in one env var at the top of `ci.yml`.
+After the release build, `cargo xtask size-report <binary> <label>` writes the binary size to the job summary and emits a GitHub `::warning` above the ~20 MB target; it never fails the job. The target is read from `openspec/config.yaml`, like `cargo xtask footprint`, so it has one source of truth (replaces an env var plus bash script).
 
 ### Caching and concurrency
 `Swatinem/rust-cache@v2` keyed by OS + target. `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }`. Tools installed with `taiki-e/install-action` (nextest, cargo-deny) for prebuilt binaries.

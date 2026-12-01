@@ -285,13 +285,13 @@ impl Store {
         let result = f(self);
         self.tx_depth.set(depth);
         if depth == 0 {
-            match &result {
-                Ok(_) => self
-                    .conn
-                    .execute_batch("COMMIT")
-                    .map_err(StoreError::from)?,
-                Err(_) => {
-                    let _ = self.conn.execute_batch("ROLLBACK");
+            let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
+            if let Err(e) = self.conn.execute_batch(end) {
+                // A failed COMMIT keeps the transaction open; end it, or every
+                // later BEGIN fails.
+                let _ = self.conn.execute_batch("ROLLBACK");
+                if result.is_ok() {
+                    return Err(StoreError::from(e).into());
                 }
             }
         }

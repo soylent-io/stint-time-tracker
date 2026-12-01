@@ -11,6 +11,7 @@ pub const IDLE_CPU_PERCENT: f64 = 0.5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Targets {
     pub binary: u64,
+    pub installer: u64,
     pub rss_window_open: u64,
     pub rss_window_closed: u64,
 }
@@ -36,6 +37,7 @@ impl Targets {
         let text = config.split_whitespace().collect::<Vec<_>>().join(" ");
         Ok(Self {
             binary: mb_after(&text, "release binary")?,
+            installer: mb_after(&text, "installer")?,
             rss_window_closed: mb_before(&text, "MB with no window open")?,
             rss_window_open: mb_before(&text, "MB with the main window open")?,
         })
@@ -136,6 +138,7 @@ mod tests {
             targets(),
             Targets {
                 binary: 20 * MB,
+                installer: 25 * MB,
                 rss_window_open: 100 * MB,
                 rss_window_closed: 50 * MB,
             }
@@ -145,7 +148,9 @@ mod tests {
     #[test]
     fn parses_old_budget_wording() {
         let old = "release binary <= 20 MB, installer <= 25 MB, RSS <= 40 MB with no window open,\n<= 100 MB with the main window open";
-        assert_eq!(Targets::parse(old).unwrap().rss_window_closed, 40 * MB);
+        let targets = Targets::parse(old).unwrap();
+        assert_eq!(targets.installer, 25 * MB);
+        assert_eq!(targets.rss_window_closed, 40 * MB);
     }
 
     #[test]

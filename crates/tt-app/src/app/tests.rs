@@ -332,16 +332,46 @@ fn toggle_in_isolated_profile_leaves_login_items_alone() {
 
 #[test]
 fn quit_shortcut_is_ctrl_q() {
+    use iced::keyboard::key::{Code, Physical};
+    let at_q = Physical::Code(Code::KeyQ);
+    let elsewhere = Physical::Code(Code::KeyW);
     let q = Key::Character("q".into());
-    assert!(is_quit_shortcut(&q, Modifiers::CTRL));
+    assert!(is_quit_shortcut(&q, at_q, Modifiers::CTRL));
     assert!(is_quit_shortcut(
         &Key::Character("Q".into()),
+        at_q,
         Modifiers::CTRL
     ));
-    assert!(!is_quit_shortcut(&q, Modifiers::CTRL | Modifiers::SHIFT));
-    assert!(!is_quit_shortcut(&q, Modifiers::empty()));
+    // Layout-independent position (Russian layout), layout letter otherwise (AZERTY).
+    assert!(is_quit_shortcut(
+        &Key::Character("й".into()),
+        at_q,
+        Modifiers::CTRL
+    ));
+    assert!(is_quit_shortcut(
+        &q,
+        Physical::Code(Code::KeyA),
+        Modifiers::CTRL
+    ));
+    assert!(!is_quit_shortcut(
+        &Key::Character("a".into()),
+        at_q,
+        Modifiers::CTRL
+    ));
+    assert!(!is_quit_shortcut(
+        &Key::Character("ц".into()),
+        elsewhere,
+        Modifiers::CTRL
+    ));
+    assert!(!is_quit_shortcut(
+        &q,
+        at_q,
+        Modifiers::CTRL | Modifiers::SHIFT
+    ));
+    assert!(!is_quit_shortcut(&q, at_q, Modifiers::empty()));
     assert!(!is_quit_shortcut(
         &Key::Named(Named::Escape),
+        at_q,
         Modifiers::CTRL
     ));
 }

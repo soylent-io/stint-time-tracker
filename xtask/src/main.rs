@@ -1,6 +1,8 @@
 //! Developer tasks. `cargo xtask footprint` measures the release build against
-//! the footprint targets in `openspec/config.yaml`.
+//! the footprint targets in `openspec/config.yaml`; `cargo xtask size-report`
+//! checks only a binary's size (CI).
 
+mod size_report;
 mod targets;
 
 use std::path::{Path, PathBuf};
@@ -16,13 +18,18 @@ use targets::{Measurements, Targets, fmt_mb};
 
 const USAGE: &str =
     "usage: cargo xtask footprint [--no-build] [--bin PATH] [--settle-secs N] [--cpu-secs N]
+       cargo xtask size-report [--installer] FILE [LABEL]
 
 Builds the release binary, launches it in the background with a throwaway
 profile, and reports against the targets in openspec/config.yaml:
   binary size; RSS after the window has been open for --settle-secs (default 10);
   idle CPU over --cpu-secs (default 60) with the window open; RSS --settle-secs
   after the window was closed. Missed targets are warnings; exits 0 unless the
-  measurement itself fails.";
+  measurement itself fails.
+
+size-report writes FILE's size against the binary target (installer target with
+--installer) as Markdown to $GITHUB_STEP_SUMMARY (stdout without it) and warns
+above the target.";
 
 struct Options {
     build: bool,
@@ -60,19 +67,30 @@ fn secs(s: &str) -> Result<Duration, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.split_first() {
-        Some((task, rest)) if task == "footprint" => {
-            match parse_args(rest).and_then(|o| footprint(&o)) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    ExitCode::FAILURE
+    let result = match args.split_first() {
+        Some((task, rest)) if task == "footprint" => parse_args(rest).and_then(|o| footprint(&o)),
+        Some((task, rest)) if task == "size-report" => {
+            let (kind, rest) = match rest {
+                [flag, rest @ ..] if flag == "--installer" => (size_report::Kind::Installer, rest),
+                rest => (size_report::Kind::Binary, rest),
+            };
+            match rest {
+                [file, label @ ..] if label.len() <= 1 && !file.starts_with('-') => {
+                    size_report::run(kind, Path::new(file), label.first().map(String::as_str))
                 }
+                _ => Err(USAGE.to_owned()),
             }
         }
         _ => {
             eprintln!("{USAGE}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -84,11 +102,16 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// Targets from `openspec/config.yaml`.
+fn load_targets() -> Result<Targets, String> {
+    let config = std::fs::read_to_string(workspace_root().join("openspec/config.yaml"))
+        .map_err(|e| format!("reading openspec/config.yaml: {e}"))?;
+    Targets::parse(&config)
+}
+
 fn footprint(opts: &Options) -> Result<(), String> {
     let root = workspace_root();
-    let config = std::fs::read_to_string(root.join("openspec/config.yaml"))
-        .map_err(|e| format!("reading openspec/config.yaml: {e}"))?;
-    let targets = Targets::parse(&config)?;
+    let targets = load_targets()?;
 
     if opts.build {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());

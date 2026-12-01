@@ -14,17 +14,19 @@ Each lane session implements its changes in order, commits each finished change 
 | # | Status | Change | Covers | Depends on | Port to Lurky |
 |---|---|---|---|---|---|
 | 1 | ✅ | [add-app-foundation](../changes/archive/2026-12-01-add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint targets | — |  |
-| 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 | ↗ |
-| 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 | ↗ |
+| 2 | ✅ | [add-ci-pipeline](../changes/archive/2026-12-01-add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 | ↗ |
+| 3 | ✅ | [add-installers](../changes/archive/2026-12-01-add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 | ↗ |
 | 4 | ✅ | [add-provider-framework](../changes/archive/2026-12-01-add-provider-framework/proposal.md) | Provider trait, accounts, onboarding, keychain secrets, local store, per-provider sync, offline queue, connection status | 1 |  |
-| 5 | ✅ | [add-jibble-provider](../changes/archive/2026-12-01-add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 || ↗ |
+| 5 | ✅ | [add-jibble-provider](../changes/archive/2026-12-01-add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 | ↗ |
 | 6 | ⬜ | [add-time-tracking](../changes/add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |  |
 | 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |
 | 8 | ⬜ | [add-time-entry-editing](../changes/add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |  |
-| 16 | ⬜ | [verify-jibble-api](../changes/verify-jibble-api/proposal.md) | Live check of the Jibble API assumptions (spike, recorded fixtures, contract run, manual checks); enables hour entries and editor-based foreign changes if confirmed | 5 |  |
-| 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 || ↗ |
-| 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 || ↗ |
-| 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 || ↗ |
+| 16 | ⬜ | [add-kimai-provider](../changes/add-kimai-provider/proposal.md) | Kimai (free, self-hostable, unlimited users): token auth, catalog, timesheets, time-zone conversion | 8 |  |
+| 17 | ⬜ | [add-solidtime-provider](../changes/add-solidtime-provider/proposal.md) | solidtime (free, self-hostable, unlimited users): token auth, organization, catalog, time entries | 8 |  |
+| 18 | ⬜ | [verify-jibble-api](../changes/verify-jibble-api/proposal.md) | Live check of the Jibble API assumptions (spike, recorded fixtures, contract run, manual checks); enables hour entries and editor-based foreign changes if confirmed | 5 |  |
+| 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 | ↗ |
+| 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 | ↗ |
+| 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
 | 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
 | 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 8 |  |
@@ -33,7 +35,7 @@ Each lane session implements its changes in order, commits each finished change 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.
 
 Ported together with the ↗ change that introduces or uses them (common infra):
-- **2 CI:** `.github/workflows/ci.yml`, the Linux-deps composite action, `deny.toml`, `.github/dependabot.yml`, size report.
+- **2 CI:** `.github/workflows/ci.yml`, the Linux-deps composite action, `deny.toml`, `.github/dependabot.yml`, nextest config, size report, `docs/ci.md`, and the dev environment setup in README "Prerequisites" (rustup, `~/.cargo/bin` first in PATH, cargo-nextest/cargo-deny, optional actionlint/ShellCheck, cross-OS `rustup target add` for clippy).
 - **3 Installers:** packaging scripts and templates, `release.yml`, signing steps, `dot.env` (signing section only) and `scripts/push-secrets.sh` (signing variables only).
 - **5 Jibble provider:** only the test `.env` helper (finds the main clone's `.env` from any worktree, `require_env!` skip for `#[ignore]`d contract tests).
 - **9 Menu bar:** tray adapters (tray-icon/muda, ksni), menu model, menu-bar-only mode on macOS; Stint menu items replaced by sample items.
@@ -47,17 +49,17 @@ Ported together with the ↗ change that introduces or uses them (common infra):
 After 1, two lanes can run independently:
 
 - **Delivery lane:** 2 → 3 → (13 once 9 is done)
-- **Product lane:** 4 → 5 → 6 → 7 → 8 → 14, with 9 → 10 → 11 → 12 → 15 branching off after 6
+- **Product lane:** 4 → 5 → 6 → 7 → 8 → 16 → 17 → 14, with 9 → 10 → 11 → 12 → 15 branching off after 6
 
 ## Milestones
 
 - **M1 — Usable on Jibble (1–8):** start, stop, list and edit Jibble time from the window.
 - **M2 — Menu bar app (9–12):** status in the menu bar, idle handling, breaks.
 - **M3 — Shippable (3, 13):** signed installers and self-update.
-- **M4 — Extras (14–15):** Clockify, Pomodoro.
+- **M4 — More providers and extras (14–17):** Kimai and solidtime (free, self-hostable), Clockify, Pomodoro.
 
 ## Workflow per change
 
-Each change is implemented in its own session (see `CLAUDE.md`): apply → fmt, clippy and tests green → `/simplify` → `/code-review` and fix loop until no findings (max 3 rounds) → archive.
+Each change is implemented in its own session (see `CLAUDE.md`): apply → fmt, clippy and tests green → `/simplify` → `/code-review` and fix loop until no new real findings (max 5 rounds, then ask) → archive.
 
 Set a change to ⏳ when its session starts and to ✅ when it is archived (`/opsx:archive`).
