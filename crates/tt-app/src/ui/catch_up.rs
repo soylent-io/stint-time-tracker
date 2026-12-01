@@ -1,7 +1,7 @@
 //! "Sync N entries to <provider>?" question with a Details view.
 
-use iced::widget::{button, checkbox, column, container, row, text};
-use iced::{Element, Length};
+use iced::Element;
+use iced::widget::{button, checkbox, column, row, text};
 use tt_core::worker::CatchUpOffer;
 
 use super::style::STYLE;
@@ -16,6 +16,7 @@ pub fn dialog(
     offer: &CatchUpOffer,
     details: bool,
     include_unmatched: bool,
+    time: super::TimeFormat,
 ) -> Element<'_, Message> {
     let size = STYLE.text_size;
     let small = STYLE.small_text_size;
@@ -44,7 +45,7 @@ pub fn dialog(
                 col = col.push(
                     text(format!(
                         "{} — {}",
-                        super::local_time(u.start, "%Y-%m-%d %H:%M"),
+                        time.date_time(u.start),
                         u.names.join(", ")
                     ))
                     .size(small),
@@ -71,11 +72,7 @@ pub fn dialog(
         buttons =
             buttons.push(button(text("Details").size(size)).on_press(Message::CatchUpDetails));
     }
-    container(col.push(buttons))
-        .padding(STYLE.padding)
-        .width(Length::Shrink)
-        .style(container::bordered_box)
-        .into()
+    super::style::dialog(col.push(buttons)).into()
 }
 
 #[cfg(test)]
@@ -110,13 +107,23 @@ mod tests {
     #[test]
     fn details_show_counts_and_unmatched() {
         let offer = offer();
-        let mut ui = iced_test::simulator(dialog(&offer, false, true));
+        let mut ui = iced_test::simulator(dialog(
+            &offer,
+            false,
+            true,
+            super::super::TimeFormat::default(),
+        ));
         ui.click("Details").unwrap();
         assert!(matches!(
             ui.into_messages().collect::<Vec<_>>().as_slice(),
             [Message::CatchUpDetails]
         ));
-        let mut ui = iced_test::simulator(dialog(&offer, true, true));
+        let mut ui = iced_test::simulator(dialog(
+            &offer,
+            true,
+            true,
+            super::super::TimeFormat::default(),
+        ));
         assert!(ui.find("New: 3 · Updated: 2 · Deleted: 1").is_ok());
         ui.click("Sync").unwrap();
         assert!(matches!(

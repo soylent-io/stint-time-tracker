@@ -25,7 +25,7 @@ pub(crate) fn account(name: &str) -> Account {
         identity: Identity {
             person: "Ada".into(),
             organization: "Org".into(),
-            warnings: vec![],
+            ..Identity::default()
         },
         default_sync_mode: SyncMode::Timer,
         needs_attention: None,
@@ -33,7 +33,7 @@ pub(crate) fn account(name: &str) -> Account {
     }
 }
 
-fn finished(start: Timestamp, end: Timestamp) -> TimeEntry {
+pub(crate) fn finished(start: Timestamp, end: Timestamp) -> TimeEntry {
     let mut e = TimeEntry::started(start);
     e.end = Some(end);
     e
@@ -452,4 +452,30 @@ fn failed_entries_counts_entries_not_operations() {
     store.fail_queue_item(stop, "rejected").unwrap();
     assert_eq!(store.failed_entries(a.id).unwrap(), 1);
     assert_eq!(store.failed_entries(b.id).unwrap(), 0, "other account");
+}
+
+#[test]
+fn history_lists_finished_entries_newest_end_first() {
+    let store = Store::open_in_memory().unwrap();
+    let a = finished(at(9, 0), at(11, 0));
+    let b = finished(at(13, 0), at(15, 0));
+    let long = finished(at(8, 0), at(16, 0));
+    let old = finished(at(6, 0), at(7, 0));
+    let mut gone = finished(at(10, 0), at(12, 0));
+    gone.deleted = true;
+    for e in [&a, &b, &long, &old, &gone] {
+        store.save_entry(e).unwrap();
+    }
+    store.save_entry(&TimeEntry::started(at(17, 0))).unwrap();
+    let ids: Vec<_> = store
+        .history(at(8, 0))
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(
+        ids,
+        [long.id, b.id, a.id],
+        "running, deleted and older ends left out"
+    );
 }

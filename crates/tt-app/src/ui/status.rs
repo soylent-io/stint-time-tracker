@@ -7,15 +7,12 @@ use iced::{Element, Length};
 use jiff::Timestamp;
 use tt_core::sync::connectivity::{Connectivity, ErrorKind};
 
+use super::TimeFormat;
 use super::style::STYLE;
 use crate::app::Message;
 
 fn changes(n: usize) -> String {
     super::style::plural(n, "change", "changes")
-}
-
-pub(crate) fn local_time(t: Timestamp) -> String {
-    super::local_time(t, "%H:%M")
 }
 
 /// Icon and text for a state.
@@ -73,8 +70,8 @@ pub fn on_click(state: &Connectivity) -> Option<Message> {
     }
 }
 
-pub fn bar<'a>(state: &Connectivity) -> Element<'a, Message> {
-    let (icon, label) = label(state, local_time);
+pub fn bar<'a>(state: &Connectivity, time: TimeFormat) -> Element<'a, Message> {
+    let (icon, label) = label(state, |t| time.clock(t));
     let content = text(format!("{icon} {label}")).size(STYLE.small_text_size);
     let click = on_click(state);
     let inner: Element<'a, Message> = if click.is_some() {
@@ -153,8 +150,8 @@ mod tests {
             since: Timestamp::now(),
             pending: 2,
         };
-        let mut ui = iced_test::simulator(bar(&state));
-        let (_, label) = label(&state, local_time);
+        let mut ui = iced_test::simulator(bar(&state, TimeFormat::default()));
+        let (_, label) = label(&state, |t| TimeFormat::default().clock(t));
         ui.click(format!("⚠ {label}").as_str()).unwrap();
         assert!(matches!(
             ui.into_messages().collect::<Vec<_>>().as_slice(),
@@ -170,8 +167,8 @@ mod tests {
             Connectivity::Online,
             Connectivity::Syncing { pending: 2 },
         ] {
-            let (icon, label) = label(&state, local_time);
-            let mut ui = iced_test::simulator(bar(&state));
+            let (icon, label) = label(&state, |t| TimeFormat::default().clock(t));
+            let mut ui = iced_test::simulator(bar(&state, TimeFormat::default()));
             assert!(
                 ui.find(format!("{icon} {label}").as_str()).is_ok(),
                 "{label}"

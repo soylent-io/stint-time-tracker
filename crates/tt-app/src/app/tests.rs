@@ -459,7 +459,7 @@ fn account_view(pending: usize, needs_attention: Option<&str>) -> AccountView {
             identity: Identity {
                 person: "Ada".into(),
                 organization: "Engines".into(),
-                warnings: vec![],
+                ..Identity::default()
             },
             default_sync_mode: SyncMode::ClockInOut,
             needs_attention: needs_attention.map(str::to_owned),
@@ -569,6 +569,7 @@ fn connect_from_welcome_verifies_saves_and_opens_main() {
             person: "Ada".into(),
             organization: "Engines".into(),
             warnings: vec!["Selfies required".into()],
+            ..Identity::default()
         }),
     }));
     assert!(find(&app, id, "Connected as Ada · Engines"));
@@ -675,6 +676,18 @@ fn set_current_and_remove_with_confirmation() {
 }
 
 #[test]
+fn settings_show_account_warnings() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let mut view = account_view(0, None);
+    view.account.identity.warnings = vec!["Your role is Employee".into()];
+    core_state(&mut app, state(vec![view]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    assert!(find(&app, id, "⚠ Your role is Employee"));
+}
+
+#[test]
 fn needs_attention_badge_and_reconnect() {
     let (mut app, _dir) = app();
     let _rx = with_core(&mut app);
@@ -716,7 +729,9 @@ fn status_bar_retry_and_auth_click() {
             ..state(vec![])
         },
     );
-    let (icon, text) = ui::status::label(&app.core_state().connectivity, ui::status::local_time);
+    let (icon, text) = ui::status::label(&app.core_state().connectivity, |t| {
+        ui::TimeFormat::default().clock(t)
+    });
     click(&mut app, id, &format!("{icon} {text}"));
     assert_eq!(next_command(&mut rx), Command::RetryNow);
 }
@@ -814,6 +829,7 @@ fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
             person: "Ada".into(),
             organization: "Org".into(),
             warnings: vec!["Your organization requires a selfie or face check to clock in, so clock in/out from Stint may be rejected. Hour entry mode avoids this.".into()],
+            ..Identity::default()
         }),
     }));
     assert!(find(
@@ -823,6 +839,74 @@ fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
     ));
     // Only clock in/out until hour entry creation is confirmed: no mode selector.
     assert!(!find(&app, id, "Default sync mode"));
+}
+
+#[test]
+fn solidtime_connect_asks_for_the_organization_before_saving() {
+    use tt_core::model::{ORGANIZATION_KEY, OrganizationChoice};
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    core_state(
+        &mut app,
+        AppState {
+            providers: crate::providers().providers(),
+            ..AppState::default()
+        },
+    );
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    click(&mut app, id, "Connect solidtime");
+    assert!(find(&app, id, "Server URL"));
+    assert!(find(&app, id, "API token"));
+    assert!(find(
+        &app,
+        id,
+        "3. Copy the token right away: solidtime shows it only once."
+    ));
+    for (key, value) in [("server", "https://app.solidtime.io"), ("token", "t")] {
+        app.update(Message::Connect(
+            Owner::Welcome,
+            connect::Msg::Field(key.into(), value.into()),
+        ));
+    }
+    click(&mut app, id, "Verify");
+    assert!(
+        matches!(next_command(&mut rx), Command::VerifyCredentials { kind, .. } if kind.as_str() == "solidtime")
+    );
+    let org = |id: &str, name: &str| OrganizationChoice {
+        id: id.into(),
+        name: name.into(),
+        warnings: Vec::new(),
+    };
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("solidtime"),
+        result: Ok(Identity {
+            person: "Ada".into(),
+            organizations: vec![org("o1", "Acme"), org("o2", "Side Org")],
+            ..Identity::default()
+        }),
+    }));
+    assert!(find(&app, id, "Connected as Ada"));
+    assert!(find(&app, id, "Organization"));
+    click(&mut app, id, "Finish");
+    assert!(rx.try_recv().is_err(), "not saved without an organization");
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Organization(org("o2", "Side Org")),
+    ));
+    click(&mut app, id, "Finish");
+    let Command::AddAccount {
+        credentials,
+        identity,
+        ..
+    } = next_command(&mut rx)
+    else {
+        panic!("account not added");
+    };
+    assert_eq!(
+        credentials.get(ORGANIZATION_KEY).map(String::as_str),
+        Some("o2")
+    );
+    assert_eq!(identity.organization, "Side Org");
 }
 
 #[test]
@@ -855,7 +939,7 @@ fn start_and_stop_from_the_main_window_reach_core() {
 #[test]
 fn form_input_uses_the_current_time() {
     let (mut app, _dir) = app();
-    // Nothing runs, so no ticks: `now` would otherwise stay at the last snapshot.
+    // Between minute ticks `now` would otherwise lag behind.
     app.now = jiff::Timestamp::UNIX_EPOCH;
     app.update(Message::StartForm(ui::start_form::Msg::Description(
         "x".into(),
@@ -896,6 +980,194 @@ fn stop_at_input_closes_when_the_running_entry_changes() {
         },
     );
     assert!(app.running_view.stop_at.is_none());
+}
+
+#[test]
+fn running_entry_stays_above_the_history() {
+    let (mut app, _dir) = app();
+    app.settings.onboarding_done = true;
+    let id = open(&mut app);
+    let now = app.now;
+    let mut done = tt_core::model::TimeEntry::started(now - jiff::SignedDuration::from_mins(90));
+    done.end = Some(now - jiff::SignedDuration::from_mins(60));
+    done.description = "finished one".into();
+    let mut running = tt_core::model::TimeEntry::started(now - jiff::SignedDuration::from_mins(5));
+    running.description = "running one".into();
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(running),
+            history: std::sync::Arc::new(vec![done]),
+            ..state(vec![])
+        },
+    );
+    let mut ui = iced_test::simulator(app.view(id));
+    let running_y = ui.find("running one").unwrap().bounds().y;
+    let finished_y = ui.find("finished one").unwrap().bounds().y;
+    assert!(running_y < finished_y, "running entry first");
+    assert!(ui.find("0:05:00").is_ok(), "elapsed time shown");
+}
+
+/// Commands other than window notices sent so far.
+fn no_commands(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> usize {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|c| !matches!(c, Command::WindowOpened | Command::WindowClosed))
+        .count()
+}
+
+/// The main window with one finished entry in the history.
+fn with_finished_entry(
+    app: &mut App,
+    capabilities: tt_core::provider::Capabilities,
+) -> (window::Id, tt_core::model::TimeEntry) {
+    app.settings.onboarding_done = true;
+    let id = open(app);
+    let now = app.now;
+    let mut done = tt_core::model::TimeEntry::started(now - jiff::SignedDuration::from_mins(90));
+    done.end = Some(now - jiff::SignedDuration::from_mins(60));
+    done.description = "finished one".into();
+    core_state(
+        app,
+        AppState {
+            history: std::sync::Arc::new(vec![done.clone()]),
+            capabilities,
+            provider_name: "Jibble".into(),
+            ..state(vec![])
+        },
+    );
+    (id, done)
+}
+
+#[test]
+fn delete_asks_first() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    click(&mut app, id, "Delete");
+    assert!(find(&app, id, "Delete finished one?"));
+    click(&mut app, id, "Cancel");
+    assert!(!find(&app, id, "Delete finished one?"));
+    assert_eq!(no_commands(&mut rx), 0, "cancel sends nothing");
+    click(&mut app, id, "Delete");
+    app.update(Message::ConfirmDelete(true));
+    assert_eq!(
+        next_command(&mut rx),
+        Command::Change(Change::Delete(done.id))
+    );
+    assert!(!find(&app, id, "Delete finished one?"));
+}
+
+#[test]
+fn edit_and_delete_are_disabled_when_the_provider_cannot() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let caps = tt_core::provider::Capabilities {
+        edit: false,
+        delete: false,
+        ..Default::default()
+    };
+    let (id, _) = with_finished_entry(&mut app, caps);
+    click(&mut app, id, "Edit");
+    click(&mut app, id, "Delete");
+    assert!(!find(&app, id, "Edit entry"), "no dialog");
+    assert!(!find(&app, id, "Delete finished one?"));
+    assert_eq!(no_commands(&mut rx), 0);
+}
+
+#[test]
+fn editing_the_running_start_updates_elapsed_time() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let id = open(&mut app);
+    let start = app.now - jiff::SignedDuration::from_mins(5);
+    let running = tt_core::model::TimeEntry::started(start);
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(running.clone()),
+            ..state(vec![])
+        },
+    );
+    click(&mut app, id, "Edit");
+    assert!(find(&app, id, "Edit entry"));
+    assert!(matches!(next_command(&mut rx), Command::PreviewEdit { .. }));
+    let earlier = ui::time_input::TimeInput::local(start - jiff::SignedDuration::from_mins(15));
+    app.update(Message::Edit(ui::edit_entry::Msg::Start(
+        ui::time_input::Msg::Date(earlier.date),
+    )));
+    app.update(Message::Edit(ui::edit_entry::Msg::Start(
+        ui::time_input::Msg::Time(earlier.time),
+    )));
+    let Command::PreviewEdit { entry, .. } =
+        std::iter::from_fn(|| rx.try_recv().ok()).last().unwrap()
+    else {
+        panic!("no preview")
+    };
+    app.update(Message::Core(worker::Event::EditPreview(
+        tt_core::edit::EditPreview {
+            id: running.id,
+            start: entry.start,
+            end: entry.end,
+            mode: None,
+            linked: vec![],
+            overlap: None,
+        },
+    )));
+    click(&mut app, id, "Save");
+    let Command::Change(Change::Edit { entry: saved, .. }) = next_command(&mut rx) else {
+        panic!("no edit")
+    };
+    assert_eq!((saved.start, saved.end), (entry.start, None));
+    assert!(!find(&app, id, "Edit entry"), "dialog closed");
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(saved.clone()),
+            ..state(vec![])
+        },
+    );
+    app.now = start + jiff::SignedDuration::from_mins(5);
+    let elapsed = tt_core::timer::format_elapsed(saved.start, app.now);
+    assert!(elapsed.starts_with("0:2"), "about 20 minutes: {elapsed}");
+    assert!(find(&app, id, &elapsed));
+}
+
+#[test]
+fn a_refused_edit_reopens_the_dialog() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    click(&mut app, id, "Edit");
+    let Command::PreviewEdit { entry, mode } = next_command(&mut rx) else {
+        panic!("no preview")
+    };
+    app.update(Message::Core(worker::Event::EditPreview(
+        tt_core::edit::EditPreview {
+            id: done.id,
+            start: entry.start,
+            end: entry.end,
+            mode,
+            linked: vec![],
+            overlap: None,
+        },
+    )));
+    click(&mut app, id, "Save");
+    assert!(matches!(
+        next_command(&mut rx),
+        Command::Change(Change::Edit { .. })
+    ));
+    assert!(!find(&app, id, "Edit entry"));
+    app.update(Message::Core(worker::Event::Notice(
+        "Other entries changed meanwhile; check the edit again.".into(),
+    )));
+    assert!(
+        find(&app, id, "Edit entry"),
+        "reopened with the user's values"
+    );
+    // An accepted edit (a new snapshot) does not come back.
+    click(&mut app, id, "Cancel");
+    assert!(!find(&app, id, "Edit entry"));
 }
 
 mod tray;

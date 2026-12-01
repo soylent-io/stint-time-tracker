@@ -18,6 +18,8 @@ pub enum Msg {
     /// Choose an end time (`true`) or go back to now.
     StopAt(bool),
     Time(time_input::Msg),
+    /// Open the edit dialog (handled by the app).
+    Edit,
 }
 
 /// "Stop at" input while the user picks an earlier end.
@@ -28,15 +30,11 @@ pub struct RunningView {
 
 /// "Project · Client · Activity", or "No project".
 pub fn title(entry: &TimeEntry) -> String {
-    let parts: Vec<&str> = [&entry.project, &entry.client, &entry.activity]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    if parts.is_empty() {
+    let names = tt_core::edit::entry_names(entry, true);
+    if names.is_empty() {
         "No project".to_owned()
     } else {
-        parts.join(" · ")
+        names
     }
 }
 
@@ -65,6 +63,7 @@ impl RunningView {
         match msg {
             Msg::StopAt(on) => time_input::toggle(&mut self.stop_at, on, now),
             Msg::Time(m) => time_input::edit(&mut self.stop_at, m),
+            Msg::Edit => {}
             Msg::Stop => {
                 let end = self.end(entry?, now).ok()?;
                 self.reset();
@@ -75,10 +74,11 @@ impl RunningView {
     }
 }
 
-pub fn view<'a, M: Clone + 'a>(
+pub fn view<'a, M: Clone + 'static>(
     state: &'a RunningView,
     entry: &'a TimeEntry,
     now: Timestamp,
+    edit_blocked: Option<&str>,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let mut col = column![
@@ -99,7 +99,8 @@ pub fn view<'a, M: Clone + 'a>(
             .push(
                 row![
                     button(body("Stop")).on_press(wrap(Msg::Stop)),
-                    button(small("Stop at…")).on_press(wrap(Msg::StopAt(true)))
+                    button(small("Stop at…")).on_press(wrap(Msg::StopAt(true))),
+                    super::history::action("Edit", edit_blocked, wrap(Msg::Edit)),
                 ]
                 .spacing(STYLE.spacing)
                 .align_y(Alignment::Center),
@@ -144,7 +145,7 @@ mod tests {
         let e = running();
         let state = RunningView::default();
         let now = at(10, 5) + SignedDuration::from_secs(3);
-        let mut ui = iced_test::simulator(view(&state, &e, now, |m| m));
+        let mut ui = iced_test::simulator(view(&state, &e, now, None, |m| m));
         assert!(ui.find("Website · Acme").is_ok());
         assert!(ui.find("1:05:03").is_ok());
         assert!(ui.find("homepage").is_ok());
@@ -155,7 +156,7 @@ mod tests {
     fn stop_now() {
         let e = running();
         let mut state = RunningView::default();
-        let mut ui = iced_test::simulator(view(&state, &e, at(17, 0), |m| m));
+        let mut ui = iced_test::simulator(view(&state, &e, at(17, 0), None, |m| m));
         ui.click("Stop").unwrap();
         let msgs: Vec<Msg> = ui.into_messages().collect();
         assert_eq!(msgs, [Msg::Stop]);
@@ -193,8 +194,8 @@ mod tests {
         state.stop_at = Some(TimeInput::local(at(8, 0)));
         assert_eq!(state.update(Msg::Stop, Some(&e), now), None);
         {
-            let mut ui = iced_test::simulator(view(&state, &e, now, |m| m));
-            assert!(ui.find("The end cannot be before the start.").is_ok());
+            let mut ui = iced_test::simulator(view(&state, &e, now, None, |m| m));
+            assert!(ui.find("The end must be after the start.").is_ok());
         }
         state.update(Msg::StopAt(false), Some(&e), now);
         assert_eq!(state.stop_at, None, "Cancel");

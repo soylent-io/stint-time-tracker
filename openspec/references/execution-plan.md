@@ -4,10 +4,14 @@ Ordered list of OpenSpec changes. Implement top to bottom; a change starts only 
 
 Status legend: ⬜ not started · ⏳ in progress · ✅ done
 
-**Current target: changes 2–11**, in three lane sessions (maintainer decision, overriding one change per session):
+**Current target: changes 2–11, 14, 16, 17 and 19**, in lane sessions (maintainer decision, overriding one change per session):
 - **Lane A:** 2 → 3
 - **Lane B:** 4 → 5 → 6 → 7 → 8
 - **Lane C:** 9 → 10 → 11, started once 6 is merged into `main`
+- **Lane D:** 17 (solidtime provider), needs only the provider framework (4)
+- **Lane E:** 16 (Kimai provider), needs only the provider framework (4)
+- **Lane F:** 14 (Clockify provider), needs only the provider framework (4)
+- **Lane G:** 19 (Toggl provider), needs only the provider framework (4)
 
 Each lane session implements its changes in order, commits each finished change separately (with the full workflow per change) and runs `/compact` between changes. The coordinating session merges each finished change into `main`. Changes 12–15 wait.
 
@@ -19,17 +23,18 @@ Each lane session implements its changes in order, commits each finished change 
 | 4 | ✅ | [add-provider-framework](../changes/archive/2026-12-01-add-provider-framework/proposal.md) | Provider trait, accounts, onboarding, keychain secrets, local store, per-provider sync, offline queue, connection status | 1 |  |
 | 5 | ✅ | [add-jibble-provider](../changes/archive/2026-12-01-add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 | ↗ |
 | 6 | ✅ | [add-time-tracking](../changes/archive/2026-12-01-add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |  |
-| 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |
-| 8 | ⬜ | [add-time-entry-editing](../changes/add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |  |
-| 16 | ⬜ | [add-kimai-provider](../changes/add-kimai-provider/proposal.md) | Kimai (free, self-hostable, unlimited users): token auth, catalog, timesheets, time-zone conversion | 8 |  |
-| 17 | ⬜ | [add-solidtime-provider](../changes/add-solidtime-provider/proposal.md) | solidtime (free, self-hostable, unlimited users): token auth, organization, catalog, time entries | 8 |  |
+| 7 | ✅ | [add-time-entry-list](../changes/archive/2026-12-01-add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |
+| 8 | ✅ | [add-time-entry-editing](../changes/archive/2026-12-01-add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |  |
+| 16 | ⬜ | [add-kimai-provider](../changes/add-kimai-provider/proposal.md) | Kimai (free, self-hostable, unlimited users): token auth, catalog, timesheets, time-zone conversion | 4 |  |
+| 17 | ✅ | [add-solidtime-provider](../changes/archive/2026-12-01-add-solidtime-provider/proposal.md) | solidtime (free, self-hostable, unlimited users): token auth, organization, catalog, time entries | 4 |  |
 | 18 | ⬜ | [verify-jibble-api](../changes/verify-jibble-api/proposal.md) | Live check of the Jibble API assumptions (spike, recorded fixtures, contract run, manual checks); enables hour entries and editor-based foreign changes if confirmed | 5 |  |
+| 19 | ⬜ | [add-toggl-provider](../changes/add-toggl-provider/proposal.md) | Toggl Track (API on all plans, free plan 5 users): token auth, workspace, catalog, time entries, request budget | 4 |  |
 | 9 | ✅ | [add-menu-bar](../changes/archive/2026-12-01-add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 | ↗ |
 | 10 | ⏳ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 | ↗ |
 | 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
 | 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
-| 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 8 |  |
+| 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 4 |  |
 | 15 | ⬜ | [add-pomodoro](../changes/add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |  |
 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.

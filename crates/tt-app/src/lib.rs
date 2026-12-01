@@ -108,6 +108,7 @@ pub fn run() -> ExitCode {
                 options: Options {
                     manage_login_items: launch.profile_dir.is_none(),
                     background: launch.background,
+                    time_format: ui::TimeFormat::system(),
                 },
                 instance: instance.clone(),
                 core: core.clone(),
@@ -150,12 +151,16 @@ pub fn run() -> ExitCode {
 pub fn providers() -> ProviderRegistry {
     let jibble_hosts =
         tt_provider_jibble::Hosts::for_env(&std::env::var("JIBBLE_ENV").unwrap_or_default());
-    ProviderRegistry::new().with(tt_provider_jibble::KIND, move |credentials| {
-        Arc::new(tt_provider_jibble::Jibble::new(
-            jibble_hosts.clone(),
-            &credentials,
-        ))
-    })
+    ProviderRegistry::new()
+        .with(tt_provider_jibble::KIND, move |credentials| {
+            Arc::new(tt_provider_jibble::Jibble::new(
+                jibble_hosts.clone(),
+                &credentials,
+            ))
+        })
+        .with(tt_provider_solidtime::KIND, |credentials| {
+            Arc::new(tt_provider_solidtime::Solidtime::new(&credentials))
+        })
 }
 
 /// Makes the OS login item (named by the app id) match the setting. Blocking.

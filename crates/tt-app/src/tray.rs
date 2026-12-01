@@ -68,7 +68,7 @@ pub fn recent_label(recent: &RecentProject) -> String {
 
 /// First menu line: the running entry's project (or activity, or description)
 /// and start time, or "Not tracking".
-pub fn summary(state: &AppState) -> String {
+pub fn summary(state: &AppState, time: ui::TimeFormat) -> String {
     let Some(entry) = &state.running else {
         return "Not tracking".to_owned();
     };
@@ -79,13 +79,13 @@ pub fn summary(state: &AppState) -> String {
         .chain(Some(entry.description.trim()))
         .find(|s| !s.is_empty())
         .unwrap_or("Tracking");
-    format!("{name} — since {}", ui::status::local_time(entry.start))
+    format!("{name} — since {}", time.clock(entry.start))
 }
 
 /// The tray menu: summary, Stop, Start ▸ recent projects, Start…, Open window,
 /// Settings, Quit. Pomodoro and Check for updates stay hidden until their
 /// features exist.
-pub fn menu(state: &AppState) -> TrayMenu {
+pub fn menu(state: &AppState, time: ui::TimeFormat) -> TrayMenu {
     // The running combination is left out: picking it would only split the entry.
     let running = state.running.as_ref().map(|e| RecentProject {
         client: e.client.clone(),
@@ -105,7 +105,7 @@ pub fn menu(state: &AppState) -> TrayMenu {
     let writable = state.store_error.is_none();
     TrayMenu {
         items: vec![
-            MenuItem::action(SUMMARY, summary(state), false),
+            MenuItem::action(SUMMARY, summary(state, time), false),
             MenuItem::action(STOP, "Stop", writable && state.running.is_some()),
             MenuItem::submenu(START, "Start", writable, start_items),
             MenuItem::action(START_FORM, "Start…", true),
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn idle_menu_order_and_flags() {
-        let menu = menu(&AppState::default());
+        let menu = menu(&AppState::default(), ui::TimeFormat::default());
         assert_eq!(
             labels(&menu),
             [
@@ -206,8 +206,8 @@ mod tests {
             },
             ..AppState::default()
         };
-        let menu = menu(&state);
-        let time = ui::status::local_time(start);
+        let menu = menu(&state, ui::TimeFormat::default());
+        let time = ui::TimeFormat::default().clock(start);
         assert_eq!(menu.items[0].label, format!("Website — since {time}"));
         assert!(!menu.items[0].enabled);
         assert!(menu.items[1].enabled, "Stop");
@@ -236,7 +236,7 @@ mod tests {
             running: Some(TimeEntry::started(jiff::Timestamp::UNIX_EPOCH)),
             ..AppState::default()
         };
-        let menu = menu(&state);
+        let menu = menu(&state, ui::TimeFormat::default());
         assert!(!menu.items[1].enabled);
         assert!(!menu.items[2].enabled);
     }
@@ -245,7 +245,13 @@ mod tests {
     fn summary_falls_back_to_activity_then_description() {
         let mut entry = TimeEntry::started(jiff::Timestamp::UNIX_EPOCH);
         let mut state = AppState::default();
-        let name = |state: &AppState| summary(state).split(" — ").next().unwrap().to_owned();
+        let name = |state: &AppState| {
+            summary(state, ui::TimeFormat::default())
+                .split(" — ")
+                .next()
+                .unwrap()
+                .to_owned()
+        };
         state.running = Some(entry.clone());
         assert_eq!(name(&state), "Tracking");
         entry.description = "Fix login".into();
@@ -259,13 +265,16 @@ mod tests {
     #[test]
     fn item_ids_round_trip() {
         let a = combo(None, "A");
-        let menu = menu(&AppState {
-            recent: tt_core::worker::Recent {
-                combinations: vec![a.clone()],
-                ..Default::default()
+        let menu = menu(
+            &AppState {
+                recent: tt_core::worker::Recent {
+                    combinations: vec![a.clone()],
+                    ..Default::default()
+                },
+                ..AppState::default()
             },
-            ..AppState::default()
-        });
+            ui::TimeFormat::default(),
+        );
         let ids: Vec<_> = menu
             .items
             .iter()

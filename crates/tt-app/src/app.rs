@@ -10,13 +10,13 @@ use iced::{Element, Size, Subscription, Task, Theme, window};
 use tokio::sync::mpsc::UnboundedSender;
 use tt_core::clock::SystemClock;
 use tt_core::local_only::LocalItem;
-use tt_core::model::{AccountId, SyncMode};
+use tt_core::model::{AccountId, EntryId, SyncMode};
 use tt_core::onboarding;
 use tt_core::os::Os;
 use tt_core::registry::ProviderRegistry;
 use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::{Settings, SettingsStore, ThemePreference};
-use tt_core::worker::{self, AppState, Command, CoreConfig};
+use tt_core::worker::{self, AppState, Change, Command, CoreConfig};
 use tt_platform::single_instance::InstanceHandle;
 use tt_platform::tray::{Recorder, Status, Tray, TrayEvent, TrayMenu, Unavailable};
 
@@ -65,7 +65,12 @@ pub enum Message {
     ShowAbout(bool),
     StartForm(ui::start_form::Msg),
     Running(ui::running_entry::Msg),
-    /// Once a second while an entry runs and the main window is open.
+    History(ui::history::Msg),
+    Edit(ui::edit_entry::Msg),
+    /// Answer to "Delete this entry?".
+    ConfirmDelete(bool),
+    /// While the main window is open: every second while an entry runs,
+    /// otherwise every minute.
     Tick,
     StartAtLoginToggled(bool),
     MenuBarOnlyToggled(bool),
@@ -200,6 +205,8 @@ pub struct Options {
     pub manage_login_items: bool,
     /// Open windows without taking focus.
     pub background: bool,
+    /// 24-hour or AM/PM times.
+    pub time_format: ui::TimeFormat,
 }
 
 /// Settings for the text next to the tray icon.
@@ -291,6 +298,12 @@ pub struct App {
     notice: Option<String>,
     start_form: ui::start_form::StartForm,
     running_view: ui::running_entry::RunningView,
+    history: ui::history::HistoryView,
+    edit: Option<ui::edit_entry::EditDialog>,
+    /// A saved edit until core accepts or refuses it.
+    saved_edit: Option<ui::edit_entry::EditDialog>,
+    /// The entry the delete question is about, with its label.
+    confirm_delete: Option<(EntryId, String)>,
     /// Wall clock for the views (elapsed time, "now"); updated by ticks and
     /// state snapshots.
     pub(crate) now: jiff::Timestamp,
@@ -340,6 +353,10 @@ impl App {
             notice: None,
             start_form: ui::start_form::StartForm::default(),
             running_view: ui::running_entry::RunningView::default(),
+            history: ui::history::HistoryView::default(),
+            edit: None,
+            saved_edit: None,
+            confirm_delete: None,
             now: jiff::Timestamp::now(),
             tray: TrayState::Pending(deps.tray),
             tray_menu: None,
@@ -399,6 +416,21 @@ impl App {
             vec![Effect::DetectTheme]
         } else {
             vec![]
+        }
+    }
+
+    /// Opens the edit dialog for a listed or the running entry.
+    fn open_edit(&mut self, id: EntryId) {
+        let entry = self
+            .core_state
+            .running
+            .iter()
+            .chain(self.core_state.history.iter())
+            .find(|e| e.id == id);
+        if let Some(entry) = entry {
+            let (dialog, preview) = ui::edit_entry::EditDialog::open(entry, &self.core_state);
+            self.edit = Some(dialog);
+            self.send(preview);
         }
     }
 
@@ -503,6 +535,10 @@ impl App {
             }
             Message::StatusTick(now) => {
                 self.now = now;
+                if matches!(self.windows.main, WindowState::Open(_)) {
+                    self.history
+                        .refresh(&self.core_state, self.now, self.options.time_format);
+                }
                 self.refresh_tray();
                 vec![]
             }
@@ -557,7 +593,10 @@ impl App {
             }
             Message::Reconnect(id) => {
                 if let Some(a) = self.core_state.accounts.iter().find(|a| a.account.id == id) {
-                    self.settings_flow = Some(Flow::for_kind(a.account.kind.clone(), Some(id)));
+                    self.settings_flow = Some(
+                        Flow::for_kind(a.account.kind.clone(), Some(id))
+                            .keeping_organization(a.account.identity.organization.clone()),
+                    );
                 }
                 self.show(WindowKind::Settings)
             }
@@ -610,6 +649,12 @@ impl App {
                 }
                 vec![]
             }
+            Message::Running(ui::running_entry::Msg::Edit) => {
+                if let Some(id) = self.core_state.running.as_ref().map(|e| e.id) {
+                    self.open_edit(id);
+                }
+                vec![]
+            }
             Message::Running(msg) => {
                 self.now = jiff::Timestamp::now();
                 if let Some(command) =
@@ -620,8 +665,57 @@ impl App {
                 }
                 vec![]
             }
+            Message::History(ui::history::Msg::Edit(id)) => {
+                self.open_edit(id);
+                vec![]
+            }
+            Message::History(ui::history::Msg::Delete(id)) => {
+                self.confirm_delete = self
+                    .core_state
+                    .history
+                    .iter()
+                    .find(|e| e.id == id)
+                    .map(|e| (id, tt_core::edit::entry_label(e)));
+                vec![]
+            }
+            Message::ConfirmDelete(yes) => {
+                if let (true, Some((id, _))) = (yes, self.confirm_delete.take()) {
+                    self.send(Command::Change(Change::Delete(id)));
+                }
+                vec![]
+            }
+            Message::Edit(msg) => {
+                self.now = jiff::Timestamp::now();
+                let Some(dialog) = &mut self.edit else {
+                    return vec![];
+                };
+                match dialog.update(msg, &self.core_state, self.now) {
+                    ui::edit_entry::Outcome::Stay => {}
+                    ui::edit_entry::Outcome::Send(command) => self.send(command),
+                    ui::edit_entry::Outcome::Close(command) => {
+                        let dialog = self.edit.take();
+                        if let Some(command) = command {
+                            // Kept until core answers: a refusal reopens it.
+                            self.saved_edit = dialog;
+                            self.send(command);
+                        }
+                    }
+                }
+                vec![]
+            }
+            Message::History(msg) => {
+                self.now = jiff::Timestamp::now();
+                let time = self.options.time_format;
+                if let Some(command) = self.history.update(msg, &self.core_state, self.now, time) {
+                    self.send(command);
+                }
+                vec![]
+            }
             Message::Tick => {
                 self.now = jiff::Timestamp::now();
+                // A new day changes the day labels.
+                self.history
+                    .refresh(&self.core_state, self.now, self.options.time_format);
                 vec![]
             }
         }
@@ -682,6 +776,8 @@ impl App {
                 vec![]
             }
             worker::Event::State(state) => {
+                // The saved edit was accepted.
+                self.saved_edit = None;
                 let running = |s: &worker::AppState| s.running.as_ref().map(|e| e.id);
                 if running(&state) != running(&self.core_state) {
                     // A half-entered end belonged to the previous entry.
@@ -692,6 +788,8 @@ impl App {
                 self.now = jiff::Timestamp::now();
                 self.start_form.refresh(&self.core_state);
                 self.refresh_tray();
+                self.history
+                    .refresh(&self.core_state, self.now, self.options.time_format);
                 if self.core_state.catch_up.is_none() {
                     self.catch_up_details = false;
                 }
@@ -740,6 +838,15 @@ impl App {
             }
             worker::Event::Notice(message) => {
                 self.notice = Some(message);
+                if let Some(dialog) = self.saved_edit.take() {
+                    self.edit = Some(dialog);
+                }
+                vec![]
+            }
+            worker::Event::EditPreview(preview) => {
+                if let Some(dialog) = &mut self.edit {
+                    dialog.preview(preview);
+                }
                 vec![]
             }
             worker::Event::Stopped => {
@@ -781,7 +888,7 @@ impl App {
         let TrayState::Present(tray) = &mut self.tray else {
             return;
         };
-        let menu = tray::menu(&self.core_state);
+        let menu = tray::menu(&self.core_state, self.options.time_format);
         if self.tray_menu.as_ref() != Some(&menu) {
             tray.set_menu(&menu);
             self.tray_menu = Some(menu);
@@ -1034,6 +1141,9 @@ impl App {
         #[cfg(target_os = "macos")]
         let keys = None;
         let main_open = matches!(self.windows.main, WindowState::Open(_));
+        // Status ticks (start-aligned, per second while seconds show in the
+        // menu bar) also refresh the window; otherwise the window ticks every
+        // second while an entry runs and every minute for "now" and the day labels.
         let period = self.status_period();
         let status_tick = period
             .zip(self.core_state.running.as_ref())
@@ -1043,11 +1153,13 @@ impl App {
                 })
                 .map(Message::StatusTick)
             });
-        // Per-second status ticks also refresh the window.
-        let tick = (self.core_state.running.is_some()
-            && main_open
-            && period != Some(Duration::from_secs(1)))
-        .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
+        let every = if self.core_state.running.is_some() {
+            1
+        } else {
+            60
+        };
+        let tick = (main_open && !(every == 1 && period == Some(Duration::from_secs(1))))
+            .then(|| iced::time::every(Duration::from_secs(every)).map(|_| Message::Tick));
         Subscription::batch(
             [core]
                 .into_iter()
@@ -1088,7 +1200,14 @@ impl App {
                 notice: self.notice.as_deref(),
                 start_form: &self.start_form,
                 running_view: &self.running_view,
+                history: &self.history,
+                edit: self.edit.as_ref(),
+                confirm_delete: self
+                    .confirm_delete
+                    .as_ref()
+                    .map(|(_, label)| label.as_str()),
                 now: self.now,
+                time: self.options.time_format,
             }),
         }
     }

@@ -19,7 +19,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # Same versions as winit 0.30, so nothing is built twice.
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
-objc2-foundation = { version = "0.2", features = ["NSThread"] }
+objc2-foundation = { version = "0.2", features = ["NSThread", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString"] }
 
 # tray-icon's versions, for the menu bar item's font.
 objc2-06 = { package = "objc2", version = "0.6" }
@@ -33,8 +33,11 @@ tray-icon = { version = "0.27", default-features = false }
 [target.'cfg(windows)'.dependencies]
 # Same versions as interprocess, so nothing is built twice.
 widestring = "1"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }
 windows-native-keyring-store = "1"
+
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
+sys-locale = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Pure-Rust D-Bus client (no libdbus); async-io so blocking calls never nest a tokio runtime.

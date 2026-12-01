@@ -14,11 +14,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::clock::{SharedClock, SystemClock};
+use crate::edit::{self, EditPreview, LinkedChange};
+use crate::history;
 use crate::local_only::{self, LocalItem};
 use crate::model::{
     Account, AccountId, Catalog, EntryId, Identity, ProviderKind, SyncMode, TimeEntry,
@@ -60,7 +62,16 @@ pub enum Change {
         id: EntryId,
         end: Timestamp,
     },
-    Edit(TimeEntry),
+    /// New values for an entry (validated); `mode` changes its sync mode at
+    /// the current provider. Linked changes the provider reports are applied
+    /// with it.
+    Edit {
+        entry: TimeEntry,
+        mode: Option<SyncMode>,
+        /// The linked changes the user saw; the edit is refused if the
+        /// provider now reports others.
+        linked: Vec<LinkedChange>,
+    },
     Delete(EntryId),
 }
 
@@ -81,8 +92,9 @@ pub enum Command {
     SystemWoke,
     /// "Retry now": check the connection and push pending changes.
     RetryNow,
-    /// The date range the UI shows; pulled from the provider.
-    SetVisibleRange(DateRange),
+    /// How many history pages (of [`history::PAGE_DAYS`] days, newest
+    /// first) the UI shows; newly added pages are pulled from the provider.
+    SetHistoryPages(usize),
     /// Pull the visible range and refresh the catalog.
     Refresh,
     /// Check credentials without saving anything; answered with [`Event::Verified`].
@@ -130,6 +142,11 @@ pub enum Command {
     },
     /// Start a new entry now with an earlier entry's names and description.
     StartAgain(EntryId),
+    /// What saving this edit would do; answered with [`Event::EditPreview`].
+    PreviewEdit {
+        entry: TimeEntry,
+        mode: Option<SyncMode>,
+    },
     /// Retry a failed entry.
     RetryEntry(EntryId),
 }
@@ -195,6 +212,15 @@ pub struct AppState {
     pub failed_entries: usize,
     /// Recently used names, most recent first.
     pub recent: Recent,
+    /// History pages loaded (see [`Command::SetHistoryPages`]).
+    pub history_pages: usize,
+    /// Finished entries of the visible range, newest end first.
+    pub history: Arc<Vec<TimeEntry>>,
+    /// The provider was asked for the whole visible range (always in
+    /// local-only mode), so missing entries are really missing.
+    pub history_complete: bool,
+    /// A pull of the visible range is running.
+    pub history_loading: bool,
 }
 
 /// Up to [`RECENT`] recently used names per field, most recent first.
@@ -230,6 +256,10 @@ impl Default for AppState {
             last_end: None,
             failed_entries: 0,
             recent: Recent::default(),
+            history_pages: 1,
+            history: Arc::default(),
+            history_complete: true,
+            history_loading: false,
         }
     }
 }
@@ -258,6 +288,7 @@ pub enum Event {
     AccountFailed(String),
     /// A command was refused or failed; the message is for the user.
     Notice(String),
+    EditPreview(EditPreview),
     /// The worker handled [`Command::Quit`]; no more events follow.
     Stopped,
 }
@@ -396,8 +427,8 @@ struct Jobs {
     pull: Job,
     catalog: Job,
     check: Job,
-    /// Pull once the running push finishes.
-    pull_after_push: bool,
+    /// Range still to pull (grows until a pull starts).
+    pull_pending: Option<DateRange>,
 }
 
 struct Worker {
@@ -415,7 +446,10 @@ struct Worker {
     /// Bumped on every account change; results of older jobs are ignored.
     generation: u64,
     tracker: Tracker,
-    range: DateRange,
+    /// History pages the UI shows.
+    history_pages: usize,
+    /// Start of the time pulled without gaps up to now.
+    pulled_from: Option<Timestamp>,
     window_open: bool,
     catch_up: Option<CatchUpOffer>,
     /// Ask the catch-up question when the running catalog refresh ends.
@@ -429,17 +463,30 @@ struct Worker {
     catalog: Arc<Catalog>,
     network: Option<if_watch::tokio::IfWatcher>,
     last_state: Option<AppState>,
-    /// Recent names and the last end, cached by the store's change count.
-    history: Mutex<Option<(u64, Recent, Option<Timestamp>)>>,
+    /// Snapshot parts read from entries, cached by the store's change count.
+    cache: Mutex<Option<EntryCache>>,
     stopped: bool,
 }
 
-/// Default visible range: the last 14 days and today.
-fn default_range(now: Timestamp) -> DateRange {
-    DateRange::new(
-        now - SignedDuration::from_hours(14 * 24),
-        now + SignedDuration::from_hours(24),
-    )
+/// Snapshot parts read from entries.
+#[derive(Clone)]
+struct EntryCache {
+    changes: u64,
+    from: Timestamp,
+    recent: Recent,
+    last_end: Option<Timestamp>,
+    history: Arc<Vec<TimeEntry>>,
+}
+
+const ENTRY_GONE: &str = "The entry no longer exists.";
+
+/// The entry unless it was deleted.
+fn live_entry(store: &Store, id: EntryId) -> Result<TimeEntry, Box<dyn std::error::Error>> {
+    Ok(store.entry(id)?.filter(|e| !e.deleted).ok_or(ENTRY_GONE)?)
+}
+
+fn union(a: DateRange, b: DateRange) -> DateRange {
+    DateRange::new(a.start.min(b.start), a.end.max(b.end))
 }
 
 impl Worker {
@@ -464,7 +511,6 @@ impl Worker {
         } else {
             None
         };
-        let now = config.clock.now();
         let mut worker = Self {
             providers: config.registry.providers(),
             config,
@@ -478,7 +524,8 @@ impl Worker {
             live: None,
             generation: 0,
             tracker: Tracker::new(),
-            range: default_range(now),
+            history_pages: 1,
+            pulled_from: None,
             window_open: false,
             catch_up: None,
             offer_after_catalog: false,
@@ -488,7 +535,7 @@ impl Worker {
             catalog: Arc::default(),
             network,
             last_state: None,
-            history: Mutex::default(),
+            cache: Mutex::default(),
             stopped: false,
         };
         match worker.with_store(Store::current_account) {
@@ -587,9 +634,14 @@ impl Worker {
                     self.make_due_and_push();
                 }
             }
-            Command::SetVisibleRange(range) => {
-                self.range = range;
-                self.spawn_pull();
+            Command::SetHistoryPages(pages) => {
+                let old = self.visible_range();
+                self.history_pages = pages.max(1);
+                let new = self.visible_range();
+                // Only the newly added pages need pulling now.
+                if new.start < old.start {
+                    self.queue_pull(DateRange::new(new.start, old.start));
+                }
             }
             Command::Refresh => {
                 self.spawn_pull();
@@ -633,11 +685,26 @@ impl Worker {
             Command::CatchUp { include_unmatched } => self.catch_up(include_unmatched),
             Command::DismissCatchUp => self.catch_up = None,
             Command::Change(change) => self.change(change),
+            Command::PreviewEdit { entry, mode } => {
+                let preview = self.with_store(|s| {
+                    let before = s.entry(entry.id)?.filter(|e| !e.deleted);
+                    before
+                        .map(|before| {
+                            self.plan_edit(s, s.current_account()?, &before, &entry, mode)
+                        })
+                        .transpose()
+                });
+                match preview {
+                    Ok(Some(p)) => self.out.push_back(Event::EditPreview(p)),
+                    Ok(None) => self.notice(ENTRY_GONE),
+                    Err(e) => self.notice(e.to_string()),
+                }
+            }
             Command::Start { request, mode } => self.start(request, mode),
             Command::Stop { end } => self.stop(end),
             Command::StartAgain(id) => match self.with_store(|s| s.entry(id)) {
                 Ok(Some(e)) if !e.deleted => self.start(StartRequest::again(&e), None),
-                Ok(_) => self.notice("The entry no longer exists."),
+                Ok(_) => self.notice(ENTRY_GONE),
                 Err(e) => self.notice(e.to_string()),
             },
             Command::RetryEntry(id) => {
@@ -678,12 +745,7 @@ impl Worker {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let now = self.now();
         let start = request.start.unwrap_or(now);
-        let current_account = store
-            .current_account()?
-            .map(|id| store.account(id))
-            .transpose()?
-            .flatten();
-        let (provider, caps) = self.provider_capabilities(current_account.as_ref());
+        let (provider, caps) = self.provider_capabilities(store.current_account_record()?.as_ref());
         let running = store.running_entry()?;
         timer::check_start(
             &request,
@@ -702,6 +764,114 @@ impl Worker {
             mode,
             now,
         )?;
+        Ok(())
+    }
+
+    /// Linked changes the provider makes for this edit, and the first overlap
+    /// with an entry outside them.
+    fn plan_edit(
+        &self,
+        s: &Store,
+        account: Option<AccountId>,
+        before: &TimeEntry,
+        after: &TimeEntry,
+        mode: Option<SyncMode>,
+    ) -> Result<EditPreview, StoreError> {
+        let now = self.now();
+        let mut edited = after.clone();
+        edited.targets.clone_from(&before.targets);
+        if let (Some(t), Some(m)) = (account.and_then(|a| edited.target_mut(a)), mode) {
+            t.sync_mode = m;
+        }
+        // Neighbours touching the old or new times (a second of slack keeps
+        // entries that share a boundary).
+        let slack = jiff::SignedDuration::from_secs(1);
+        let ends = [before.end, after.end].map(|e| e.unwrap_or(now));
+        let around = s.entries_in(DateRange::new(
+            before.start.min(after.start) - slack,
+            ends[0].max(ends[1]) + slack,
+        ))?;
+        let live = self.live.as_ref().filter(|l| Some(l.account.id) == account);
+        let changes = live.map_or_else(Vec::new, |l| {
+            l.provider.edit_impact(before, &edited, &around)
+        });
+        let linked = changes
+            .iter()
+            .filter_map(|c| {
+                around
+                    .iter()
+                    .find(|e| e.id == c.id)
+                    .map(|e| LinkedChange::new(e, c))
+            })
+            .collect();
+        let others: Vec<TimeEntry> = around
+            .into_iter()
+            .filter(|e| !changes.iter().any(|c| c.id == e.id))
+            .collect();
+        let allowed = account
+            .and_then(|a| edited.target(a))
+            .zip(live)
+            .is_none_or(|(t, l)| l.provider.allows_overlap(t.sync_mode));
+        Ok(EditPreview {
+            id: after.id,
+            start: after.start,
+            end: after.end,
+            mode,
+            linked,
+            overlap: edit::find_overlap(&edited, &others, now, allowed),
+        })
+    }
+
+    fn try_edit(
+        &self,
+        store: &Store,
+        current: Option<&Current>,
+        after: TimeEntry,
+        mode: Option<SyncMode>,
+        confirmed: &[LinkedChange],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let now = self.now();
+        let before = live_entry(store, after.id)?;
+        let account = store.current_account_record()?;
+        let (provider, caps) = self.provider_capabilities(account.as_ref());
+        timer::check_edit(&before, &after, now, &caps, &provider)?;
+        if mode.is_some_and(|m| !caps.sync_modes.contains(&m)) {
+            return Err(format!("{provider} does not offer that sync mode.").into());
+        }
+        let plan = self.plan_edit(store, account.map(|a| a.id), &before, &after, mode)?;
+        if plan.overlap.as_ref().is_some_and(|o| !o.allowed) {
+            return Err(edit::overlap_refused(&provider).into());
+        }
+        // The same entries moved to the same times (labels may have changed).
+        let moves = |l: &[LinkedChange]| -> Vec<_> {
+            l.iter().map(|c| (c.id, c.start.1, c.end.1)).collect()
+        };
+        if moves(&plan.linked) != moves(confirmed) {
+            return Err("Other entries changed meanwhile; check the edit again.".into());
+        }
+        store.tx(|s| {
+            local::record_edit(s, current, after, mode, now)?;
+            for c in &plan.linked {
+                let Some(mut n) = s.entry(c.id)? else {
+                    continue;
+                };
+                (n.start, n.end) = (c.start.1, c.end.1);
+                local::record_edit(s, current, n, None, now)?;
+            }
+            Ok::<_, local::ChangeError>(())
+        })?;
+        Ok(())
+    }
+
+    fn try_delete(
+        &self,
+        store: &Store,
+        current: Option<&Current>,
+        id: EntryId,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (provider, caps) = self.provider_capabilities(store.current_account_record()?.as_ref());
+        timer::check_delete(&caps, &provider)?;
+        local::record_delete(store, current, id, self.now())?;
         Ok(())
     }
 
@@ -744,24 +914,30 @@ impl Worker {
         let result = {
             let store = self.store.lock().unwrap();
             Current::load(&store)
-                .map_err(local::ChangeError::from)
+                .map_err(Into::into)
                 .and_then(|current| {
                     let current = current.as_ref();
                     match change {
+                        Change::Edit {
+                            entry,
+                            mode,
+                            linked,
+                        } => self.try_edit(&store, current, entry, mode, &linked),
+                        Change::Delete(id) => self.try_delete(&store, current, id),
                         Change::New { entry, mode } => {
-                            local::record_new(&store, current, entry, mode).map(drop)
+                            local::record_new(&store, current, entry, mode)
+                                .map(drop)
+                                .map_err(Into::into)
                         }
                         Change::Stop { id, end } => {
-                            local::record_stop(&store, current, id, end, now).map(drop)
+                            local::record_stop(&store, current, id, end, now)
+                                .map(drop)
+                                .map_err(Into::into)
                         }
-                        Change::Edit(entry) => {
-                            local::record_edit(&store, current, entry, now).map(drop)
-                        }
-                        Change::Delete(id) => local::record_delete(&store, current, id, now),
                     }
                 })
         };
-        self.after_change(result.map_err(Into::into));
+        self.after_change(result);
     }
 
     fn add_account(
@@ -887,6 +1063,7 @@ impl Worker {
         self.offer_after_catalog = false;
         self.timers = Timers::default();
         self.jobs = Jobs::default();
+        self.pulled_from = None;
     }
 
     /// Loads the account's secret and builds its provider in the background.
@@ -985,19 +1162,42 @@ impl Worker {
         self.spawn_push();
     }
 
+    /// The history pages shown, up to the end of today.
+    fn visible_range(&self) -> DateRange {
+        history::page_range(
+            self.history_pages,
+            self.now(),
+            &jiff::tz::TimeZone::system(),
+        )
+    }
+
+    /// Pulls the whole visible range.
     fn spawn_pull(&mut self) {
+        self.queue_pull(self.visible_range());
+    }
+
+    /// Adds `range` to the next pull and starts it when possible.
+    fn queue_pull(&mut self, range: DateRange) {
+        self.jobs.pull_pending = Some(self.jobs.pull_pending.map_or(range, |p| union(p, range)));
+        self.start_pull();
+    }
+
+    /// Starts the pending pull unless a push or pull is running.
+    fn start_pull(&mut self) {
         let Some((provider, _)) = self.syncing_allowed() else {
+            // Activation or new credentials pull everything again.
+            self.jobs.pull_pending = None;
             return;
         };
-        if self.jobs.push.running {
-            self.jobs.pull_after_push = true;
+        if self.jobs.push.running || self.jobs.pull.running {
             return;
         }
-        if !self.jobs.pull.request() {
+        let Some(range) = self.jobs.pull_pending.take() else {
             return;
-        }
+        };
+        self.jobs.pull.running = true;
         self.timers.pull = None;
-        let (range, pushes) = (self.range, self.pushes);
+        let pushes = self.pushes;
         self.spawn_job(async move {
             JobResult::Pulled {
                 range,
@@ -1159,13 +1359,10 @@ impl Worker {
             },
             JobResult::Pushed(report) => {
                 let again = self.jobs.push.finish();
-                let pull = std::mem::take(&mut self.jobs.pull_after_push);
                 let report = match report {
                     Ok(r) => r,
                     Err(e) => {
-                        if pull {
-                            self.spawn_pull();
-                        }
+                        self.start_pull();
                         return tracing::error!(error = %e, "push failed in the store");
                     }
                 };
@@ -1176,8 +1373,11 @@ impl Worker {
                     let wait = Duration::try_from(due - self.now()).unwrap_or_default();
                     self.timers.push = Some(Instant::now() + wait);
                 }
-                if report.pushed > 0 || pull {
+                if report.pushed > 0 {
                     self.spawn_pull();
+                } else {
+                    // A pull that waited for the push.
+                    self.start_pull();
                 }
                 if again {
                     self.spawn_push();
@@ -1229,7 +1429,7 @@ impl Worker {
         pushes: u64,
         result: Result<Vec<RemoteEntry>, ProviderError>,
     ) {
-        let again = self.jobs.pull.finish();
+        self.jobs.pull.running = false;
         // While a window is open, and while an entry runs at the provider (to
         // notice it being stopped or switched elsewhere).
         if self.window_open || self.runs_remotely() {
@@ -1238,21 +1438,27 @@ impl Worker {
         self.observe(result.as_ref().err(), false);
         if result.is_ok() && pushes != self.pushes {
             // A push ran meanwhile: the list may predate its changes.
-            return self.spawn_pull();
+            return self.queue_pull(range);
         }
         if let (Ok(remote), Some(live)) = (result, &self.live) {
             let (provider, account, now) = (live.provider.clone(), live.account.id, self.now());
             match self
                 .with_store(|s| merge::merge(s, provider.as_ref(), account, range, &remote, now))
             {
-                Ok(report) if report.restored > 0 => self.spawn_push(),
-                Ok(_) => {}
+                Ok(report) => {
+                    // Extend the gap-free span pulled up to today's end.
+                    let from = self.pulled_from.unwrap_or(self.visible_range().end);
+                    if range.end >= from {
+                        self.pulled_from = Some(from.min(range.start));
+                    }
+                    if report.restored > 0 {
+                        self.spawn_push();
+                    }
+                }
                 Err(e) => tracing::error!(error = %e, "merging pulled entries failed"),
             }
         }
-        if again {
-            self.spawn_pull();
-        }
+        self.start_pull();
     }
 
     fn on_secret_saved(&mut self, mut account: Account, replace: bool, result: Result<(), String>) {
@@ -1376,19 +1582,30 @@ impl Worker {
                     .status(&account.display_name, s.waiting_count(account.id)?),
             },
         };
-        // Recent names and the last end change only when entries are written.
+        // Entry-derived parts change only when the store is written.
         let changes = s.total_changes();
-        let mut history = self.history.lock().unwrap();
-        if history.as_ref().is_none_or(|(at, _, _)| *at != changes) {
-            let recent = Recent {
-                clients: s.recent_names(NameKind::Client, RECENT)?,
-                projects: s.recent_names(NameKind::Project, RECENT)?,
-                activities: s.recent_names(NameKind::Activity, RECENT)?,
-                combinations: s.recent_projects(RECENT_PROJECTS)?,
-            };
-            *history = Some((changes, recent, s.last_end()?));
+        let from = self.visible_range().start;
+        let mut cache = self.cache.lock().unwrap();
+        if cache
+            .as_ref()
+            .is_none_or(|c| c.changes != changes || c.from != from)
+        {
+            *cache = Some(EntryCache {
+                changes,
+                from,
+                recent: Recent {
+                    clients: s.recent_names(NameKind::Client, RECENT)?,
+                    projects: s.recent_names(NameKind::Project, RECENT)?,
+                    activities: s.recent_names(NameKind::Activity, RECENT)?,
+                    combinations: s.recent_projects(RECENT_PROJECTS)?,
+                },
+                last_end: s.last_end()?,
+                history: Arc::new(s.history(from)?),
+            });
         }
-        let (_, recent, last_end) = history.clone().unwrap_or_default();
+        let entries = cache.clone().expect("filled above");
+        let history_complete =
+            current_account.is_none() || self.pulled_from.is_some_and(|p| p <= from);
         Ok(AppState {
             pings: self.pings,
             store_error: self.store_error.clone(),
@@ -1400,12 +1617,17 @@ impl Worker {
             connectivity,
             catch_up: self.catch_up.clone(),
             running: s.running_entry()?,
-            last_end,
+            last_end: entries.last_end,
             failed_entries: match current {
                 Some(account) => s.failed_entries(account)?,
                 None => 0,
             },
-            recent,
+            recent: entries.recent,
+            history_pages: self.history_pages,
+            history: entries.history,
+            history_complete,
+            history_loading: !history_complete
+                && (self.jobs.pull.running || self.jobs.pull_pending.is_some()),
             accounts,
         })
     }

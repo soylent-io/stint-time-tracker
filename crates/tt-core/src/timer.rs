@@ -1,5 +1,5 @@
-//! Start/stop rules shared by the start form, the menu bar and idle handling:
-//! pure validation of start and end times and of what the provider supports.
+//! Start, stop and edit rules shared by the forms, the menu bar and idle
+//! handling: pure validation of times and of what the provider supports.
 
 use std::fmt;
 
@@ -64,7 +64,7 @@ impl StartRequest {
     }
 }
 
-/// Why a start or stop is not allowed.
+/// Why a start, stop or edit is not allowed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimeError {
     /// The start or end is after now.
@@ -83,13 +83,21 @@ pub enum TimeError {
     Required(RequiredField),
     /// The description is longer than the provider allows.
     DescriptionTooLong { max: usize },
+    /// An edit gave a running entry an end (stop it instead).
+    RunningHasNoEnd,
+    /// An edit removed a finished entry's end.
+    EndRequired,
+    /// The provider does not allow editing entries.
+    EditUnsupported { provider: String },
+    /// The provider does not allow deleting entries.
+    DeleteUnsupported { provider: String },
 }
 
 impl fmt::Display for TimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Future => f.write_str("The time cannot be in the future."),
-            Self::EndBeforeStart => f.write_str("The end cannot be before the start."),
+            Self::EndBeforeStart => f.write_str("The end must be after the start."),
             Self::BeforeRunning { .. } => {
                 f.write_str("The start cannot be before the running entry's start.")
             }
@@ -103,6 +111,14 @@ impl fmt::Display for TimeError {
             Self::Required(RequiredField::Description) => f.write_str("A description is required."),
             Self::DescriptionTooLong { max } => {
                 write!(f, "The description can have at most {max} characters.")
+            }
+            Self::RunningHasNoEnd => f.write_str("A running entry has no end; stop it instead."),
+            Self::EndRequired => f.write_str("A finished entry needs an end."),
+            Self::EditUnsupported { provider } => {
+                write!(f, "{provider} does not allow editing entries.")
+            }
+            Self::DeleteUnsupported { provider } => {
+                write!(f, "{provider} does not allow deleting entries.")
             }
         }
     }
@@ -152,29 +168,96 @@ pub fn check_capabilities(
     caps: &Capabilities,
     provider: &str,
 ) -> Result<(), TimeError> {
-    if req.activity.is_some() && !caps.activities {
-        return Err(TimeError::ActivityUnsupported);
-    }
     if !caps.backdated_start && start < now - NOW_TOLERANCE {
         return Err(TimeError::BackdatingUnsupported {
             provider: provider.to_owned(),
         });
     }
+    check_fields(
+        req.project.as_deref(),
+        req.activity.as_deref(),
+        &req.description,
+        caps,
+    )
+}
+
+/// Checks the fields of an entry against what the provider supports and
+/// requires.
+fn check_fields(
+    project: Option<&str>,
+    activity: Option<&str>,
+    description: &str,
+    caps: &Capabilities,
+) -> Result<(), TimeError> {
+    if activity.is_some() && !caps.activities {
+        return Err(TimeError::ActivityUnsupported);
+    }
     for field in &caps.required_fields {
         let missing = match field {
-            RequiredField::Project => req.project.is_none(),
-            RequiredField::Activity => req.activity.is_none(),
-            RequiredField::Description => req.description.trim().is_empty(),
+            RequiredField::Project => project.is_none(),
+            RequiredField::Activity => activity.is_none(),
+            RequiredField::Description => description.trim().is_empty(),
         };
         if missing {
             return Err(TimeError::Required(*field));
         }
     }
     match caps.max_description_len {
-        Some(max) if req.description.chars().count() > max => {
+        Some(max) if description.chars().count() > max => {
             Err(TimeError::DescriptionTooLong { max })
         }
         _ => Ok(()),
+    }
+}
+
+/// Checks an edit: the provider allows editing, no time is in the future,
+/// the end is after the start, a running entry stays running and a finished
+/// one keeps an end, and the fields fit the provider.
+pub fn check_edit(
+    before: &TimeEntry,
+    after: &TimeEntry,
+    now: Timestamp,
+    caps: &Capabilities,
+    provider: &str,
+) -> Result<(), TimeError> {
+    check_editable(caps, provider)?;
+    if after.start > now {
+        return Err(TimeError::Future);
+    }
+    match (before.end, after.end) {
+        (None, Some(_)) => return Err(TimeError::RunningHasNoEnd),
+        (Some(_), None) => return Err(TimeError::EndRequired),
+        (_, Some(end)) if end > now => return Err(TimeError::Future),
+        (_, Some(end)) if end <= after.start => return Err(TimeError::EndBeforeStart),
+        _ => {}
+    }
+    check_fields(
+        after.project.as_deref(),
+        after.activity.as_deref(),
+        &after.description,
+        caps,
+    )
+}
+
+/// Checks that the provider allows editing entries.
+pub fn check_editable(caps: &Capabilities, provider: &str) -> Result<(), TimeError> {
+    if caps.edit {
+        Ok(())
+    } else {
+        Err(TimeError::EditUnsupported {
+            provider: provider.to_owned(),
+        })
+    }
+}
+
+/// Checks that the provider allows deleting entries.
+pub fn check_delete(caps: &Capabilities, provider: &str) -> Result<(), TimeError> {
+    if caps.delete {
+        Ok(())
+    } else {
+        Err(TimeError::DeleteUnsupported {
+            provider: provider.to_owned(),
+        })
     }
 }
 
@@ -191,6 +274,12 @@ pub fn check_start(
 ) -> Result<(), TimeError> {
     validate_start(start, now, running_start, previous_end)?;
     check_capabilities(req, start, now, caps, provider)
+}
+
+/// A duration as `h:mm` (hours unbounded); negative shows `0:00`.
+pub fn format_duration(d: SignedDuration) -> String {
+    let mins = d.as_mins().max(0);
+    format!("{}:{:02}", mins / 60, mins % 60)
 }
 
 /// Elapsed time as `H:MM:SS` (hours unbounded); negative spans show `0:00:00`.
@@ -312,6 +401,70 @@ mod tests {
         assert_eq!(
             check_start(&req, at(11, 0), now, None, None, &no_activities, "J"),
             Err(TimeError::Future)
+        );
+    }
+
+    #[test]
+    fn edit_rules() {
+        let now = at(18, 0);
+        let caps = Capabilities::default();
+        let check =
+            |before: &TimeEntry, after: &TimeEntry| check_edit(before, after, now, &caps, "J");
+        let mut before = TimeEntry::started(at(9, 0));
+        before.end = Some(at(10, 0));
+        let edited = |start, end| TimeEntry {
+            start,
+            end,
+            ..before.clone()
+        };
+        assert_eq!(check(&before, &edited(at(8, 30), Some(at(10, 0)))), Ok(()));
+        assert_eq!(
+            check(&before, &edited(at(10, 0), Some(at(9, 0)))),
+            Err(TimeError::EndBeforeStart)
+        );
+        assert_eq!(
+            check(&before, &edited(at(10, 0), Some(at(10, 0)))),
+            Err(TimeError::EndBeforeStart),
+            "the end must be later"
+        );
+        assert_eq!(
+            check(&before, &edited(at(9, 0), Some(at(18, 1)))),
+            Err(TimeError::Future)
+        );
+        assert_eq!(
+            check(&before, &edited(at(18, 1), None)),
+            Err(TimeError::Future)
+        );
+        assert_eq!(
+            check(&before, &edited(at(9, 0), None)),
+            Err(TimeError::EndRequired)
+        );
+        let running = TimeEntry::started(at(17, 0));
+        let moved = TimeEntry {
+            start: at(16, 45),
+            ..running.clone()
+        };
+        assert_eq!(check(&running, &moved), Ok(()));
+        let ended = TimeEntry {
+            end: Some(at(17, 30)),
+            ..running.clone()
+        };
+        assert_eq!(check(&running, &ended), Err(TimeError::RunningHasNoEnd));
+        let no_edit = Capabilities {
+            edit: false,
+            delete: false,
+            ..Capabilities::default()
+        };
+        assert_eq!(
+            check_edit(&running, &moved, now, &no_edit, "Jibble")
+                .unwrap_err()
+                .to_string(),
+            "Jibble does not allow editing entries."
+        );
+        assert_eq!(check_delete(&caps, "J"), Ok(()));
+        assert_eq!(
+            check_delete(&no_edit, "Jibble").unwrap_err().to_string(),
+            "Jibble does not allow deleting entries."
         );
     }
 

@@ -73,3 +73,15 @@ macOS 26.7 (Intel), release build, no window, a running entry, `top -l 3 -s 30` 
 | Off ("Show time in menu bar" off; tooltip only) | 1/min | 0.0 % |
 
 `sample` shows the per-second cost is AppKit redrawing the status item and its Control Center snapshot after each title change; Stint's own work per tick is a few percent of it. Turning seconds off removes it. Windows and Linux are not measured yet.
+
+## History list (change 7, task 2.6)
+
+macOS 26.7, Intel Core i5-1038NG7, release build, main window open (520×560), measured 12 s after launch with `STINT_BACKGROUND=1` and a throwaway profile. Entries were inserted straight into the database, all within the first 14-day page, so every row is built at once.
+
+| Entries loaded | RSS | Footprint |
+|---|---|---|
+| 0 | 44 MB | 20 MB |
+| 1,000 (the row cap) | 85 MB | 48 MB |
+| 5,000 | 181 MB | 161 MB |
+
+Memory grows by roughly 28 KB per loaded row. At the 1,000-row cap the window stays under the ~100 MB target. 5,000 rows on one page (about 350 entries a day) is far beyond normal use. Scrolling past the cap keeps growing until the user scrolls back to the top, where the oldest pages are dropped. If that turns out to matter, the next step is a virtualized list that builds only the visible rows.
