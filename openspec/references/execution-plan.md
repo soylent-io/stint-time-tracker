@@ -12,13 +12,13 @@ Status legend: ⬜ not started · ⏳ in progress · ✅ done
 | 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 | ↗ |
 | 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 | ↗ |
 | 4 | ⬜ | [add-provider-framework](../changes/add-provider-framework/proposal.md) | Provider trait, accounts, keychain secrets, catalog cache, local store, offline sync queue | 1 |  |
-| 5 | ⬜ | [add-jibble-provider](../changes/add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 |  |
+| 5 | ⬜ | [add-jibble-provider](../changes/add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 || ↗ |
 | 6 | ⬜ | [add-time-tracking](../changes/add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |  |
 | 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |
 | 8 | ⬜ | [add-time-entry-editing](../changes/add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |  |
-| 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 |  |
-| 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 |  |
-| 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Idle/sleep/lock detection, stop or pause, resume on return | 6, 10 |  |
+| 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 || ↗ |
+| 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 || ↗ |
+| 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Idle/sleep/lock detection, stop or pause, resume on return | 6, 10 || ↗ |
 | 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
 | 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 8 |  |
@@ -29,6 +29,10 @@ Status legend: ⬜ not started · ⏳ in progress · ✅ done
 Ported together with the ↗ change that introduces or uses them (common infra):
 - **2 CI:** `.github/workflows/ci.yml`, the Linux-deps composite action, `deny.toml`, `.github/dependabot.yml`, size report.
 - **3 Installers:** packaging scripts and templates, `release.yml`, signing steps, `dot.env` (signing section only) and `scripts/push-secrets.sh` (signing variables only).
+- **5 Jibble provider:** only the test `.env` helper (finds the main clone's `.env` from any worktree, `require_env!` skip for `#[ignore]`d contract tests).
+- **9 Menu bar:** tray adapters (tray-icon/muda, ksni), menu model, menu-bar-only mode on macOS; Stint menu items replaced by sample items.
+- **10 Tray status:** status text/icon rendering and the aligned ticker; time-tracking text replaced by a sample counter.
+- **11 Idle detection:** OS idle sources and sleep/lock events with their tests; actions on time entries are not ported.
 - **13 Auto-update:** updater module, manifest signing in `release.yml`, `scripts/gen-update-key.sh`.
 - Not ported: anything provider-, time-tracking- or Stint-specific.
 
