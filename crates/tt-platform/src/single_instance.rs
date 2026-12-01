@@ -80,7 +80,7 @@ impl InstanceKey {
     /// Per-user key. Linux: `$XDG_RUNTIME_DIR/<app_id>.sock`, else
     /// `<private_dir>/instance.sock`. macOS: always `<private_dir>/instance.sock`
     /// (`$TMPDIR` differs between Finder and login-item launches). Windows: a
-    /// named pipe per user.
+    /// named pipe per user SID (else user name, else private dir).
     pub fn for_app(app_id: &str, private_dir: &Path) -> Self {
         #[cfg(unix)]
         {
@@ -94,10 +94,16 @@ impl InstanceKey {
         }
         #[cfg(windows)]
         {
-            let _ = private_dir;
-            let user = std::env::var("USERNAME").unwrap_or_default();
-            Self {
-                pipe: format!("{app_id}-{user}.sock"),
+            let user = crate::windows::process_user_sid(None)
+                .or_else(|_| std::env::var("USERNAME"))
+                .ok()
+                .filter(|u| !u.is_empty());
+            match user {
+                Some(user) => Self {
+                    pipe: format!("{app_id}-{user}.sock"),
+                },
+                // Never a name shared by all users without one.
+                None => Self::in_profile(app_id, private_dir),
             }
         }
     }
@@ -213,9 +219,12 @@ fn handle_connection(conn: Stream, released: &InstanceHandle, on_request: &dyn F
     }
 }
 
-/// Sends `request` to the running instance. Fails if none is listening.
+/// Sends `request` to the running instance. Fails if none is listening, or with
+/// `PermissionDenied` if the socket belongs to another user.
 pub fn send(key: &InstanceKey, request: Request) -> io::Result<Reply> {
     let mut conn = Stream::connect(key.name()?)?;
+    #[cfg(windows)]
+    check_same_user(&conn)?;
     conn.write_all(format!("{}\n", request.as_str()).as_bytes())?;
     conn.flush()?;
     set_timeout(&conn, REPLY_TIMEOUT);
@@ -240,6 +249,8 @@ pub fn acquire(key: &InstanceKey) -> io::Result<Instance> {
                 return Err(io::Error::other("running instance did not finish quitting"));
             }
             Err(e) if is_absent(&e) => break,
+            // Another user's pipe or socket: retrying cannot help.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(e),
             // Busy (e.g. all pipe instances in use) or transient.
             Err(e) if start.elapsed() > BUSY_PATIENCE => return Err(e),
             Ok(Reply::Quitting) | Err(_) => {}
@@ -247,11 +258,57 @@ pub fn acquire(key: &InstanceKey) -> io::Result<Instance> {
         std::thread::sleep(Duration::from_millis(100));
     }
     // Nobody listens: replace a stale socket file, never a live listener's.
-    let listener = ListenerOptions::new()
-        .name(key.name()?)
-        .try_overwrite(true)
-        .create_sync()?;
+    let options = ListenerOptions::new().name(key.name()?).try_overwrite(true);
+    #[cfg(windows)]
+    let options = match user_only_descriptor() {
+        Ok(sd) => {
+            use interprocess::os::windows::local_socket::ListenerOptionsExt;
+            options.security_descriptor(sd)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "instance pipe keeps the default access list");
+            options
+        }
+    };
+    let listener = options.create_sync()?;
     Ok(Instance::Primary(PrimaryInstance { listener }))
+}
+
+/// Pipe access for this user only (elevated or not) and SYSTEM. The default
+/// list of an elevated instance would shut out the user's normal launches.
+#[cfg(windows)]
+fn user_only_descriptor()
+-> io::Result<interprocess::os::windows::security_descriptor::SecurityDescriptor> {
+    let sid = crate::windows::process_user_sid(None)?;
+    let sddl = widestring::U16CString::from_str(format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)"))
+        .map_err(io::Error::other)?;
+    interprocess::os::windows::security_descriptor::SecurityDescriptor::deserialize(&sddl)
+}
+
+/// Named pipes live in one machine-wide namespace, so another user could create
+/// ours first. Refuse to talk to a pipe whose server runs as someone else.
+#[cfg(windows)]
+fn check_same_user(conn: &Stream) -> io::Result<()> {
+    use crate::windows::{process_session_id, process_user_sid};
+
+    let server = conn
+        .peer_creds()?
+        .pid()
+        .ok_or_else(|| io::Error::other("instance pipe server has no process id"))?;
+    let same = match process_user_sid(Some(server)) {
+        Ok(sid) => sid == process_user_sid(None)?,
+        // An elevated instance's token is unreadable from a normal launch; other
+        // users' processes run in other sessions.
+        Err(_) => process_session_id(server)? == process_session_id(std::process::id())?,
+    };
+    if same {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "instance pipe belongs to another user",
+        ))
+    }
 }
 
 /// No socket, or a socket nobody accepts on (left behind by a crash).
@@ -330,6 +387,12 @@ mod tests {
             None => dir.path().join("instance.sock"),
         };
         assert_eq!(key.path, expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn user_only_descriptor_parses() {
+        user_only_descriptor().unwrap();
     }
 
     #[test]
