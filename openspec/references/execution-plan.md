@@ -32,7 +32,7 @@ Each lane session implements its changes in order, commits each finished change 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.
 
 Ported together with the ↗ change that introduces or uses them (common infra):
-- **2 CI:** `.github/workflows/ci.yml`, the Linux-deps composite action, `deny.toml`, `.github/dependabot.yml`, size report.
+- **2 CI:** `.github/workflows/ci.yml`, the Linux-deps composite action, `deny.toml`, `.github/dependabot.yml`, nextest config, size report, `docs/ci.md`, and the dev environment setup in README "Prerequisites" (rustup, `~/.cargo/bin` first in PATH, cargo-nextest/cargo-deny, optional actionlint/ShellCheck, cross-OS `rustup target add` for clippy).
 - **3 Installers:** packaging scripts and templates, `release.yml`, signing steps, `dot.env` (signing section only) and `scripts/push-secrets.sh` (signing variables only).
 - **5 Jibble provider:** only the test `.env` helper (finds the main clone's `.env` from any worktree, `require_env!` skip for `#[ignore]`d contract tests).
 - **9 Menu bar:** tray adapters (tray-icon/muda, ksni), menu model, menu-bar-only mode on macOS; Stint menu items replaced by sample items.
