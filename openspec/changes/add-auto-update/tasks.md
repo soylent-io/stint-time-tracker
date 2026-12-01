@@ -2,7 +2,7 @@
 
 ## 1. Signing keys and manifest
 
-- [ ] 1.1 Generate the Ed25519 update key pair, store secret + password as release secrets, embed the public key in `tt-app` via `build.rs`/const; verify the build fails with a clear error when the public key file is missing; unit-test that the embedded public key parses and verifies a fixture signature
+- [ ] 1.1 Generate the update key pair with `scripts/gen-update-key.sh` (secret outside the repo, uploaded as `UPDATE_SIGNING_KEY`/`UPDATE_SIGNING_KEY_PASSWORD`; public key in `packaging/update-signing.pub`) and embed the public key in `tt-app` via `build.rs`; verify the build fails with a clear error when the public key file is missing; unit-test that the embedded public key parses and verifies a fixture signature
 - [ ] 1.2 Extend `release.yml` to sign each artifact with minisign and generate + sign `latest.json`, uploading both to the draft release; verify on a fork tag that `minisign -V` succeeds for every artifact and the manifest
 - [ ] 1.3 Document key storage, backup and rotation in `docs/release.md`; verify the rotation steps against a test key pair
 
@@ -23,7 +23,7 @@
 
 ## 5. Platform install
 
-- [ ] 5.1 macOS: mount dmg, verify Team ID match when signed, atomic bundle swap, relaunch, fallback to opening the dmg when not writable; verify manual update from a v0.1.0 to v0.1.1 test release in `~/Applications` and `/Applications` as non-admin; unit-test the install plan (paths, swap order, relaunch command, not-writable fallback) as a pure function over a fake filesystem
+- [ ] 5.1 macOS: mount dmg, verify Team ID match when signed, atomic bundle swap, relaunch, fallback to opening the dmg when not writable; verify manual update from a v26.11.0 to v26.11.1 test release in `~/Applications` and `/Applications` as non-admin; unit-test the install plan (paths, swap order, relaunch command, not-writable fallback) as a pure function over a fake filesystem
 - [ ] 5.2 Windows: launch `msiexec /i ... /passive /norestart` detached and quit; add MSI relaunch action in `packaging/windows/main.wxs`; verify manual update between two test releases in a VM without admin rights; unit-test the generated `msiexec` command line and the quit-after-launch sequence with a fake process launcher
 - [ ] 5.3 Linux: notification with "Open release page" via `open`/`xdg-open`; verify manually on Ubuntu (deb) and Fedora (rpm); unit-test that Linux installs produce a notification with the release-page URL and never download
 - [ ] 5.4 Verify end to end that a running timer started before the update is still running with the same start time after restart, on macOS and Windows; unit-test that the running entry survives a store close/reopen with identical start time

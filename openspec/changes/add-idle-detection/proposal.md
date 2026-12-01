@@ -7,8 +7,8 @@ Timers left running during lunch, meetings away from the desk or overnight produ
 ## What Changes
 
 - Detect user idle time on macOS, Windows, Linux (X11 and Wayland) using the sources in `openspec/references/architecture.md` — Platform matrix.
-- Sleep and screen lock can each count as idle starting at that moment; two settings, both on by default.
-- Settings: idle detection on/off (default on), threshold (default 5 min), action `ask` (default), `notify`, `pause` or `stop`; "Sleep counts as idle" and "Screen lock counts as idle" (default on).
+- Sleep and screen lock start idle at that moment unless their action is `none`.
+- Settings: threshold (default 5 min) and a separate action per trigger (inactivity, sleep, screen lock): `ask` (default), `notify`, `pause`, `stop` or `none`.
 - `stop`: end the running entry at idle start. `pause`: end it at idle start and, on return, start a new entry with the same client, project, activity and description. `ask`: end it at idle start like `pause`, and on return prompt resume / keep the idle time / assign it to another task (e.g. a meeting away from the desk) / stay stopped, so an unanswered prompt never leaves a timer running overnight. `notify`: one notification, entry unchanged.
 - When no idle source works (e.g. a Wayland compositor without `ext-idle-notify-v1` and no D-Bus fallback), Settings shows idle detection as unavailable.
 

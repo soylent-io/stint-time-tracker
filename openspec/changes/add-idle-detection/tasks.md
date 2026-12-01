@@ -2,10 +2,10 @@
 
 ## 1. Core state machine
 
-- [ ] 1.1 Add idle settings (enabled, threshold 1–120 min, action default `pause`, sleep counts as idle, screen lock counts as idle) to core settings and the settings view; verify defaults and persistence with a settings unit test
+- [ ] 1.1 Add idle settings (threshold 1–120 min; per-trigger action for inactivity, sleep and screen lock, each `ask` default / `notify` / `pause` / `stop` / `none`) to core settings and the settings view; verify defaults and persistence with a settings unit test
 - [ ] 1.2 Implement the idle state machine (`Active`, `Idle`, `AwaitingDecision`) with `ask` (end at idle start, prompt on return: resume / keep idle time / assign / stay stopped), `notify`, `pause`, `stop` actions on top of existing stop/start commands; verify with unit tests covering every scenario in `specs/idle-detection/spec.md` using a fake clock and in-memory provider
-- [ ] 1.3 Persist last tick / last sleep timestamp and detect missed sleep gaps on wake (only when sleep counts as idle); verify with unit tests that simulate a 45-minute wall-clock gap with the setting on and off
-- [ ] 1.4 When sleep or lock does not count as idle, suspend input-idle measurement until wake/unlock and restart it from then; verify with fake-clock unit tests for the lock-not-counted, sleep-not-counted and inactive-after-unlock scenarios
+- [ ] 1.3 Persist last tick / last sleep timestamp and detect missed sleep gaps on wake (only when the sleep action is not `none`); verify with unit tests that simulate a 45-minute wall-clock gap with the setting on and off
+- [ ] 1.4 When the sleep or lock action is `none`, suspend input-idle measurement until wake/unlock and restart it from then; verify with fake-clock unit tests for the lock-not-counted, sleep-not-counted and inactive-after-unlock scenarios
 
 ## 2. Platform idle sources
 

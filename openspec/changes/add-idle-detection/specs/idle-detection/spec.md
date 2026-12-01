@@ -7,14 +7,18 @@ Detects when the user is away from the computer (no input, sleep, screen lock) a
 ## ADDED Requirements
 
 ### Requirement: Idle detection settings
-Settings SHALL offer: idle detection on/off (default on), idle threshold in minutes (default 5, range 1–120), action `ask` (default), `notify`, `pause` or `stop`, "Sleep counts as idle" (default on) and "Screen lock counts as idle" (default on).
+Settings SHALL offer an idle threshold in minutes (default 5, range 1–120) and a separate action for each trigger: inactivity, sleep and screen lock. Each action SHALL be one of `ask` (default), `notify`, `pause`, `stop` or `none`.
 
 #### Scenario: Defaults
 - **WHEN** the app starts for the first time
-- **THEN** idle detection is on, the threshold is 5 minutes, the action is `ask`, and sleep and screen lock both count as idle
+- **THEN** the threshold is 5 minutes and the inactivity, sleep and screen lock actions are all `ask`
 
-#### Scenario: Turned off
-- **WHEN** idle detection is off and the user is inactive for an hour with an entry running
+#### Scenario: Different actions per trigger
+- **WHEN** inactivity is `pause`, sleep is `stop` and screen lock is `notify`, and the computer sleeps while an entry runs
+- **THEN** the entry ends at the sleep time and nothing starts on wake
+
+#### Scenario: All none
+- **WHEN** all three actions are `none` and the user is inactive for an hour with an entry running
 - **THEN** the entry keeps running unchanged
 
 ### Requirement: Idle start time
@@ -24,41 +28,41 @@ When no keyboard or pointer input occurs for at least the threshold while an ent
 - **WHEN** the last input was at 10:12, the threshold is 5 minutes and the app detects idle at 10:17:20
 - **THEN** the idle period starts at 10:12
 
-### Requirement: Sleep and lock count as idle when enabled
-When "Sleep counts as idle" is on and the computer sleeps, or "Screen lock counts as idle" is on and the screen locks, while an entry runs, the app SHALL treat the user as idle from that moment, regardless of the threshold.
+### Requirement: Sleep and lock start idle at once
+When the sleep action is not `none` and the computer sleeps, or the screen lock action is not `none` and the screen locks, while an entry runs, the app SHALL treat the user as idle from that moment, regardless of the threshold, and apply that trigger's action.
 
 #### Scenario: Lid closed
-- **WHEN** an entry runs and the computer sleeps at 12:30 and wakes at 13:15
-- **THEN** the app handles an idle period from 12:30 to 13:15
+- **WHEN** the sleep action is `ask`, an entry runs, and the computer sleeps at 12:30 and wakes at 13:15
+- **THEN** the app handles an idle period from 12:30 to 13:15 with the `ask` action
 
 #### Scenario: Missed sleep notification
-- **WHEN** "Sleep counts as idle" is on, the app did not receive a sleep notification, and on wake it finds that the last tick was at 12:30 and the gap exceeds the threshold
+- **WHEN** the sleep action is not `none`, the app did not receive a sleep notification, and on wake it finds that the last tick was at 12:30 and the gap exceeds the threshold
 - **THEN** the idle period starts at 12:30
 
-### Requirement: Sleep or lock excluded from idle when disabled
-When "Sleep counts as idle" is off, time asleep SHALL count as tracked time. When "Screen lock counts as idle" is off, time while locked SHALL count as tracked time. In both cases, input inactivity SHALL be measured again from wake or unlock.
+### Requirement: Action none
+A trigger with action `none` SHALL be ignored. For sleep or screen lock, that time SHALL count as tracked time and input inactivity SHALL be measured again from wake or unlock.
 
 #### Scenario: Lock not counted
-- **WHEN** "Screen lock counts as idle" is off, an entry runs, the screen is locked from 14:00 to 14:40 and the user types at 14:41
+- **WHEN** the screen lock action is `none`, an entry runs, the screen is locked from 14:00 to 14:40 and the user types at 14:41
 - **THEN** no idle period is recorded and the entry keeps running
 
 #### Scenario: Sleep not counted
-- **WHEN** "Sleep counts as idle" is off, an entry runs, the computer sleeps from 12:30 to 13:15 and the user uses it right after wake
+- **WHEN** the sleep action is `none`, an entry runs, the computer sleeps from 12:30 to 13:15 and the user uses it right after wake
 - **THEN** no idle period is recorded and the entry keeps running
 
 #### Scenario: Inactive after unlock
-- **WHEN** "Screen lock counts as idle" is off, the threshold is 5 minutes, the screen unlocks at 14:40 and there is no input afterwards
-- **THEN** an idle period starting at 14:40 is detected after 5 minutes
+- **WHEN** the screen lock action is `none`, the inactivity action is `ask`, the threshold is 5 minutes, the screen unlocks at 14:40 and there is no input afterwards
+- **THEN** an inactivity idle period starting at 14:40 is detected after 5 minutes and handled with `ask`
 
 ### Requirement: Stop action
-With action `stop`, when idle is detected the running entry SHALL end at the idle start time and no new entry SHALL start on return.
+With action `stop` for the trigger, when idle is detected the running entry SHALL end at the idle start time and no new entry SHALL start on return.
 
 #### Scenario: Stop on idle
 - **WHEN** action is `stop` and the user is idle from 10:12
 - **THEN** the running entry ends at 10:12 and nothing is running
 
 ### Requirement: Pause action
-With action `pause`, when idle is detected the running entry SHALL end at the idle start time; when input resumes, a new entry SHALL start at the resume time with the same account, client, project, activity and description.
+With action `pause` for the trigger, when idle is detected the running entry SHALL end at the idle start time; when input resumes, a new entry SHALL start at the resume time with the same account, client, project, activity and description.
 
 #### Scenario: Pause and resume
 - **WHEN** action is `pause`, the user is idle from 10:12 and returns at 10:59
@@ -69,7 +73,7 @@ With action `pause`, when idle is detected the running entry SHALL end at the id
 - **THEN** the tray status shows the paused state
 
 ### Requirement: Ask action
-With action `ask`, when idle is detected the running entry SHALL end at the idle start time, as with `pause`. When input resumes, the app SHALL show a prompt with the idle period and four choices: resume; keep the idle time; assign the idle time to another task; stay stopped. Until the user answers, the entry SHALL stay ended.
+With action `ask` for the trigger, when idle is detected the running entry SHALL end at the idle start time, as with `pause`. When input resumes, the app SHALL show a prompt with the idle period and four choices: resume; keep the idle time; assign the idle time to another task; stay stopped. Until the user answers, the entry SHALL stay ended.
 
 #### Scenario: Resume
 - **WHEN** the idle period was 10:12–10:59 and the user chooses resume at 11:00
@@ -96,7 +100,7 @@ With action `ask`, when idle is detected the running entry SHALL end at the idle
 - **THEN** the entry ended at 18:05 overnight and the prompt is shown on return
 
 ### Requirement: Notify action
-With action `notify`, when idle is detected the app SHALL show one notification stating the idle start time and that tracking continues, and SHALL NOT change the running entry. It SHALL notify at most once per idle period.
+With action `notify` for the trigger, when idle is detected the app SHALL show one notification stating the idle start time and that tracking continues, and SHALL NOT change the running entry. It SHALL notify at most once per idle period.
 
 #### Scenario: Notify only
 - **WHEN** action is `notify` and the user is idle from 10:12
@@ -114,4 +118,4 @@ Idle detection SHALL work on macOS, Windows, Linux X11 and Linux Wayland composi
 
 #### Scenario: Unsupported compositor
 - **WHEN** the app runs on a Wayland compositor without `ext-idle-notify-v1` and no D-Bus idle interface
-- **THEN** Settings shows "Idle detection unavailable" with the reason, and screen lock still triggers the idle action when "Screen lock counts as idle" is on
+- **THEN** Settings shows "Idle detection unavailable" with the reason, and screen lock still triggers its action unless it is `none`

@@ -31,7 +31,7 @@ Releases are draft GitHub Releases with per-platform artifacts and `SHA256SUMS` 
 `cargo-packager-updater` handles manifest + signature + install, but expects cargo-packager's formats and manifest conventions and pulls more dependencies. Our formats come from different tools (add-installers) and install steps are short, so an in-house module (~500 lines) with `minisign-verify` (verification only, no key handling) keeps control and size. Revisit if install logic grows.
 
 ### Keys
-Ed25519 key pair generated with `minisign`/`rsign2`. Public key embedded in `tt-app` at build time; secret key and password stored as release secrets (`UPDATE_SIGNING_KEY`, `UPDATE_SIGNING_KEY_PASSWORD`). Key rotation = ship a release containing the new public key signed with the old key.
+Ed25519 key pair generated with `scripts/gen-update-key.sh` (minisign; secret kept outside the repo, public key in `packaging/update-signing.pub`). Public key embedded in `tt-app` at build time; secret key and password stored as release secrets (`UPDATE_SIGNING_KEY`, `UPDATE_SIGNING_KEY_PASSWORD`). Key rotation = ship a release containing the new public key signed with the old key.
 
 ### Check schedule
 On startup (after a 30 s delay so launch stays fast), then every 24 h via an `iced::time::every` subscription driving a `Task::perform` check; manual check bypasses the "skip version" setting. Network errors are logged and retried at the next interval; manual check reports the error to the user. Versions compared with `semver`; pre-releases ignored.

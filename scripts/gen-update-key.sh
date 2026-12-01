@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Generate the minisign key pair that signs Stint updates (see openspec/changes/add-auto-update).
+#
+#   scripts/gen-update-key.sh [--no-upload] [--key-dir DIR]
+#
+# - Secret key stays outside the repo (default ~/.config/stint-dev/update-key); back it up in a
+#   password manager. Losing it means published apps can no longer verify updates.
+# - Public key is written to packaging/update-signing.pub (committed; embedded in the app).
+# - Unless --no-upload: uploads the secret key and its password as GitHub Actions secrets
+#   UPDATE_SIGNING_KEY and UPDATE_SIGNING_KEY_PASSWORD (gh prompts for the password; nothing is printed).
+# Requires: minisign (brew install minisign / port install minisign), gh (authenticated).
+set -euo pipefail
+
+REPO="soylent-io/stint"
+KEY_DIR="${HOME}/.config/stint-dev/update-key"
+UPLOAD=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-upload) UPLOAD=0; shift ;;
+    --key-dir) KEY_DIR="$2"; shift 2 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+SECRET="${KEY_DIR}/stint-update.key"
+PUBLIC="${KEY_DIR}/stint-update.pub"
+REPO_PUBLIC="${ROOT}/packaging/update-signing.pub"
+
+command -v minisign >/dev/null || { echo "minisign not found (brew install minisign / port install minisign)" >&2; exit 1; }
+[[ $UPLOAD -eq 0 ]] || command -v gh >/dev/null || { echo "gh not found; install it or pass --no-upload" >&2; exit 1; }
+
+if [[ -e "$SECRET" ]]; then
+  echo "A key already exists at $SECRET; refusing to overwrite. Rotating keys needs a release signed with the old key first." >&2
+  exit 1
+fi
+
+mkdir -p "$KEY_DIR"
+chmod 700 "$KEY_DIR"
+echo "Generating key pair in $KEY_DIR (minisign asks for a password twice)."
+minisign -G -p "$PUBLIC" -s "$SECRET"
+chmod 600 "$SECRET"
+
+mkdir -p "$(dirname "$REPO_PUBLIC")"
+cp "$PUBLIC" "$REPO_PUBLIC"
+echo "Public key written to ${REPO_PUBLIC#"$ROOT"/} (commit it)."
+
+if [[ $UPLOAD -eq 1 ]]; then
+  gh secret set UPDATE_SIGNING_KEY --repo "$REPO" < "$SECRET"
+  echo "Enter the same key password for UPDATE_SIGNING_KEY_PASSWORD:"
+  gh secret set UPDATE_SIGNING_KEY_PASSWORD --repo "$REPO"
+  echo "Uploaded UPDATE_SIGNING_KEY and UPDATE_SIGNING_KEY_PASSWORD to $REPO."
+fi
+
+echo "Back up $SECRET and its password in your password manager."

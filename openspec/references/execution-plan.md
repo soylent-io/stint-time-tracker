@@ -4,7 +4,7 @@ Ordered list of OpenSpec changes. Implement top to bottom; a change starts only 
 
 Status legend: ⬜ not started · ⏳ in progress · ✅ done
 
-**Current target: M3.** Implement changes 1–13; changes 14 and 15 (M4) wait until the maintainer moves the target.
+**Current target: change 1.** Stop after `add-app-foundation` is merged; later changes wait until the maintainer moves the target (planned next: M3, changes 1–13).
 
 | # | Status | Change | Covers | Depends on |
 |---|---|---|---|---|
