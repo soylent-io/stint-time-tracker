@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Stint - Time Tracking
+GenericName=Time Tracker
+Comment=Track working time from your desktop
+Exec=stint
+Icon=io.soylent.stint
+Terminal=false
+Categories=Office;ProjectManagement;
+Keywords=time;tracking;timer;timesheet;jibble;clockify;

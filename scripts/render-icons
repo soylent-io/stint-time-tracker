@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Render packaging/icons/stint.svg into the platform icon files (committed):
+#   packaging/icons/stint.icns                        macOS (needs iconutil, macOS only)
+#   packaging/icons/stint.ico                         Windows (16-256 px, PNG entries)
+#   packaging/icons/hicolor/<n>x<n>/apps/<app id>.png      Linux, n = 16..512
+#
+#   scripts/render-icons
+#
+# Requires: rsvg-convert (librsvg: brew install librsvg / port install librsvg), python3.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source-path=SCRIPTDIR source=lib/package.sh
+. "$(dirname "$0")/lib/package.sh"
+ICONS="$ROOT/packaging/icons"
+SVG="$ICONS/stint.svg"
+HICOLOR_SIZES=(16 24 32 48 64 128 256 512)
+command -v rsvg-convert >/dev/null || { echo "rsvg-convert not found (install librsvg)" >&2; exit 1; }
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+for n in "${HICOLOR_SIZES[@]}" 1024; do # 1024: @2x of the 512 icns entry
+  rsvg-convert -w "$n" -h "$n" "$SVG" -o "$tmp/$n.png"
+done
+
+# Linux hicolor theme.
+rm -rf "$ICONS/hicolor"
+for n in "${HICOLOR_SIZES[@]}"; do
+  mkdir -p "$ICONS/hicolor/${n}x${n}/apps"
+  cp "$tmp/$n.png" "$ICONS/hicolor/${n}x${n}/apps/$APP_ID.png"
+done
+
+# Windows .ico with PNG-compressed entries (supported since Vista).
+"$PYTHON" - "$ICONS/stint.ico" "$tmp" <<'PY'
+import struct, sys
+out, tmp = sys.argv[1], sys.argv[2]
+sizes = [16, 24, 32, 48, 64, 256]
+data = [open(f"{tmp}/{n}.png", "rb").read() for n in sizes]
+header = struct.pack("<HHH", 0, 1, len(sizes))
+offset = 6 + 16 * len(sizes)
+entries = b""
+for n, d in zip(sizes, data):
+    dim = 0 if n == 256 else n  # 0 means 256
+    entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(d), offset)
+    offset += len(d)
+with open(out, "wb") as f:
+    f.write(header + entries + b"".join(data))
+PY
+
+# macOS .icns.
+if command -v iconutil >/dev/null; then
+  set_dir="$tmp/stint.iconset"
+  mkdir "$set_dir"
+  for n in 16 32 128 256 512; do
+    cp "$tmp/$n.png" "$set_dir/icon_${n}x${n}.png"
+    cp "$tmp/$((n * 2)).png" "$set_dir/icon_${n}x${n}@2x.png"
+  done
+  iconutil -c icns "$set_dir" -o "$ICONS/stint.icns"
+else
+  echo "iconutil not found (macOS only): kept the existing stint.icns" >&2
+fi
+echo "Icons written to $ICONS"

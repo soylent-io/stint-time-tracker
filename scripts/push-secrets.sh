@@ -29,30 +29,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$ENV_FILE" ]]; then
-  common="$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)"
-  ENV_FILE="$(dirname "$common")/.env"
-fi
+# shellcheck source-path=SCRIPTDIR source=lib/dotenv.sh
+. "$(dirname "$0")/lib/dotenv.sh"
+[[ -n "$ENV_FILE" ]] || ENV_FILE="$(dotenv_main_file "$(dirname "$0")")"
 [[ -f "$ENV_FILE" ]] || { echo "No .env at $ENV_FILE (cp dot.env .env and fill it in)" >&2; exit 1; }
 [[ $DRY_RUN -eq 1 ]] || command -v gh >/dev/null || { echo "gh not found" >&2; exit 1; }
 
-# Parse KEY=VALUE lines without executing the file.
-value_of() {
-  local name="$1" line val=""
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
-    if [[ "$line" =~ ^[[:space:]]*${name}=(.*)$ ]]; then
-      val="${BASH_REMATCH[1]}"
-      val="${val%$'\r'}"
-      if [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]]; then val="${BASH_REMATCH[1]}"; fi
-    fi
-  done < "$ENV_FILE"
-  printf '%s' "$val"
-}
-
 count=0
 for name in "${NAMES[@]}"; do
-  val="$(value_of "$name")"
+  val="$(dotenv_value "$ENV_FILE" "$name")"
   [[ -n "$val" ]] || continue
   if [[ $DRY_RUN -eq 1 ]]; then
     echo "would set $name"

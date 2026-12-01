@@ -4091,6 +4091,7 @@ dependencies = [
  "open",
  "tempfile",
  "tokio",
+ "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

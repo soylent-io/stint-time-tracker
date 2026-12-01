@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.soylent.stint</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Stint - Time Tracking</name>
+  <summary>Track working time from your desktop</summary>
+  <description>
+    <p>
+      Stint is a small native time tracker. Start and stop timers, edit past entries
+      and sync them to Jibble or Clockify, from a window or the system tray.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.soylent.stint.desktop</launchable>
+  <url type="homepage">https://github.com/soylent-io/stint-time-tracker</url>
+  <url type="bugtracker">https://github.com/soylent-io/stint-time-tracker/issues</url>
+  <developer id="io.soylent">
+    <name>soylent.io</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>stint</binary>
+  </provides>
+</component>

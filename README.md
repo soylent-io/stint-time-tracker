@@ -28,6 +28,10 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux, built
 
 More backends can be added behind a common provider interface.
 
+## Install
+
+`.dmg` (macOS), `.msi` (Windows), `.deb` and `.rpm` (Linux) from the Releases page: see [`docs/install.md`](docs/install.md). Making a release: [`docs/release.md`](docs/release.md).
+
 ## Development
 
 Planning lives in `openspec/` (architecture: `openspec/references/architecture.md`, order of work: `openspec/references/execution-plan.md`).
@@ -75,8 +79,10 @@ System packages per OS:
 - **macOS** 12+: Xcode Command Line Tools (`xcode-select --install`).
 - **Windows** 10/11: Visual Studio Build Tools with the "Desktop development with C++" workload.
 - **Linux**: a C toolchain and `pkg-config`. Windowing libraries are loaded at runtime, so install the runtime packages too:
-  - Debian/Ubuntu: `sudo apt install build-essential pkg-config libxkbcommon0 libwayland-client0 libx11-6 libxcursor1 libxrandr2 libxi6 libxcb1`
-  - Fedora: `sudo dnf install gcc pkgconf-pkg-config libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb`
+  - Debian/Ubuntu: `sudo apt install build-essential pkg-config libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libx11-6 libxcursor1 libxrandr2 libxi6 libxcb1`
+  - Fedora: `sudo dnf install gcc pkgconf-pkg-config libxkbcommon libxkbcommon-x11 libwayland-client libX11 libXcursor libXrandr libXi libxcb`
+
+  The same runtime libraries are the package dependencies in `crates/tt-app/Cargo.toml`.
 
 ### Build and run
 
