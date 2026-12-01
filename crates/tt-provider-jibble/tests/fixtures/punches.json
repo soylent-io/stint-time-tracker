@@ -1,0 +1,6 @@
+{"@odata.count": 4, "value": [
+  {"id": "in-a", "type": "In", "time": "2026-11-02T08:00:00Z", "localTime": "2026-11-02T09:00:00+01:00", "belongsToDate": "2026-11-02", "personId": "00000000-0000-4000-8000-000000000001", "projectId": "p-1", "activityId": "a-1", "note": "A", "status": "Active"},
+  {"id": "in-b", "type": "In", "time": "2026-11-02T09:30:00Z", "localTime": "2026-11-02T10:30:00+01:00", "belongsToDate": "2026-11-02", "personId": "00000000-0000-4000-8000-000000000001", "projectId": "p-2", "activityId": null, "note": "B", "status": "Active"},
+  {"id": "out-b", "type": "Out", "time": "2026-11-02T11:00:00Z", "localTime": "2026-11-02T12:00:00+01:00", "belongsToDate": "2026-11-02", "personId": "00000000-0000-4000-8000-000000000001", "projectId": null, "activityId": null, "note": null, "status": "Active"},
+  {"id": "in-gone", "type": "In", "time": "2026-11-02T13:00:00Z", "localTime": "2026-11-02T14:00:00+01:00", "belongsToDate": "2026-11-02", "personId": "00000000-0000-4000-8000-000000000001", "projectId": "p-1", "activityId": null, "note": "deleted", "status": "Archived"}
+]}

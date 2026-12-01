@@ -17,10 +17,11 @@ Each lane session implements its changes in order, commits each finished change 
 | 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size report on macOS/Windows/Linux | 1 | ↗ |
 | 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 | ↗ |
 | 4 | ✅ | [add-provider-framework](../changes/archive/2026-12-01-add-provider-framework/proposal.md) | Provider trait, accounts, onboarding, keychain secrets, local store, per-provider sync, offline queue, connection status | 1 |  |
-| 5 | ⬜ | [add-jibble-provider](../changes/add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 || ↗ |
+| 5 | ✅ | [add-jibble-provider](../changes/archive/2026-12-01-add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 || ↗ |
 | 6 | ⬜ | [add-time-tracking](../changes/add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |  |
 | 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |
 | 8 | ⬜ | [add-time-entry-editing](../changes/add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |  |
+| 16 | ⬜ | [verify-jibble-api](../changes/verify-jibble-api/proposal.md) | Live check of the Jibble API assumptions (spike, recorded fixtures, contract run, manual checks); enables hour entries and editor-based foreign changes if confirmed | 5 |  |
 | 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 || ↗ |
 | 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 || ↗ |
 | 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 || ↗ |

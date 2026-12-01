@@ -33,6 +33,8 @@ pub struct FakeState {
     pub foreign: Vec<String>,
     pub capabilities: Capabilities,
     pub impact: Vec<EntryChange>,
+    /// Every sync mode runs locally until stop (like Jibble hour entries).
+    pub runs_locally: bool,
     /// When set, `create` waits for this to be notified (an in-flight call).
     pub hold_create: Option<Arc<tokio::sync::Notify>>,
 }
@@ -215,6 +217,10 @@ impl Provider for FakeProvider {
 
     fn edit_impact(&self, _: &TimeEntry, _: &TimeEntry, _: &[TimeEntry]) -> Vec<EntryChange> {
         self.state.lock().unwrap().impact.clone()
+    }
+
+    fn runs_locally(&self, _mode: crate::model::SyncMode) -> bool {
+        self.state.lock().unwrap().runs_locally
     }
 
     fn is_foreign_change(&self, remote: &RemoteEntry) -> bool {

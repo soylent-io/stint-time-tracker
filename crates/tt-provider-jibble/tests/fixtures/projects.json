@@ -1,0 +1,4 @@
+{"value": [
+  {"id": "p-1", "name": "Website", "status": "Active", "client": {"id": "c-1", "name": "Acme"}},
+  {"id": "p-2", "name": "Internal", "status": "Active", "client": null}
+]}

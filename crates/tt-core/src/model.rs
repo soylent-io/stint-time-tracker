@@ -232,6 +232,11 @@ pub struct SyncTarget {
     pub project_id: Option<String>,
     pub activity_id: Option<String>,
     pub state: SyncState,
+    /// Set by the sync engine while sending one queued operation: the same on
+    /// every retry of that operation, different for any other. Providers derive
+    /// idempotent ids from it (e.g. Jibble punch ids). Not stored.
+    #[serde(skip)]
+    pub request_key: String,
 }
 
 impl SyncTarget {
@@ -244,6 +249,7 @@ impl SyncTarget {
             project_id: None,
             activity_id: None,
             state: SyncState::Pending,
+            request_key: String::new(),
         }
     }
 }

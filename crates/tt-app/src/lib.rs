@@ -139,9 +139,17 @@ pub fn run() -> ExitCode {
     status
 }
 
-/// Online providers offered for accounts.
-fn providers() -> ProviderRegistry {
-    ProviderRegistry::new()
+/// Online providers offered for accounts. `JIBBLE_ENV=test` (development)
+/// points Jibble at its test environment.
+pub fn providers() -> ProviderRegistry {
+    let jibble_hosts =
+        tt_provider_jibble::Hosts::for_env(&std::env::var("JIBBLE_ENV").unwrap_or_default());
+    ProviderRegistry::new().with(tt_provider_jibble::KIND, move |credentials| {
+        Arc::new(tt_provider_jibble::Jibble::new(
+            jibble_hosts.clone(),
+            &credentials,
+        ))
+    })
 }
 
 /// Makes the OS login item (named by the app id) match the setting. Blocking.

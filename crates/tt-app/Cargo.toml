@@ -19,6 +19,7 @@ wgpu = ["iced/wgpu"]
 [dependencies]
 tt-core.workspace = true
 tt-platform.workspace = true
+tt-provider-jibble.workspace = true
 chrono.workspace = true
 dark-light.workspace = true
 futures.workspace = true

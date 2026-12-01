@@ -1,0 +1,4 @@
+{"@odata.count": 2, "value": [
+  {"id": "pp-1", "startDate": "2026-10-26", "endDate": "2026-11-02", "status": "Approved", "locked": true, "personId": "00000000-0000-4000-8000-000000000001"},
+  {"id": "pp-2", "startDate": "2026-11-03", "endDate": "2026-11-09", "status": "Open", "locked": false, "personId": "00000000-0000-4000-8000-000000000001"}
+]}

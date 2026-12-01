@@ -1,0 +1,9 @@
+{"@odata.context": "https://workspace.test.jibble.io/v1/$metadata#Organizations", "value": [{
+  "name": "Example Org", "status": "Active", "id": "00000000-0000-4000-8000-0000000000a1",
+  "ICultureSettings/TimeZone": "Europe/Berlin", "ICalculationSettings/TimeSheetTimeZone": "Europe/Berlin",
+  "ITimeTrackingSettings/AllowedDevices@odata.type": "#Collection(String)", "ITimeTrackingSettings/AllowedDevices": ["Mobile", "Web"],
+  "ITimeTrackingSettings/IsOfflineAllowed": true, "ITimeTrackingSettings/IsSelfieRequired": true,
+  "ITimeTrackingSettings/IsActivityRequired": false, "ITimeTrackingSettings/IsLocationRequired": false,
+  "ITimeTrackingSettings/VerificationMethod": "None", "ITimeTrackingSettings/IsAreaRestrictionEnabled": false,
+  "ITimeTrackingSettings/IsEditTimeEntriesAllowed": true
+}]}

@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 
 use super::backoff;
 use crate::clock::Clock;
-use crate::model::{AccountId, RemoteRef, SyncState, TimeEntry};
+use crate::model::{AccountId, RemoteRef, SyncState, SyncTarget, TimeEntry};
 use crate::provider::{ErrorClass, Provider, ProviderError};
 use crate::store::{Op, QueueHead, QueueItem, Store, StoreError};
 
@@ -60,6 +60,8 @@ fn next_retry(queue: &[QueueHead], now: DateTime<Utc>) -> Option<DateTime<Utc>> 
 
 enum Call {
     Ref(RemoteRef),
+    /// Nothing sent: the entry runs locally for now (stays pending).
+    Local,
     /// Deleted at the provider, or nothing to send there.
     Gone,
 }
@@ -72,9 +74,19 @@ async fn send(
     let Some(target) = entry.target(item.account_id) else {
         return Ok(Call::Gone);
     };
+    // Stable across retries of this queued operation, different for any other
+    // (the entry id keeps it unique even when queue ids restart in a new database).
+    let target = &SyncTarget {
+        request_key: format!("{}:{}", entry.id, item.id),
+        ..target.clone()
+    };
     let has_remote = target.remote.is_some();
     let before = item.before.as_ref().unwrap_or(entry);
+    let local_run = provider.runs_locally(target.sync_mode);
     Ok(match (item.op, has_remote) {
+        // Nothing to send until the entry stops (the stop creates it).
+        (Op::Start, _) if local_run => Call::Local,
+        (Op::Create, _) | (Op::Update, false) if local_run && entry.is_running() => Call::Local,
         (Op::Start, _) => Call::Ref(provider.start(entry, target).await?),
         (Op::Create, _) => Call::Ref(provider.create(entry, target).await?),
         // A change to an entry the provider does not have yet creates it.
@@ -82,8 +94,8 @@ async fn send(
             Op::Start => provider.start(entry, target).await?,
             _ => provider.create(entry, target).await?,
         }),
-        // Without a remote yet (e.g. hour entry mode keeps running entries
-        // local), the provider decides what a stop means.
+        // Without a remote yet (an entry that ran locally), the provider
+        // decides what a stop means.
         (Op::Stop, _) => Call::Ref(provider.stop(entry, target).await?),
         (Op::Update, true) => Call::Ref(provider.update(before, entry, target).await?),
         (Op::Delete, false) => Call::Gone,
@@ -101,6 +113,9 @@ fn apply_success(store: &Store, item: &QueueItem, call: Call) -> Result<(), Stor
         let Some(mut entry) = s.entry(item.entry_id)? else {
             return Ok(());
         };
+        if matches!(call, Call::Local) {
+            return Ok(());
+        }
         if entry.deleted && matches!(call, Call::Gone) {
             entry.targets.retain(|t| t.account_id != item.account_id);
             if entry.targets.is_empty() {
@@ -395,6 +410,24 @@ mod tests {
         assert_eq!(env.fake.methods().last(), Some(&"delete"));
         assert_eq!(env.fake.remote(), std::collections::BTreeMap::new());
         assert_eq!(env.store.lock().unwrap().entry(e.id).unwrap(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn locally_running_mode_sends_nothing_until_stop() {
+        let env = Env::new();
+        env.fake.state.lock().unwrap().runs_locally = true;
+        let e = env.start("hours");
+        assert_eq!(env.push().await.pushed, 1);
+        assert_eq!(env.fake.methods(), Vec::<&str>::new(), "no start sent");
+        assert_eq!(
+            env.state(&e),
+            SyncState::Pending,
+            "not synced while running"
+        );
+        env.stop(&e);
+        env.push().await;
+        assert_eq!(env.fake.methods(), ["stop"]);
+        assert_eq!(env.state(&e), SyncState::Synced);
     }
 
     #[test]

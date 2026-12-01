@@ -320,7 +320,10 @@ pub trait Provider: Send + Sync {
     /// Creates a completed (or, for catch-up, running) entry.
     async fn create(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef>;
 
-    /// Changes a synced entry from `before` to `after`.
+    /// Changes a synced entry from `before` to `after`. When the change
+    /// restores local data after a pull, `before` is the provider's current
+    /// version and its target for this account holds the ids the provider has
+    /// now, so punches or records made elsewhere can be undone.
     async fn update(
         &self,
         before: &TimeEntry,
@@ -347,9 +350,29 @@ pub trait Provider: Send + Sync {
         Vec::new()
     }
 
+    /// Whether the remote version shows the same entry as the local one (no
+    /// update needed). Default: kind, times, description and catalog ids equal.
+    /// Providers that keep less (e.g. a date and duration) compare only that.
+    fn matches_local(&self, local: &TimeEntry, target: &SyncTarget, remote: &RemoteEntry) -> bool {
+        local.kind == remote.kind
+            && local.start == remote.start
+            && local.end == remote.end
+            && local.description == remote.description
+            && (remote.client_id.is_none() || target.client_id == remote.client_id)
+            && target.project_id == remote.project_id
+            && target.activity_id == remote.activity_id
+    }
+
     /// The remote version was made by someone else or is locked, so it wins
     /// over local data. Default: `false`.
     fn is_foreign_change(&self, _remote: &RemoteEntry) -> bool {
+        false
+    }
+
+    /// Entries in `mode` exist only locally while they run (e.g. Jibble hour
+    /// entries are created when they stop): core sends no `start` for them and
+    /// `stop` creates them. Default: `false`.
+    fn runs_locally(&self, _mode: SyncMode) -> bool {
         false
     }
 
