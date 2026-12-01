@@ -2,7 +2,8 @@
 
 ## 1. API spike
 
-- [ ] 1.1 Against the Jibble test environment, confirm: punch with past `time`, `PATCH` of punch `time`, `POST /v1/HourEntries`, response to a duplicate punch `id`, an `In` while already clocked in (switch), a backdated `In` inside an existing session, error bodies for policy and locked-period rejections; record findings in `crates/tt-provider-jibble/API_NOTES.md` and update design.md decisions if any assumption fails
+- [ ] 1.0 Add a dev-only test helper (`tt-core` `test-support` feature) that loads `.env` from the main clone (parent of `git rev-parse --git-common-dir`), else the worktree's `.env`, and a `require_env!` macro that skips `#[ignore]`d contract tests with a message when keys are missing; verify unit tests for both lookup paths with a temp git repo and that no key value is ever printed
+- [ ] 1.1 Against the Jibble test environment (credentials from `.env` via the 1.0 helper), confirm: who can create API credentials (admin only or members too), how `belongsToDate` follows the organization's `TimeSheetTimeZone`, punch with past `time`, `PATCH` of punch `time`, `POST /v1/HourEntries`, response to a duplicate punch `id`, an `In` while already clocked in (switch), a backdated `In` inside an existing session, error bodies for policy and locked-period rejections; record findings in `crates/tt-provider-jibble/API_NOTES.md` and update design.md decisions if any assumption fails
 - [ ] 1.2 Record wiremock fixtures for every endpoint in the design table under `crates/tt-provider-jibble/tests/fixtures/`; verify fixtures contain no real tokens or personal data
 
 ## 2. Client and auth

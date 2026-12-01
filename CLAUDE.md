@@ -28,6 +28,10 @@ model, so don't fork for mechanical work.
 Review work is not mechanical: review agents, such as those of
 `/simplify` or `/code-review`, run on the session's model.
 
+## API keys for tests
+
+Secrets live only in `.env` in the **main clone** (git-ignored; template: `.env.example`). Worktree sessions do not copy it: the test helper finds it via `git rev-parse --path-format=absolute --git-common-dir` (its parent directory is the main clone), falling back to a `.env` in the current worktree. Only API spikes and `#[ignore]`d contract tests use these keys (`cargo test -- --ignored`); they skip with a message when keys are missing. Never print, log, commit or copy the values. In CI they come from GitHub Actions secrets, only in the manual contract-test job.
+
 ## Testing
 
 Unit tests wherever possible (see "Testing strategy" in `openspec/references/architecture.md`): logic in pure functions or behind traits with fakes; provider APIs via wiremock fixtures, never live services in CI. Manual checks only for OS behavior that cannot be simulated, always alongside a unit test.

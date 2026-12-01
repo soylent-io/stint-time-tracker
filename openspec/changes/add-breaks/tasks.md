@@ -2,7 +2,7 @@
 
 ## 1. Jibble break spike
 
-- [ ] 1.1 Against the Jibble test environment, find the punch shape that starts and ends a break (with and without `breakId`) and how it appears in `TimeEntries` and `LatestTimeEntry`; record it in `crates/tt-provider-jibble/API_NOTES.md` and update design.md
+- [ ] 1.1 Against the Jibble test environment (credentials from the main clone's `.env`), find the punch shape that starts and ends a break (with and without `breakId`) and how it appears in `TimeEntries` and `LatestTimeEntry`; record it in `crates/tt-provider-jibble/API_NOTES.md` and update design.md
 - [ ] 1.2 Record wiremock fixtures for schedules with breaks, break start and break end; verify fixtures contain no personal data
 
 ## 2. Core

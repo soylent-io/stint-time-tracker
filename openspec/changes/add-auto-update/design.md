@@ -17,7 +17,7 @@ Releases are draft GitHub Releases with per-platform artifacts and `SHA256SUMS` 
 ## Decisions
 
 ### Manifest on GitHub Releases
-`https://github.com/<owner>/<repo>/releases/latest/download/latest.json`, shape:
+`https://github.com/soylent-io/stint/releases/latest/download/latest.json`, shape:
 ```json
 { "version": "1.3.0", "pub_date": "...", "notes_url": "https://github.com/.../releases/tag/v1.3.0",
   "platforms": {

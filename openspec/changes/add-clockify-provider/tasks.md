@@ -21,4 +21,4 @@
 - [ ] 3.2 Filter activities by selected project in start and edit forms and hide the sync-mode picker for Clockify; verify with UI state unit tests
 - [ ] 3.3 Run the sync-engine contract test suite (shared with Jibble) against the Clockify provider with fixtures; verify all contract tests pass
 - [ ] 3.4 Document Clockify setup (where to find the API key, regions) in `docs/providers/clockify.md`; verify the doc covers every setup field
-- [ ] 3.5 Manual end-to-end check against a free Clockify workspace (start, stop, edit, delete, web-started timer); record results in the PR
+- [ ] 3.5 Manual end-to-end check against a free Clockify workspace (start, stop, edit, delete, web-started timer); record results in the PR; keys from the main clone's `.env` via the `test-support` helper
