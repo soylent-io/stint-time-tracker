@@ -18,7 +18,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # Same versions as winit 0.30, so nothing is built twice.
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
-objc2-foundation = { version = "0.2", features = ["NSThread"] }
+objc2-foundation = { version = "0.3", features = ["NSThread"] }
 
 [target.'cfg(windows)'.dependencies]
 # Same versions as interprocess, so nothing is built twice.
