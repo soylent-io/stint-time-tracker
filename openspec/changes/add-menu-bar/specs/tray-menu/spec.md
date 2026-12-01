@@ -1,0 +1,94 @@
+# Spec Delta
+
+## Purpose
+
+Gives the app a tray / menu bar presence on macOS, Windows and Linux so tracking can be started, stopped and inspected without opening the main window.
+
+## ADDED Requirements
+
+### Requirement: Tray icon presence
+The app SHALL show an icon in the macOS menu bar, the Windows notification area, and, where a StatusNotifierItem host exists, the Linux status area, for as long as the app runs.
+
+#### Scenario: Icon shown at launch
+- **WHEN** the app starts on a platform with a tray host
+- **THEN** a tray icon appears within 2 seconds
+
+#### Scenario: Icon removed on quit
+- **WHEN** the user chooses Quit
+- **THEN** the tray icon disappears and the process exits
+
+### Requirement: Tray menu contents
+The tray menu SHALL contain, in order: a summary of the running entry (or "Not tracking"), Stop, a Start submenu listing up to 5 recent project combinations, "Start…", Open window, Settings, Quit. Items for Pomodoro and Check for updates SHALL stay hidden until those features exist.
+
+#### Scenario: Menu while tracking
+- **WHEN** an entry is running and the user opens the tray menu
+- **THEN** the first item shows the entry's project (or description) and start time, and Stop is enabled
+
+#### Scenario: Menu while idle
+- **WHEN** no entry is running and the user opens the tray menu
+- **THEN** the first item reads "Not tracking" and Stop is disabled
+
+### Requirement: Start from recent projects
+Choosing an item in the Start submenu SHALL start a new entry at the current time with that item's account, client, project and activity and an empty description, stopping any running entry first.
+
+#### Scenario: Start recent project
+- **WHEN** the user picks "Acme / Website" from the Start submenu while nothing runs
+- **THEN** a running entry for Acme / Website starts at the current time
+
+#### Scenario: Switch project
+- **WHEN** an entry is running and the user picks a different recent project
+- **THEN** the running entry stops at the current time and a new one starts for the picked project
+
+### Requirement: Open start form and window from the tray
+"Start…" SHALL open the main window with the start form focused; Open window SHALL open or focus the main window; Settings SHALL open the settings view.
+
+#### Scenario: Start form from tray
+- **WHEN** the user chooses "Start…"
+- **THEN** the main window comes to front with the start form shown and the project field focused
+
+### Requirement: Stop from the tray
+Stop SHALL end the running entry at the current time.
+
+#### Scenario: Stop running entry
+- **WHEN** an entry is running and the user chooses Stop
+- **THEN** the entry ends at the current time and the menu summary changes to "Not tracking"
+
+### Requirement: Window close keeps the app running
+When a tray icon exists, closing the main window SHALL hide it without quitting; tracking continues. When no tray icon exists, closing the main window SHALL quit the app.
+
+#### Scenario: Close with tray
+- **WHEN** a tray icon exists and the user closes the main window
+- **THEN** the window closes, the process keeps running and the tray icon stays
+
+#### Scenario: Close without tray
+- **WHEN** the app runs on Linux without a tray host and the user closes the main window
+- **THEN** the app quits
+
+### Requirement: macOS menu-bar-only mode
+On macOS the app SHALL offer a "Menu bar only" setting, on by default. While on, the app SHALL show no Dock icon whenever the main window is closed; while the main window is open it SHALL appear in the Dock and app switcher.
+
+#### Scenario: Default launch on macOS
+- **WHEN** the app starts on macOS with default settings
+- **THEN** no Dock icon is shown and the menu bar icon is present
+
+#### Scenario: Setting turned off
+- **WHEN** the user turns "Menu bar only" off
+- **THEN** the Dock icon is shown immediately and stays while the app runs
+
+### Requirement: Linux tray fallback
+On Linux, when no StatusNotifierItem host is available at startup, the app SHALL run as a normal windowed app, open the main window, log the reason, and show a hint in Settings explaining how to enable a tray.
+
+#### Scenario: No tray host
+- **WHEN** the app starts in a Linux session with no StatusNotifierWatcher on the session bus
+- **THEN** the main window opens, a log line records "no tray host", and Settings shows the tray hint
+
+### Requirement: Platform click behavior
+On macOS any click on the icon SHALL open the menu. On Windows and Linux a primary click SHALL open or focus the main window and a secondary click SHALL open the menu.
+
+#### Scenario: Windows left click
+- **WHEN** the user left-clicks the tray icon on Windows
+- **THEN** the main window opens or comes to front
+
+#### Scenario: Windows right click
+- **WHEN** the user right-clicks the tray icon on Windows
+- **THEN** the tray menu opens

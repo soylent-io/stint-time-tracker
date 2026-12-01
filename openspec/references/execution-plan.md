@@ -1,0 +1,43 @@
+# Execution Plan
+
+Ordered list of OpenSpec changes. Implement top to bottom; a change starts only when everything in its **Depends on** column is done.
+
+Status legend: ⬜ not started · ⏳ in progress · ✅ done
+
+| # | Status | Change | Covers | Depends on |
+|---|---|---|---|---|
+| 1 | ⬜ | [add-app-foundation](../changes/add-app-foundation/proposal.md) | Cargo workspace, iced shell window, settings, logging, single instance, footprint budgets | — |
+| 2 | ⬜ | [add-ci-pipeline](../changes/add-ci-pipeline/proposal.md) | GitHub Actions: fmt, clippy, tests, audit, size budget on macOS/Windows/Linux | 1 |
+| 3 | ⬜ | [add-installers](../changes/add-installers/proposal.md) | `.dmg`, `.msi`, `.deb`, `.rpm`; signing; tag-driven release workflow | 2 |
+| 4 | ⬜ | [add-provider-framework](../changes/add-provider-framework/proposal.md) | Provider trait, accounts, keychain secrets, catalog cache, local store, offline sync queue | 1 |
+| 5 | ⬜ | [add-jibble-provider](../changes/add-jibble-provider/proposal.md) | Jibble auth, catalog, clock-in/out and hour-entry sync modes | 4 |
+| 6 | ⬜ | [add-time-tracking](../changes/add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |
+| 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |
+| 8 | ⬜ | [add-time-entry-editing](../changes/add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |
+| 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 |
+| 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 |
+| 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Idle/sleep/lock detection, stop or pause, resume on return | 6, 10 |
+| 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |
+| 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 |
+| 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 8 |
+| 15 | ⬜ | [add-pomodoro](../changes/add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |
+
+## Parallel lanes
+
+After 1, two lanes can run independently:
+
+- **Delivery lane:** 2 → 3 → (13 once 9 is done)
+- **Product lane:** 4 → 5 → 6 → 7 → 8 → 14, with 9 → 10 → 11 → 12 → 15 branching off after 6
+
+## Milestones
+
+- **M1 — Usable on Jibble (1–8):** start, stop, list and edit Jibble time from the window.
+- **M2 — Menu bar app (9–12):** status in the menu bar, idle handling, breaks.
+- **M3 — Shippable (3, 13):** signed installers and self-update.
+- **M4 — Extras (14–15):** Clockify, Pomodoro.
+
+## Workflow per change
+
+Each change is implemented in its own session (see `CLAUDE.md`): apply → fmt, clippy and tests green → `/simplify` → `/code-review` and fix loop until no findings (max 3 rounds) → archive.
+
+Set a change to ⏳ when its session starts and to ✅ when it is archived (`/opsx:archive`).

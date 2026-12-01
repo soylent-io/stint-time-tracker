@@ -1,0 +1,105 @@
+# Spec Delta
+
+## Purpose
+
+Keeps installed copies of the application current by discovering new releases, verifying their authenticity and installing them in a way appropriate to each platform without losing a running timer.
+
+## ADDED Requirements
+
+### Requirement: Automatic update checks
+When automatic checks are enabled (default), the application SHALL check for a newer version shortly after startup and then every 24 hours while running.
+
+#### Scenario: Newer version available
+- **WHEN** a check finds a published version newer than the running one
+- **THEN** the user is notified that an update is available
+
+#### Scenario: No newer version
+- **WHEN** a check finds no newer version
+- **THEN** nothing is shown to the user
+
+#### Scenario: Network failure
+- **WHEN** an automatic check fails due to a network error
+- **THEN** the error is logged, nothing is shown, and the next scheduled check runs normally
+
+### Requirement: Disable automatic checks
+The application SHALL provide a setting to turn automatic update checks off.
+
+#### Scenario: Checks disabled
+- **WHEN** automatic checks are off
+- **THEN** the application makes no update requests unless the user checks manually
+
+### Requirement: Manual check
+The application SHALL offer a "Check for Updates…" action that reports the result to the user, including "up to date" and errors.
+
+#### Scenario: Manual check up to date
+- **WHEN** the user chooses "Check for Updates…" and no newer version exists
+- **THEN** the application tells the user it is up to date
+
+#### Scenario: Manual check ignores skipped version
+- **WHEN** the user previously skipped version 1.3.0 and checks manually while 1.3.0 is the latest
+- **THEN** version 1.3.0 is offered
+
+### Requirement: Skip a version
+The user SHALL be able to skip an offered version; automatic checks SHALL NOT offer a skipped version again, but SHALL offer any newer version.
+
+#### Scenario: Skipped version not re-offered
+- **WHEN** the user skipped 1.3.0 and an automatic check finds 1.3.0 as latest
+- **THEN** no notification is shown
+
+#### Scenario: Newer than skipped
+- **WHEN** the user skipped 1.3.0 and an automatic check finds 1.4.0
+- **THEN** 1.4.0 is offered
+
+### Requirement: Signature verification
+The application SHALL verify the update manifest and every downloaded artifact against the Ed25519 public key built into the application, and MUST discard and not install anything that fails verification.
+
+#### Scenario: Tampered artifact
+- **WHEN** a downloaded artifact's signature or size does not match the manifest
+- **THEN** the file is deleted, nothing is installed and the user is told the update could not be verified
+
+#### Scenario: Tampered manifest
+- **WHEN** the manifest signature is invalid
+- **THEN** the manifest is ignored and no update is offered
+
+### Requirement: Install requires confirmation
+The application SHALL install an update only after the user confirms. A running time entry MUST NOT be stopped by an update and SHALL still be running after the restart.
+
+#### Scenario: Install later
+- **WHEN** the user chooses "Later"
+- **THEN** nothing is installed and the update is offered again at the next check
+
+#### Scenario: Running timer survives update
+- **WHEN** a time entry is running and the user confirms installing an update
+- **THEN** after the application restarts the same entry is still running with its original start time
+
+### Requirement: macOS install
+On macOS the application SHALL download the verified `.dmg`, replace its own `.app` bundle and relaunch. If its bundle location is not writable, it SHALL open the disk image for manual installation instead.
+
+#### Scenario: In-place update
+- **WHEN** the user confirms an update and the app bundle location is writable
+- **THEN** the new version replaces the old bundle and starts
+
+#### Scenario: Bundle not writable
+- **WHEN** the user confirms an update and the bundle location is not writable
+- **THEN** the downloaded disk image is opened in Finder
+
+### Requirement: Windows install
+On Windows the application SHALL download the verified `.msi`, start the installer and quit; the new version SHALL start after installation.
+
+#### Scenario: MSI update
+- **WHEN** the user confirms an update on Windows
+- **THEN** the installer upgrades the app without administrator rights and the new version starts
+
+### Requirement: Linux notification only
+For Linux `.deb` and `.rpm` installations the application SHALL notify the user of a new version and offer to open the release page, and MUST NOT download or install packages itself.
+
+#### Scenario: Linux update available
+- **WHEN** a newer version is found on a deb or rpm installation
+- **THEN** a notification offers to open the release page in the browser
+
+### Requirement: Development builds
+Builds not installed from a release artifact SHALL NOT offer or install updates.
+
+#### Scenario: Dev build manual check
+- **WHEN** the user runs a development build and chooses "Check for Updates…"
+- **THEN** the application reports that updates are unavailable for development builds
