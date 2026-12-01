@@ -23,10 +23,10 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux, built
 | Backend | Status |
 |---|---|
 | Local only | Track on this computer without an account |
-| [Jibble](https://www.jibble.io) | First supported backend: clock in/out or hour entries, breaks |
-| [Kimai](https://www.kimai.org) | Planned: free and self-hostable, unlimited users |
 | [solidtime](https://www.solidtime.io) | Planned: free and self-hostable, unlimited users |
-| [Clockify](https://clockify.me) | Planned |
+| [Kimai](https://www.kimai.org) | Planned: free and self-hostable, unlimited users |
+| [Clockify](https://clockify.me) | Planned (free plan limited to 5 users) |
+| [Jibble](https://www.jibble.io) | In progress, not tested against the live API (API access likely needs a paid plan): clock in/out or hour entries, breaks |
 
 More backends can be added behind a common provider interface.
 
@@ -44,7 +44,7 @@ Planning lives in `openspec/` (architecture: `openspec/references/architecture.m
 |---|---|
 | `crates/tt-core` | Domain model, SQLite store, provider trait, sync engine, settings, core worker. No UI or platform code. |
 | `crates/tt-platform` | OS integrations: single instance, start at login, OS credential store, macOS app hooks. |
-| `crates/tt-provider-jibble`, `crates/tt-provider-clockify` | Time-tracking providers (stubs for now). |
+| `crates/tt-provider-*` | Time-tracking providers (Jibble; Clockify stub; solidtime and Kimai planned). |
 | `crates/tt-app` | The `stint` binary: iced UI and app lifecycle. |
 | `xtask` | Developer tasks (`cargo xtask footprint`). |
 
