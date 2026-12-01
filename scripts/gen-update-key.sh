@@ -11,7 +11,7 @@
 # Requires: minisign (brew install minisign / port install minisign), gh (authenticated).
 set -euo pipefail
 
-REPO="soylent-io/stint"
+REPO="soylent-io/stint-time-tracker"
 KEY_DIR="${HOME}/.config/stint-dev/update-key"
 UPLOAD=1
 while [[ $# -gt 0 ]]; do

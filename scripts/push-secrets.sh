@@ -8,7 +8,7 @@
 # Requires: gh (authenticated) unless --dry-run.
 set -euo pipefail
 
-REPO="soylent-io/stint"
+REPO="soylent-io/stint-time-tracker"
 NAMES=(
   JIBBLE_CLIENT_ID JIBBLE_CLIENT_SECRET CLOCKIFY_API_KEY CLOCKIFY_WORKSPACE_ID
   APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID
