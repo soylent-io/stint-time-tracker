@@ -191,6 +191,8 @@ pub struct AppState {
     pub running: Option<TimeEntry>,
     /// End of the latest finished entry (overlap check in the start form).
     pub last_end: Option<Timestamp>,
+    /// Entries whose sync to the current account failed.
+    pub failed_entries: usize,
     /// Recently used names, most recent first.
     pub recent: Recent,
 }
@@ -226,6 +228,7 @@ impl Default for AppState {
             catch_up: None,
             running: None,
             last_end: None,
+            failed_entries: 0,
             recent: Recent::default(),
         }
     }
@@ -1398,6 +1401,10 @@ impl Worker {
             catch_up: self.catch_up.clone(),
             running: s.running_entry()?,
             last_end,
+            failed_entries: match current {
+                Some(account) => s.failed_entries(account)?,
+                None => 0,
+            },
             recent,
             accounts,
         })

@@ -775,6 +775,14 @@ impl Store {
         )
     }
 
+    /// Entries whose sync to `account` failed (needs the user).
+    pub fn failed_entries(&self, account: AccountId) -> Result<usize> {
+        self.count(
+            "SELECT COUNT(DISTINCT entry_id) FROM sync_queue WHERE account_id = ?1 AND failed = 1",
+            [account.to_string()],
+        )
+    }
+
     /// Queued operations of `account` still being retried (not failed).
     pub fn waiting_count(&self, account: AccountId) -> Result<usize> {
         self.count(

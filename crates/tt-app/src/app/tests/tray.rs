@@ -410,3 +410,121 @@ async fn tray_starts_recent_projects_and_stops_through_core() {
     .await;
     assert!(s.app.core_state().last_end.is_some(), "Docs entry ended");
 }
+
+// ---- status (icon, title, tooltip, ticker) ----
+
+/// macOS app whose recording tray draws titles.
+fn titled() -> (App, Arc<Mutex<Vec<Status>>>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder {
+        shows_title: true,
+        ..Recorder::default()
+    };
+    let statuses = recorder.statuses.clone();
+    let mut app = App::new(Deps {
+        os: Os::MacOs,
+        tray: Box::new(move || Ok(Box::new(recorder))),
+        ..deps(&dir)
+    });
+    app.update(Message::CreateTray);
+    (app, statuses, dir)
+}
+
+fn running_since(start: jiff::Timestamp, project: &str) -> AppState {
+    let mut entry = tt_core::model::TimeEntry::started(start);
+    entry.project = Some(project.into());
+    AppState {
+        running: Some(entry),
+        ..AppState::default()
+    }
+}
+
+#[test]
+fn status_follows_state_and_skips_identical_updates() {
+    let (mut app, statuses, _dir) = titled();
+    let last = || statuses.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last().tooltip, "Not tracking");
+    assert_eq!(last().title, None);
+    assert_eq!(statuses.lock().unwrap().len(), 1);
+
+    let start = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(65);
+    core_state(&mut app, running_since(start, "Website"));
+    let count = statuses.lock().unwrap().len();
+    assert_eq!(count, 2);
+    assert!(last().tooltip.starts_with("Website — 00:01"));
+
+    // Ticks re-derive the title from the entry start.
+    let at = start + jiff::SignedDuration::from_secs(3909);
+    app.update(Message::StatusTick(at));
+    assert_eq!(last().title.as_deref(), Some("01:05:09"));
+    assert_eq!(last().tooltip, "Website — 01:05");
+    app.update(Message::StatusTick(at));
+    assert_eq!(
+        statuses.lock().unwrap().len(),
+        count + 1,
+        "identical: no call"
+    );
+
+    core_state(&mut app, AppState::default());
+    assert_eq!(last().title, None);
+    assert_eq!(last().tooltip, "Not tracking");
+    assert_ne!(
+        last().icon,
+        statuses.lock().unwrap()[count].icon,
+        "running and idle icons differ"
+    );
+}
+
+#[test]
+fn ticker_runs_only_while_tracking_at_the_visible_precision() {
+    let (mut app, _statuses, _dir) = titled();
+    assert_eq!(app.status_period(), None, "not tracking: no timer");
+    core_state(&mut app, running_since(jiff::Timestamp::now(), "Website"));
+    assert_eq!(app.status_period(), Some(Duration::from_secs(1)));
+    app.update(Message::StatusSetting(StatusSetting::ShowSeconds, false));
+    assert_eq!(app.status_period(), Some(Duration::from_mins(1)));
+
+    // Without a visible title (Windows): minute ticks for the tooltip.
+    let mut s = linux();
+    core_state(&mut s.app, running_since(jiff::Timestamp::now(), "Website"));
+    assert_eq!(s.app.status_period(), Some(Duration::from_mins(1)));
+}
+
+#[test]
+fn status_settings_toggle_save_and_apply() {
+    let (mut app, statuses, _dir) = titled();
+    let mut rx = with_core(&mut app);
+    let start = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(3909);
+    core_state(
+        &mut app,
+        AppState {
+            current: None,
+            ..running_since(start, "Website")
+        },
+    );
+    app.update(Message::OpenSettings);
+    let id = open_kind(&mut app, WindowKind::Settings);
+    let last_title = || statuses.lock().unwrap().last().unwrap().title.clone();
+
+    click(&mut app, id, ui::settings::SHOW_PROJECT);
+    assert!(matches!(next_command(&mut rx), Command::SaveSettings(s) if s.show_project));
+    assert!(last_title().unwrap().starts_with("Website · 01:05:"));
+    click(&mut app, id, ui::settings::SHOW_SECONDS);
+    assert!(matches!(next_command(&mut rx), Command::SaveSettings(s) if !s.show_seconds));
+    assert_eq!(last_title().as_deref(), Some("Website · 01:05"));
+    click(&mut app, id, ui::settings::SHOW_TIME);
+    assert!(matches!(next_command(&mut rx), Command::SaveSettings(s) if !s.show_time));
+    assert_eq!(last_title(), None, "icon only");
+    assert!(
+        !find(&app, id, ui::settings::SHOW_SECONDS),
+        "hidden with the text off"
+    );
+}
+
+#[test]
+fn status_settings_only_where_the_title_shows() {
+    let mut s = linux();
+    s.app.update(Message::OpenSettings);
+    let id = open_kind(&mut s.app, WindowKind::Settings);
+    assert!(!find(&s.app, id, ui::settings::SHOW_TIME));
+}

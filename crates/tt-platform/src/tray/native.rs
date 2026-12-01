@@ -6,21 +6,27 @@ use std::sync::Arc;
 use tray_icon::menu::{self, IsMenuItem, MenuEvent, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+use super::icons::Asset;
 use super::{
-    ClickAction, Config, ItemKind, MenuItem, MouseButton, Platform, Tray, TrayEvent, Unavailable,
+    ClickAction, Config, ItemKind, MenuItem, MouseButton, Platform, Status, StatusChange, Tray,
+    TrayEvent, Unavailable,
 };
 
 struct NativeTray {
     icon: TrayIcon,
+    status: Option<Status>,
+}
+
+fn native_icon(asset: &Asset) -> Result<Icon, String> {
+    let rgba = asset.decode()?;
+    Icon::from_rgba(rgba.pixels, rgba.width, rgba.height).map_err(|e| e.to_string())
 }
 
 pub(super) fn create(
     config: &Config,
     on_event: impl Fn(TrayEvent) + Send + Sync + 'static,
 ) -> Result<Box<dyn Tray>, Unavailable> {
-    let rgba = config.icon.decode().map_err(Unavailable::Failed)?;
-    let icon = Icon::from_rgba(rgba.pixels, rgba.width, rgba.height)
-        .map_err(|e| Unavailable::Failed(e.to_string()))?;
+    let icon = native_icon(&config.icon).map_err(Unavailable::Failed)?;
 
     let on_event = Arc::new(on_event);
     let on_menu = on_event.clone();
@@ -61,7 +67,9 @@ pub(super) fn create(
         )
         .build()
         .map_err(|e| Unavailable::Failed(e.to_string()))?;
-    Ok(Box::new(NativeTray { icon }))
+    #[cfg(target_os = "macos")]
+    macos::use_monospaced_digits(&icon);
+    Ok(Box::new(NativeTray { icon, status: None }))
 }
 
 impl Tray for NativeTray {
@@ -73,6 +81,69 @@ impl Tray for NativeTray {
             }
         }
         self.icon.set_menu(Some(Box::new(menu)));
+    }
+
+    fn set_status(&mut self, status: &Status) {
+        let change = StatusChange::between(self.status.as_ref(), status);
+        if let Some(asset) = change.icon {
+            match native_icon(&asset) {
+                #[cfg(target_os = "macos")]
+                Ok(icon) => {
+                    let result = if asset.template {
+                        self.icon.set_icon_templated(Some(icon))
+                    } else {
+                        self.icon.set_icon(Some(icon))
+                    };
+                    if let Err(e) = result {
+                        tracing::warn!(error = %e, "setting tray icon failed");
+                    }
+                }
+                #[cfg(windows)]
+                Ok(icon) => {
+                    if let Err(e) = self.icon.set_icon(Some(icon)) {
+                        tracing::warn!(error = %e, "setting tray icon failed");
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "tray icon unreadable"),
+            }
+        }
+        // Windows has no title; tray-icon ignores it there.
+        if let Some(title) = change.title {
+            self.icon.set_title(title);
+        }
+        if let Some(tooltip) = change.tooltip
+            && let Err(e) = self.icon.set_tooltip(Some(tooltip))
+        {
+            tracing::warn!(error = %e, "setting tray tooltip failed");
+        }
+        self.status = Some(status.clone());
+    }
+
+    fn shows_title(&self) -> bool {
+        Platform::CURRENT == Platform::MacOs
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use objc2_06::MainThreadMarker;
+    use objc2_app_kit_03::{NSFont, NSFontWeightRegular};
+
+    /// Fixed-width digits, so the ticking title keeps its width.
+    pub(super) fn use_monospaced_digits(icon: &tray_icon::TrayIcon) {
+        let (Some(mtm), Some(item)) = (MainThreadMarker::new(), icon.ns_status_item()) else {
+            return;
+        };
+        let Some(button) = item.button(mtm) else {
+            return;
+        };
+        // SAFETY: documented AppKit calls on the main thread.
+        #[allow(unsafe_code)]
+        unsafe {
+            let size = NSFont::menuBarFontOfSize(0.0).pointSize();
+            let font = NSFont::monospacedDigitSystemFontOfSize_weight(size, NSFontWeightRegular);
+            button.setFont(Some(&font));
+        }
     }
 }
 

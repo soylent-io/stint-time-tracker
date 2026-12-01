@@ -81,21 +81,69 @@ pub enum TrayEvent {
     Activate,
 }
 
+/// What the icon shows: image, text next to it (macOS title, Linux label)
+/// and tooltip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub icon: icons::Asset,
+    /// `None` = icon only.
+    pub title: Option<String>,
+    pub tooltip: String,
+}
+
+/// The parts of a [`Status`] that differ from the previous one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusChange {
+    pub icon: Option<icons::Asset>,
+    pub title: Option<Option<String>>,
+    pub tooltip: Option<String>,
+}
+
+impl StatusChange {
+    pub fn between(previous: Option<&Status>, next: &Status) -> Self {
+        Self {
+            icon: previous
+                .is_none_or(|p| p.icon != next.icon)
+                .then_some(next.icon),
+            title: previous
+                .is_none_or(|p| p.title != next.title)
+                .then(|| next.title.clone()),
+            tooltip: previous
+                .is_none_or(|p| p.tooltip != next.tooltip)
+                .then(|| next.tooltip.clone()),
+        }
+    }
+}
+
 /// A live tray icon. Dropping it removes the icon.
 pub trait Tray {
     /// Replaces the menu. Callers skip identical menus.
     fn set_menu(&mut self, menu: &TrayMenu);
+    /// Shows `status`. Callers skip identical statuses.
+    fn set_status(&mut self, status: &Status);
+    /// The title is visible next to the icon (macOS; Linux hosts with labels).
+    fn shows_title(&self) -> bool;
 }
 
-/// A [`Tray`] that records the menus it is given (tests).
+/// A [`Tray`] that records the menus and statuses it is given (tests).
 #[derive(Debug, Clone, Default)]
 pub struct Recorder {
     pub menus: std::sync::Arc<std::sync::Mutex<Vec<TrayMenu>>>,
+    pub statuses: std::sync::Arc<std::sync::Mutex<Vec<Status>>>,
+    pub shows_title: bool,
 }
 
 impl Tray for Recorder {
     fn set_menu(&mut self, menu: &TrayMenu) {
         self.menus.lock().unwrap().push(menu.clone());
+    }
+
+    fn set_status(&mut self, status: &Status) {
+        self.statuses.lock().unwrap().push(status.clone());
+    }
+
+    fn shows_title(&self) -> bool {
+        self.shows_title
     }
 }
 
@@ -159,7 +207,7 @@ pub fn click_action(platform: Platform, button: MouseButton) -> ClickAction {
     }
 }
 
-/// What the tray shows before any menu is set.
+/// What the tray shows before any menu or status is set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Linux `StatusNotifierItem` id (e.g. the app's short name).
@@ -215,6 +263,41 @@ mod tests {
                 "{platform:?} {button:?}"
             );
         }
+    }
+
+    fn status(png: &'static [u8], title: Option<&str>, tooltip: &str) -> Status {
+        Status {
+            icon: icons::Asset {
+                png,
+                template: false,
+            },
+            title: title.map(Into::into),
+            tooltip: tooltip.into(),
+        }
+    }
+
+    #[test]
+    fn status_change_names_only_what_differs() {
+        let a = status(b"a", Some("00:00:01"), "Website — 00:00");
+        let all = StatusChange::between(None, &a);
+        assert_eq!(all.icon, Some(a.icon));
+        assert_eq!(all.title, Some(Some("00:00:01".into())));
+        assert_eq!(all.tooltip, Some("Website — 00:00".into()));
+
+        assert_eq!(StatusChange::between(Some(&a), &a), StatusChange::default());
+        let tick = status(b"a", Some("00:00:02"), "Website — 00:00");
+        assert_eq!(
+            StatusChange::between(Some(&a), &tick),
+            StatusChange {
+                title: Some(Some("00:00:02".into())),
+                ..StatusChange::default()
+            }
+        );
+        let stopped = status(b"b", None, "Not tracking");
+        let change = StatusChange::between(Some(&tick), &stopped);
+        assert_eq!(change.icon, Some(stopped.icon));
+        assert_eq!(change.title, Some(None));
+        assert_eq!(change.tooltip, Some("Not tracking".into()));
     }
 
     #[test]

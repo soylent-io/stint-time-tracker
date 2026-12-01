@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod logging;
+pub mod status;
 pub mod theme;
 pub mod tray;
 pub mod ui;
@@ -173,7 +174,11 @@ fn tray_factory(tx: futures::channel::mpsc::UnboundedSender<Message>) -> app::Tr
         let config = tt_platform::tray::Config {
             id: ui::SHORT_NAME.to_owned(),
             tooltip: ui::APP_NAME.to_owned(),
-            icon: tray::icon(tt_core::os::Os::current()),
+            icon: status::icon(
+                tt_core::os::Os::current(),
+                status::TrackState::NotTracking,
+                false,
+            ),
         };
         tt_platform::tray::create(&config, move |event| {
             let _ = tx.unbounded_send(Message::Tray(event));

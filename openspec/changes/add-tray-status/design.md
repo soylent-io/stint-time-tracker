@@ -24,6 +24,15 @@ Builds on the `Tray` abstraction from `add-menu-bar`. Platform capabilities diff
 - **Icon variants**: macOS uses template images (system tints for light/dark); running/paused/break differ by glyph, not color. Windows/Linux use colored `.ico`/PNG. Sync-error badge is a small dot composited at build time as separate icon files (no runtime image drawing).
 - **Title format**: `HH:MM:SS` (`00:05:09`, `12:40:00`), hours zero-padded to two digits, or `HH:MM` with "Show seconds" off; tooltip always `HH:MM`; with project name on: `Project · <elapsed>`, project truncated to 20 chars with `…`. Not tracking: empty title (icon only). Paused: `‖ <elapsed>` frozen at the pause (no ticking while paused). Pomodoro phases override the title (see `add-pomodoro`).
 
+## Implementation notes
+
+- `tt-platform` stays app-neutral: `Status { icon: Asset, title, tooltip }` plus `StatusChange::between` so adapters update only what changed; `TrayStatus` → `Status` (icon choice per OS) lives in `tt-app`.
+- macOS: the status item button gets `monospacedDigitSystemFont` once at creation; titles then use tray-icon's plain `set_title`, so its width bookkeeping stays right.
+- Linux: the title is the `XAyatanaLabel` (with a digits-to-`0` label guide) on hosts that draw labels, detected from `XDG_CURRENT_DESKTOP` (KDE, GNOME, Unity, ubuntu); elsewhere only the tooltip, and minute ticks.
+- Re-arm: the ticker restarts on every state snapshot and recomputes its next boundary from the wall clock at every tick; the wake event joins with `add-idle-detection`.
+- "Paused" comes from idle detection (`add-idle-detection`); until then nothing produces it.
+- Measured on an Intel Mac: per-second titles cost ~1.5 % CPU, almost all in AppKit redrawing the status item (see `docs/footprint.md`); a missed target, not a failure.
+
 ## Risks / Trade-offs
 
 - [macOS menu bar space is limited; long titles get hidden by the system] → 20-char truncation; text can be turned off.

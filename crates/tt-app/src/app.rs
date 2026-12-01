@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use iced::{Element, Size, Subscription, Task, Theme, window};
 use tokio::sync::mpsc::UnboundedSender;
+use tt_core::clock::SystemClock;
 use tt_core::local_only::LocalItem;
 use tt_core::model::{AccountId, SyncMode};
 use tt_core::onboarding;
@@ -17,11 +18,11 @@ use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::{Settings, SettingsStore, ThemePreference};
 use tt_core::worker::{self, AppState, Command, CoreConfig};
 use tt_platform::single_instance::InstanceHandle;
-use tt_platform::tray::{Recorder, Tray, TrayEvent, TrayMenu, Unavailable};
+use tt_platform::tray::{Recorder, Status, Tray, TrayEvent, TrayMenu, Unavailable};
 
 use crate::tray::MenuAction;
 use crate::ui::connect::{self, Flow};
-use crate::{theme, tray, ui};
+use crate::{status, theme, tray, ui};
 
 /// How long Quit waits for the core worker before exiting anyway.
 pub const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -68,6 +69,9 @@ pub enum Message {
     Tick,
     StartAtLoginToggled(bool),
     MenuBarOnlyToggled(bool),
+    StatusSetting(StatusSetting, bool),
+    /// The tray status ticker reached a boundary.
+    StatusTick(jiff::Timestamp),
     /// Create the tray icon; sent once, right after boot (the event loop runs).
     CreateTray,
     Tray(TrayEvent),
@@ -198,6 +202,14 @@ pub struct Options {
     pub background: bool,
 }
 
+/// Settings for the text next to the tray icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusSetting {
+    ShowTime,
+    ShowSeconds,
+    ShowProject,
+}
+
 /// Creates the tray icon; called on the main thread after boot.
 pub type TrayFactory = Box<dyn FnOnce() -> Result<Box<dyn Tray>, Unavailable>>;
 
@@ -283,8 +295,14 @@ pub struct App {
     /// state snapshots.
     pub(crate) now: jiff::Timestamp,
     tray: TrayState,
-    /// The menu last given to the tray.
+    /// The menu and status last given to the tray.
     tray_menu: Option<TrayMenu>,
+    tray_status: Option<Status>,
+    /// The tray draws the status title (macOS; Linux label hosts).
+    tray_shows_title: bool,
+    /// Bumped on every state snapshot; restarts the status ticker so it
+    /// re-aligns after sleep or clock changes.
+    snapshots: u64,
     /// macOS: Dock icon state last applied; `None` before the first change.
     dock_icon: Option<bool>,
     os: Os,
@@ -325,6 +343,9 @@ impl App {
             now: jiff::Timestamp::now(),
             tray: TrayState::Pending(deps.tray),
             tray_menu: None,
+            tray_status: None,
+            tray_shows_title: false,
+            snapshots: 0,
             dock_icon: None,
             os: deps.os,
         }
@@ -467,6 +488,22 @@ impl App {
             Message::MenuBarOnlyToggled(on) => {
                 self.settings.menu_bar_only = on;
                 self.save_settings();
+                vec![]
+            }
+            Message::StatusSetting(setting, on) => {
+                let field = match setting {
+                    StatusSetting::ShowTime => &mut self.settings.show_time,
+                    StatusSetting::ShowSeconds => &mut self.settings.show_seconds,
+                    StatusSetting::ShowProject => &mut self.settings.show_project,
+                };
+                *field = on;
+                self.save_settings();
+                self.refresh_tray();
+                vec![]
+            }
+            Message::StatusTick(now) => {
+                self.now = now;
+                self.refresh_tray();
                 vec![]
             }
             Message::CreateTray => self.create_tray(),
@@ -651,6 +688,7 @@ impl App {
                     self.running_view.reset();
                 }
                 self.core_state = *state;
+                self.snapshots += 1;
                 self.now = jiff::Timestamp::now();
                 self.start_form.refresh(&self.core_state);
                 self.refresh_tray();
@@ -724,6 +762,7 @@ impl App {
         };
         match factory() {
             Ok(tray) => {
+                self.tray_shows_title = tray.shows_title();
                 self.tray = TrayState::Present(tray);
                 self.refresh_tray();
                 vec![]
@@ -736,7 +775,8 @@ impl App {
         }
     }
 
-    /// Gives the tray the menu for the current state, if it changed.
+    /// Gives the tray the menu and status for the current state, where they
+    /// changed.
     fn refresh_tray(&mut self) {
         let TrayState::Present(tray) = &mut self.tray else {
             return;
@@ -746,6 +786,20 @@ impl App {
             tray.set_menu(&menu);
             self.tray_menu = Some(menu);
         }
+        let status =
+            status::derive(&self.core_state, None, self.now, &self.settings).render(self.os);
+        if self.tray_status.as_ref() != Some(&status) {
+            tray.set_status(&status);
+            self.tray_status = Some(status);
+        }
+    }
+
+    /// The status ticker's period while the tray shows a running entry.
+    fn status_period(&self) -> Option<Duration> {
+        if !matches!(self.tray, TrayState::Present(_)) {
+            return None;
+        }
+        status::tick_period(&self.core_state, &self.settings, self.tray_shows_title)
     }
 
     fn on_tray(&mut self, event: &TrayEvent) -> Vec<Effect> {
@@ -980,9 +1034,28 @@ impl App {
         #[cfg(target_os = "macos")]
         let keys = None;
         let main_open = matches!(self.windows.main, WindowState::Open(_));
-        let tick = (self.core_state.running.is_some() && main_open)
-            .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
-        Subscription::batch([core].into_iter().chain(windows).chain(keys).chain(tick))
+        let period = self.status_period();
+        let status_tick = period
+            .zip(self.core_state.running.as_ref())
+            .map(|(period, e)| {
+                Subscription::run_with((e.start, period, self.snapshots), |&(start, period, _)| {
+                    status::ticks(Arc::new(SystemClock), start, period)
+                })
+                .map(Message::StatusTick)
+            });
+        // Per-second status ticks also refresh the window.
+        let tick = (self.core_state.running.is_some()
+            && main_open
+            && period != Some(Duration::from_secs(1)))
+        .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
+        Subscription::batch(
+            [core]
+                .into_iter()
+                .chain(windows)
+                .chain(keys)
+                .chain(status_tick)
+                .chain(tick),
+        )
     }
 
     pub fn view(&self, window: window::Id) -> Element<'_, Message> {
@@ -990,6 +1063,7 @@ impl App {
             Some(WindowKind::Settings) => ui::settings::window(&ui::settings::SettingsView {
                 settings: &self.settings,
                 menu_bar_only_setting: self.os == Os::MacOs,
+                status_settings: self.tray_shows_title,
                 tray_hint: match &self.tray {
                     TrayState::Absent(reason) => Some(tray::no_tray_hint(reason)),
                     _ => None,

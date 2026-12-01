@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn png_decodes_to_rgba() {
         let asset = Asset {
-            png: include_bytes!("../../../../packaging/icons/tray/tray.png"),
+            png: include_bytes!("../../../../packaging/icons/tray/color-idle.png"),
             template: false,
         };
         let icon = asset.decode().unwrap();

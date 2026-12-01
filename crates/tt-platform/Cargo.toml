@@ -21,6 +21,11 @@ objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
 objc2-foundation = { version = "0.2", features = ["NSThread"] }
 
+# tray-icon's versions, for the menu bar item's font.
+objc2-06 = { package = "objc2", version = "0.6" }
+objc2-app-kit-03 = { package = "objc2-app-kit", version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSFont", "NSFontDescriptor", "NSResponder", "NSStatusBarButton", "NSStatusItem", "NSView"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # Re-exports muda as `tray_icon::menu`; no GTK (Linux uses ksni).
 tray-icon = { version = "0.27", default-features = false }
@@ -35,7 +40,7 @@ windows-native-keyring-store = "1"
 # Pure-Rust D-Bus client (no libdbus); async-io so blocking calls never nest a tokio runtime.
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 # async-io, not tokio: zbus/tokio would switch every zbus user (keychain) to tokio.
-ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking", "ayatana"] }
 
 [dev-dependencies]
 tempfile.workspace = true

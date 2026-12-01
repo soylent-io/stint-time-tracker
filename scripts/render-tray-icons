@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Render the tray status icons (committed) into packaging/icons/tray/:
+#   template-<state>[-error].png  macOS menu bar, black glyph + alpha, 36 px (18 pt @2x)
+#   color-<state>[-error].png     Windows and Linux, 32 px
+# States: idle (not tracking), running, paused, break. "-error": sync-error badge.
+#
+#   scripts/render-tray-icons
+#
+# Requires: rsvg-convert (librsvg), python3.
+set -euo pipefail
+
+OUT="$(cd "$(dirname "$0")/.." && pwd)/packaging/icons/tray"
+command -v rsvg-convert >/dev/null || { echo "rsvg-convert not found (install librsvg)" >&2; exit 1; }
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+python3 - "$tmp" <<'PY'
+import sys
+out = sys.argv[1]
+S = 'stroke="{c}" stroke-width="1.5" fill="none" stroke-linecap="round"'
+WATCH = '<rect x="7.5" y="0.75" width="3" height="2" rx="0.75" fill="{c}"/><circle cx="9" cy="10" r="6.25" ' + S + '/>'
+GLYPHS = {
+    "idle": WATCH + '<path d="M9 10 L11.8 7.2" ' + S + '/><circle cx="9" cy="10" r="1.1" fill="{c}"/>',
+    "running": WATCH + '<path d="M9 5.4 A4.6 4.6 0 0 1 9 14.6 Z" fill="{c}"/>',
+    "paused": WATCH + '<rect x="6.6" y="7.3" width="1.7" height="5.4" rx="0.5" fill="{c}"/><rect x="9.7" y="7.3" width="1.7" height="5.4" rx="0.5" fill="{c}"/>',
+    "break": '<path d="M3 7.5h9v4a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z" ' + S + '/><path d="M12 8.75h1.25a2 2 0 0 1 0 4H11.7" ' + S + '/><path d="M6 2.5v2.5M9 2.5v2.5" ' + S + '/>',
+}
+BG = {"idle": "#8A94A6", "running": "#1FB5A8", "paused": "#E8A33D", "break": "#7B61FF"}
+
+def svg(state, error, template):
+    c = "#000" if template else "#FFF"
+    glyph = GLYPHS[state].format(c=c)
+    if not template:
+        glyph = f'<rect x="0.5" y="0.5" width="17" height="17" rx="3.5" fill="{BG[state]}"/><g transform="translate(9 9) scale(0.72) translate(-9 -9.2)">{glyph}</g>'
+    if error:
+        # The glyph is cut around the badge so it stays readable.
+        glyph = ('<defs><mask id="m"><rect width="18" height="18" fill="#FFF"/><circle cx="14.5" cy="3.5" r="3.6" fill="#000"/></mask></defs>'
+                 f'<g mask="url(#m)">{glyph}</g>')
+        glyph += '<circle cx="14.5" cy="3.5" r="2.6" fill="{}"/>'.format("#000" if template else "#E5484D")
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">{glyph}</svg>'
+
+for state in GLYPHS:
+    for error in (False, True):
+        for template in (True, False):
+            name = ("template" if template else "color") + f"-{state}" + ("-error" if error else "")
+            open(f"{out}/{name}.svg", "w").write(svg(state, error, template))
+PY
+
+rm -f "$OUT"/*.png "$OUT"/*.svg
+mkdir -p "$OUT"
+for f in "$tmp"/*.svg; do
+  name="$(basename "$f" .svg)"
+  case "$name" in template-*) n=36 ;; *) n=32 ;; esac
+  rsvg-convert -w "$n" -h "$n" "$f" -o "$OUT/$name.png"
+done
+ls "$OUT"

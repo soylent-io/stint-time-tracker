@@ -1,9 +1,7 @@
 //! Tray / menu bar menu: built from core state, actions parsed back from item ids.
 
-use tt_core::os::Os;
 use tt_core::timer::RecentProject;
 use tt_core::worker::AppState;
-use tt_platform::tray::icons::Asset;
 use tt_platform::tray::{MenuItem, TrayMenu, Unavailable};
 
 use crate::ui;
@@ -82,21 +80,6 @@ pub fn summary(state: &AppState) -> String {
         .find(|s| !s.is_empty())
         .unwrap_or("Tracking");
     format!("{name} — since {}", ui::status::local_time(entry.start))
-}
-
-/// macOS: a black template glyph the system tints for light and dark menu
-/// bars (36 px, drawn at 18 pt). Windows and Linux: the colored app icon.
-pub fn icon(os: Os) -> Asset {
-    match os {
-        Os::MacOs => Asset {
-            png: include_bytes!("../../../packaging/icons/tray/tray-template@2x.png"),
-            template: true,
-        },
-        Os::Windows | Os::Linux => Asset {
-            png: include_bytes!("../../../packaging/icons/tray/tray.png"),
-            template: false,
-        },
-    }
 }
 
 /// The tray menu: summary, Stop, Start ▸ recent projects, Start…, Open window,
@@ -306,28 +289,6 @@ mod tests {
         assert_eq!(MenuAction::parse(STOP), Some(MenuAction::Stop));
         assert_eq!(MenuAction::parse("recent:x"), None);
         assert_eq!(MenuAction::parse(SUMMARY), None);
-    }
-
-    #[test]
-    fn every_platform_icon_is_embedded_and_decodes() {
-        for os in [Os::MacOs, Os::Windows, Os::Linux] {
-            let asset = icon(os);
-            let rgba = asset.decode().unwrap();
-            assert!(rgba.width >= 16 && rgba.width == rgba.height, "{os:?}");
-            assert_eq!(asset.template, os == Os::MacOs);
-        }
-    }
-
-    #[test]
-    fn template_icon_is_black_with_alpha() {
-        let rgba = icon(Os::MacOs).decode().unwrap();
-        let pixels = rgba.pixels.as_chunks::<4>().0;
-        assert!(
-            pixels
-                .iter()
-                .all(|&[r, g, b, a]| a == 0 || (r < 16 && g < 16 && b < 16))
-        );
-        assert!(pixels.iter().any(|p| p[3] > 0), "glyph is empty");
     }
 
     #[test]

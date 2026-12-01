@@ -435,3 +435,21 @@ fn recent_projects_are_distinct_combinations_newest_first() {
         }
     );
 }
+
+#[test]
+fn failed_entries_counts_entries_not_operations() {
+    let store = Store::open_in_memory().unwrap();
+    let (a, b) = (account("A"), account("B"));
+    store.insert_account(&a).unwrap();
+    store.insert_account(&b).unwrap();
+    let entry = TimeEntry::started(at(9, 0));
+    store.save_entry(&entry).unwrap();
+    assert_eq!(store.failed_entries(a.id).unwrap(), 0);
+    let start = store.enqueue(entry.id, a.id, Op::Start, None).unwrap();
+    let stop = store.enqueue(entry.id, a.id, Op::Stop, None).unwrap();
+    store.enqueue(entry.id, b.id, Op::Start, None).unwrap();
+    store.fail_queue_item(start, "rejected").unwrap();
+    store.fail_queue_item(stop, "rejected").unwrap();
+    assert_eq!(store.failed_entries(a.id).unwrap(), 1);
+    assert_eq!(store.failed_entries(b.id).unwrap(), 0, "other account");
+}

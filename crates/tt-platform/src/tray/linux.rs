@@ -4,15 +4,22 @@ use std::sync::Arc;
 
 use ksni::blocking::{Handle, TrayMethods};
 
-use super::{Config, ItemKind, MenuItem, Tray, TrayEvent, TrayMenu, Unavailable};
+use super::icons::Asset;
+use super::{
+    Config, ItemKind, MenuItem, Status, StatusChange, Tray, TrayEvent, TrayMenu, Unavailable,
+};
 
 type OnEvent = Arc<dyn Fn(TrayEvent) + Send + Sync>;
 
 /// State the ksni thread reads when the host asks for properties.
 struct Sni {
     id: String,
+    /// App name (`Title`); constant.
+    name: String,
     tooltip: String,
     icon: Vec<ksni::Icon>,
+    /// `XAyatanaLabel`; empty = none.
+    label: String,
     menu: TrayMenu,
     on_event: OnEvent,
 }
@@ -23,7 +30,16 @@ impl ksni::Tray for Sni {
     }
 
     fn title(&self) -> String {
-        self.tooltip.clone()
+        self.name.clone()
+    }
+
+    fn x_ayatana_label(&self) -> String {
+        self.label.clone()
+    }
+
+    /// The widest text the label can take, so the panel does not jiggle.
+    fn x_ayatana_label_guide(&self) -> String {
+        label_guide(&self.label)
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
@@ -49,15 +65,86 @@ impl ksni::Tray for Sni {
 
 struct LinuxTray {
     handle: Handle<Sni>,
+    status: Option<Status>,
+    shows_label: bool,
+}
+
+impl LinuxTray {
+    fn update(&self, f: impl FnOnce(&mut Sni) + Send) {
+        if self.handle.update(f).is_none() {
+            tracing::warn!("tray service stopped; not updated");
+        }
+    }
 }
 
 impl Tray for LinuxTray {
     fn set_menu(&mut self, menu: &TrayMenu) {
         let menu = menu.clone();
-        if self.handle.update(move |sni| sni.menu = menu).is_none() {
-            tracing::warn!("tray service stopped; menu not updated");
-        }
+        self.update(move |sni| sni.menu = menu);
     }
+
+    /// One D-Bus update with only the changed properties.
+    fn set_status(&mut self, status: &Status) {
+        let change = StatusChange::between(self.status.as_ref(), status);
+        let icon = match change.icon.as_ref().map(pixmap).transpose() {
+            Ok(icon) => icon,
+            Err(e) => {
+                tracing::warn!(error = %e, "tray icon unreadable");
+                None
+            }
+        };
+        let label = change
+            .title
+            .filter(|_| self.shows_label)
+            .map(Option::unwrap_or_default);
+        let tooltip = change.tooltip;
+        if icon.is_some() || label.is_some() || tooltip.is_some() {
+            self.update(move |sni| {
+                if let Some(icon) = icon {
+                    sni.icon = icon;
+                }
+                if let Some(label) = label {
+                    sni.label = label;
+                }
+                if let Some(tooltip) = tooltip {
+                    sni.tooltip = tooltip;
+                }
+            });
+        }
+        self.status = Some(status.clone());
+    }
+
+    fn shows_title(&self) -> bool {
+        self.shows_label
+    }
+}
+
+fn pixmap(asset: &Asset) -> Result<Vec<ksni::Icon>, String> {
+    let rgba = asset.decode()?;
+    Ok(vec![ksni::Icon {
+        width: i32::try_from(rgba.width).unwrap_or(0),
+        height: i32::try_from(rgba.height).unwrap_or(0),
+        data: rgba_to_argb(&rgba.pixels),
+    }])
+}
+
+/// Hosts known to draw `XAyatanaLabel` next to the icon, from
+/// `XDG_CURRENT_DESKTOP` (colon-separated): KDE Plasma and GNOME/Unity with
+/// the `AppIndicator` extension.
+fn shows_labels(current_desktop: &str) -> bool {
+    current_desktop.split(':').any(|d| {
+        ["kde", "gnome", "unity", "ubuntu"]
+            .iter()
+            .any(|known| d.eq_ignore_ascii_case(known))
+    })
+}
+
+/// Digits become `0`: the guide is as wide as any time with the same layout.
+fn label_guide(label: &str) -> String {
+    label
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect()
 }
 
 /// Not waited for: a stuck bus must not delay quitting, and the item goes
@@ -72,20 +159,21 @@ pub(super) fn create(
     config: &Config,
     on_event: impl Fn(TrayEvent) + Send + Sync + 'static,
 ) -> Result<Box<dyn Tray>, Unavailable> {
-    let rgba = config.icon.decode().map_err(Unavailable::Failed)?;
     let sni = Sni {
         id: config.id.clone(),
+        name: config.tooltip.clone(),
         tooltip: config.tooltip.clone(),
-        icon: vec![ksni::Icon {
-            width: i32::try_from(rgba.width).unwrap_or(0),
-            height: i32::try_from(rgba.height).unwrap_or(0),
-            data: rgba_to_argb(&rgba.pixels),
-        }],
+        icon: pixmap(&config.icon).map_err(Unavailable::Failed)?,
+        label: String::new(),
         menu: TrayMenu::default(),
         on_event: Arc::new(on_event),
     };
     let handle = sni.spawn().map_err(|e| map_error(&e))?;
-    Ok(Box::new(LinuxTray { handle }))
+    Ok(Box::new(LinuxTray {
+        handle,
+        status: None,
+        shows_label: shows_labels(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()),
+    }))
 }
 
 /// No watcher on the bus or no host showing items means "no tray host";
@@ -150,8 +238,10 @@ mod tests {
     fn sni(events: Arc<Mutex<Vec<TrayEvent>>>, menu: TrayMenu) -> Sni {
         Sni {
             id: "app".into(),
+            name: "App".into(),
             tooltip: "t".into(),
             icon: vec![],
+            label: String::new(),
             menu,
             on_event: Arc::new(move |e| events.lock().unwrap().push(e)),
         }
@@ -224,6 +314,27 @@ mod tests {
             map_error(&ksni::Error::WontShow),
             Unavailable::NoHost(_)
         ));
+    }
+
+    #[test]
+    fn label_hosts_from_current_desktop() {
+        for (desktop, labels) in [
+            ("KDE", true),
+            ("ubuntu:GNOME", true),
+            ("GNOME", true),
+            ("Unity", true),
+            ("XFCE", false),
+            ("X-Cinnamon", false),
+            ("", false),
+        ] {
+            assert_eq!(shows_labels(desktop), labels, "{desktop}");
+        }
+    }
+
+    #[test]
+    fn label_guide_keeps_layout_with_widest_digits() {
+        assert_eq!(label_guide("Docs · 12:34:56"), "Docs · 00:00:00");
+        assert_eq!(label_guide(""), "");
     }
 
     #[test]
