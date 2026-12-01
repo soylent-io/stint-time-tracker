@@ -10,10 +10,19 @@ pub mod welcome;
 
 use iced::widget::{button, center, column, container, opaque, row, space, stack, text};
 use iced::{Element, Length};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use tt_core::worker::AppState;
 
 use crate::app::Message;
 use style::STYLE;
+
+/// `t` in the system time zone, formatted with `strftime` directives.
+pub fn local_time(t: Timestamp, format: &str) -> String {
+    t.to_zoned_datetime(TimeZone::system())
+        .strftime(format)
+        .to_string()
+}
 
 /// Full app name: window title, About dialog.
 pub const APP_NAME: &str = "Stint - Time Tracking";

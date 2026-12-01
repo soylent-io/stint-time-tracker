@@ -11,8 +11,7 @@ description = "Jibble provider for Stint"
 [dependencies]
 tt-core.workspace = true
 async-trait.workspace = true
-chrono.workspace = true
-chrono-tz.workspace = true
+jiff.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true

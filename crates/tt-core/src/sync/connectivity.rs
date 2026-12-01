@@ -4,7 +4,7 @@
 //! Any HTTP response proves the host is reachable. OS network-change hints only
 //! trigger checks; they never set the state.
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::provider::ProviderError;
 
@@ -20,7 +20,7 @@ pub enum Connectivity {
         pending: usize,
     },
     Offline {
-        since: DateTime<Utc>,
+        since: Timestamp,
         pending: usize,
     },
     ProviderError {
@@ -44,10 +44,10 @@ enum Reach {
     Online,
     /// One network failure; waiting for confirmation.
     Suspect {
-        since: DateTime<Utc>,
+        since: Timestamp,
     },
     Offline {
-        since: DateTime<Utc>,
+        since: Timestamp,
     },
 }
 
@@ -62,14 +62,14 @@ pub enum Reaction {
 }
 
 /// How old `last_ok` may be when a window opens before a check runs.
-pub const STALE_AFTER: chrono::Duration = chrono::Duration::seconds(60);
+pub const STALE_AFTER: SignedDuration = SignedDuration::from_secs(60);
 /// Check interval while offline.
 pub const OFFLINE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct Tracker {
     reach: Reach,
-    last_ok: Option<DateTime<Utc>>,
+    last_ok: Option<Timestamp>,
     error: Option<(ErrorKind, String)>,
     /// A user-visible check is running.
     checking: bool,
@@ -92,7 +92,7 @@ impl Tracker {
     }
 
     /// Records the outcome of any provider request or check (`None` = success).
-    pub fn observe(&mut self, error: Option<&ProviderError>, now: DateTime<Utc>) -> Reaction {
+    pub fn observe(&mut self, error: Option<&ProviderError>, now: Timestamp) -> Reaction {
         match error {
             Some(e) if e.is_network() => match self.reach {
                 Reach::Unknown | Reach::Online => {
@@ -135,7 +135,7 @@ impl Tracker {
     }
 
     /// Records a check result.
-    pub fn check_done(&mut self, error: Option<&ProviderError>, now: DateTime<Utc>) -> Reaction {
+    pub fn check_done(&mut self, error: Option<&ProviderError>, now: Timestamp) -> Reaction {
         self.checking = false;
         match self.observe(error, now) {
             // A failed check confirms the failure; no further check needed.
@@ -155,12 +155,12 @@ impl Tracker {
         matches!(self.reach, Reach::Suspect { .. })
     }
 
-    pub fn last_ok(&self) -> Option<DateTime<Utc>> {
+    pub fn last_ok(&self) -> Option<Timestamp> {
         self.last_ok
     }
 
     /// A window opened: check when the last success is older than 60 s.
-    pub fn is_stale(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_stale(&self, now: Timestamp) -> bool {
         self.last_ok.is_none_or(|t| now - t > STALE_AFTER)
     }
 

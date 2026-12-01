@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::local;
 use crate::model::{AccountId, Catalog, SyncState, SyncTarget, TimeEntry};
@@ -51,7 +51,7 @@ fn take_remote(
     account: AccountId,
     catalog: &Catalog,
     r: &RemoteEntry,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) {
     let (client, project, activity) = names(catalog, r);
     entry.kind = r.kind.clone();
@@ -105,7 +105,7 @@ fn take_deletion(
     store: &Store,
     mut entry: TimeEntry,
     account: AccountId,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), StoreError> {
     store.drop_ops(entry.id, account)?;
     entry
@@ -129,7 +129,7 @@ pub fn merge(
     account: AccountId,
     range: DateRange,
     remote: &[RemoteEntry],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<MergeReport, StoreError> {
     store.tx(|s| {
         let catalog = s.catalog(account)?;

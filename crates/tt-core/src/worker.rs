@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use futures::{Stream, StreamExt};
+use jiff::{SignedDuration, Timestamp};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -57,7 +57,7 @@ pub enum Change {
     },
     Stop {
         id: EntryId,
-        end: DateTime<Utc>,
+        end: Timestamp,
     },
     Edit(TimeEntry),
     Delete(EntryId),
@@ -393,10 +393,10 @@ struct Worker {
 }
 
 /// Default visible range: the last 14 days and today.
-fn default_range(now: DateTime<Utc>) -> DateRange {
+fn default_range(now: Timestamp) -> DateRange {
     DateRange::new(
-        now - chrono::Duration::days(14),
-        now + chrono::Duration::days(1),
+        now - SignedDuration::from_hours(14 * 24),
+        now + SignedDuration::from_hours(24),
     )
 }
 
@@ -468,7 +468,7 @@ impl Worker {
         self.out.push_back(Event::Notice(message.into()));
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.config.clock.now()
     }
 
@@ -1041,7 +1041,7 @@ impl Worker {
                     self.observe(error.as_ref(), false);
                 }
                 if let Some(due) = report.next_due {
-                    let wait = (due - self.now()).to_std().unwrap_or_default();
+                    let wait = Duration::try_from(due - self.now()).unwrap_or_default();
                     self.timers.push = Some(Instant::now() + wait);
                 }
                 if report.pushed > 0 || pull {

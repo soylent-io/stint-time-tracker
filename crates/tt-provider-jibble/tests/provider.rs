@@ -1,6 +1,6 @@
 //! The Jibble provider against wiremock fixtures (`tests/fixtures/`).
 
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tt_core::model::{AccountId, EntryKind, RemoteRef, SyncMode, SyncTarget, TimeEntry};
 use tt_core::provider::{DateRange, Provider, ProviderError};
@@ -38,8 +38,8 @@ async fn setup() -> (MockServer, Jibble) {
     (server, jibble)
 }
 
-fn at(d: u32, h: u32, m: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap()
+fn at(d: u32, h: u32, m: u32) -> Timestamp {
+    format!("2026-11-{d:02}T{h:02}:{m:02}:00Z").parse().unwrap()
 }
 
 fn target(mode: SyncMode, key: &str) -> SyncTarget {
@@ -51,7 +51,7 @@ fn target(mode: SyncMode, key: &str) -> SyncTarget {
     }
 }
 
-fn entry(start: DateTime<Utc>, end: Option<DateTime<Utc>>) -> TimeEntry {
+fn entry(start: Timestamp, end: Option<Timestamp>) -> TimeEntry {
     let mut e = TimeEntry::started(start);
     e.end = end;
     e.description = "work".into();
@@ -529,7 +529,7 @@ async fn hour_entries_compare_by_date_and_duration() {
     assert!(!jibble.matches_local(&local, &t, h), "duration differs");
     // Punch times compare at whole seconds.
     let a = list.iter().find(|e| e.remote.key == "in-b").unwrap();
-    let mut punch_local = entry(a.start + chrono::Duration::milliseconds(400), a.end);
+    let mut punch_local = entry(a.start + SignedDuration::from_millis(400), a.end);
     punch_local.description = "B".into();
     let mut tp = target(SyncMode::ClockInOut, "");
     tp.project_id = Some("p-2".into());

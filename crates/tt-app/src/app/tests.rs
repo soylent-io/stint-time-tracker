@@ -458,7 +458,7 @@ fn account_view(pending: usize, needs_attention: Option<&str>) -> AccountView {
             },
             default_sync_mode: SyncMode::ClockInOut,
             needs_attention: needs_attention.map(str::to_owned),
-            created_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
         },
         current: true,
         pending,
@@ -703,7 +703,7 @@ fn status_bar_retry_and_auth_click() {
     let mut rx = with_core(&mut app);
     app.settings.onboarding_done = true;
     let id = open(&mut app);
-    let since = chrono::Utc::now();
+    let since = jiff::Timestamp::now();
     core_state(
         &mut app,
         AppState {
@@ -711,9 +711,7 @@ fn status_bar_retry_and_auth_click() {
             ..state(vec![])
         },
     );
-    let (icon, text) = ui::status::label(&app.core_state().connectivity, |t| {
-        t.with_timezone(&chrono::Local).format("%H:%M").to_string()
-    });
+    let (icon, text) = ui::status::label(&app.core_state().connectivity, ui::status::local_time);
     click(&mut app, id, &format!("{icon} {text}"));
     assert_eq!(next_command(&mut rx), Command::RetryNow);
 }

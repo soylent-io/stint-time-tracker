@@ -5,7 +5,8 @@
 //! Prints status codes, field names and error texts — never tokens or
 //! credential values. Every punch and hour entry it creates is archived again.
 
-use chrono::{Duration, SecondsFormat, Utc};
+use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tt_core::require_env;
 
@@ -57,8 +58,8 @@ fn show(label: &str, (status, body): &(u16, Value)) {
     }
 }
 
-fn iso(t: chrono::DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+fn iso(t: Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 #[tokio::test]
@@ -246,13 +247,17 @@ async fn spike() {
     );
 
     // 5. Full punch fields (audit fields?).
-    let today = Utc::now().date_naive();
-    let list_url = |from: chrono::NaiveDate| {
+    let today = Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
+    let list_url = |from: Date| {
         format!(
             "{TRACKING}/TimeEntries?$filter=(belongsToDate ge {from} and personId eq {person})&$orderby=time asc"
         )
     };
-    let existing = api.get(&list_url(today - Duration::days(30))).await;
+    let existing = api
+        .get(&list_url(today - SignedDuration::from_hours(30 * 24)))
+        .await;
     println!(
         "punches (30 d): {} n={} keys={:?}",
         existing.0,
@@ -261,9 +266,9 @@ async fn spike() {
     );
 
     // Clock out first if clocked in, so the spike starts from a clean state.
-    let base = Utc::now() - Duration::hours(3);
+    let base = Timestamp::now() - SignedDuration::from_hours(3);
     let mut created: Vec<String> = Vec::new();
-    let punch = |kind: &str, at: chrono::DateTime<Utc>, note: &str| {
+    let punch = |kind: &str, at: Timestamp, note: &str| {
         let mut b = json!({
             "id": uuid::Uuid::new_v4().to_string(),
             "personId": person,
@@ -293,7 +298,12 @@ async fn spike() {
     };
 
     if latest.1["type"] == "In" {
-        let r = post(punch("Out", Utc::now() - Duration::hours(4), "spike reset")).await;
+        let r = post(punch(
+            "Out",
+            Timestamp::now() - SignedDuration::from_hours(4),
+            "spike reset",
+        ))
+        .await;
         show("reset Out (backdated 4h)", &r);
     }
 
@@ -314,7 +324,7 @@ async fn spike() {
     show("duplicate id", &r);
 
     // 7. Switch: In while clocked in.
-    let in2 = punch("In", base + Duration::minutes(60), "spike B");
+    let in2 = punch("In", base + SignedDuration::from_mins(60), "spike B");
     let r = post(in2.clone()).await;
     show("In while clocked in (switch)", &r);
     if r.0 < 300 {
@@ -322,7 +332,7 @@ async fn spike() {
     }
 
     // 10. Backdated In inside the existing session (between A and B).
-    let in3 = punch("In", base + Duration::minutes(30), "spike split");
+    let in3 = punch("In", base + SignedDuration::from_mins(30), "spike split");
     let r = post(in3.clone()).await;
     show("backdated In inside session", &r);
     if r.0 < 300 {
@@ -330,7 +340,7 @@ async fn spike() {
     }
 
     // Out.
-    let out = punch("Out", base + Duration::minutes(120), "");
+    let out = punch("Out", base + SignedDuration::from_mins(120), "");
     let r = post(out.clone()).await;
     show("Out (past)", &r);
     if r.0 < 300 {
@@ -343,7 +353,7 @@ async fn spike() {
             .send(
                 reqwest::Method::PATCH,
                 &format!("{TRACKING}/TimeEntries/{first_id}"),
-                Some(json!({"time": iso(base - Duration::minutes(15))})),
+                Some(json!({"time": iso(base - SignedDuration::from_mins(15))})),
             )
             .await;
         show("PATCH time", &r);
@@ -387,7 +397,9 @@ async fn spike() {
     }
 
     // Listing: which punches, with what types and times.
-    let listed = api.get(&list_url(today - Duration::days(2))).await;
+    let listed = api
+        .get(&list_url(today - SignedDuration::from_hours(2 * 24)))
+        .await;
     for p in listed.1["value"].as_array().into_iter().flatten() {
         if created.iter().any(|c| p["id"] == *c) {
             println!(
@@ -396,7 +408,7 @@ async fn spike() {
             );
         }
     }
-    let with_archived = api.get(&format!("{TRACKING}/TimeEntries?$filter=(belongsToDate ge {} and personId eq {person} and status eq 'Archived')", today - Duration::days(2))).await;
+    let with_archived = api.get(&format!("{TRACKING}/TimeEntries?$filter=(belongsToDate ge {} and personId eq {person} and status eq 'Archived')", today - SignedDuration::from_hours(2 * 24))).await;
     println!(
         "archived filter: {} n={}",
         with_archived.0,
@@ -407,7 +419,7 @@ async fn spike() {
     let hour = json!({
         "id": uuid::Uuid::new_v4().to_string(),
         "personId": person,
-        "date": (today - Duration::days(1)).to_string(),
+        "date": (today - SignedDuration::from_hours(24)).to_string(),
         "duration": "PT30M",
         "note": "spike hour entry",
         "projectId": project,

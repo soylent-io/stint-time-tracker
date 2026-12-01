@@ -1,7 +1,8 @@
 //! Jibble JSON shapes and the organization's time-tracking policy.
 
-use chrono::{DateTime, NaiveDate, Utc};
-use chrono_tz::Tz;
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -40,7 +41,7 @@ pub struct Punch {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: PunchType,
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     pub project_id: Option<String>,
     pub activity_id: Option<String>,
     pub note: Option<String>,
@@ -56,7 +57,7 @@ pub struct Punch {
 #[serde(rename_all = "camelCase")]
 pub struct HourEntry {
     pub id: String,
-    pub date: NaiveDate,
+    pub date: Date,
     pub duration: String,
     pub project_id: Option<String>,
     pub activity_id: Option<String>,
@@ -91,8 +92,8 @@ pub struct WireProject {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PayPeriod {
-    pub start_date: NaiveDate,
-    pub end_date: NaiveDate,
+    pub start_date: Date,
+    pub end_date: Date,
     #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]
@@ -109,7 +110,7 @@ impl PayPeriod {
             )
     }
 
-    pub fn contains(&self, date: NaiveDate) -> bool {
+    pub fn contains(&self, date: Date) -> bool {
         self.start_date <= date && date <= self.end_date
     }
 }
@@ -120,7 +121,7 @@ impl PayPeriod {
 pub struct Policy {
     pub name: String,
     /// Zone of `belongsToDate` and hour-entry dates.
-    pub tz: Tz,
+    pub tz: TimeZone,
     pub selfie_required: bool,
     pub location_required: bool,
     /// Allowed clients (e.g. `Mobile`, `Web`, `Kiosk`); empty = unknown.
@@ -135,7 +136,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             name: String::new(),
-            tz: Tz::UTC,
+            tz: TimeZone::UTC,
             selfie_required: false,
             location_required: false,
             allowed_devices: Vec::new(),
@@ -157,7 +158,7 @@ impl Policy {
             name: text("name").unwrap_or_default().to_owned(),
             tz: text("ICalculationSettings/TimeSheetTimeZone")
                 .or_else(|| text("ICultureSettings/TimeZone"))
-                .and_then(|z| z.parse().ok())
+                .and_then(|z| TimeZone::get(z).ok())
                 .unwrap_or(d.tz),
             selfie_required: flag("ITimeTrackingSettings/IsSelfieRequired", false)
                 || text("ITimeTrackingSettings/VerificationMethod").is_some_and(|m| m != "None"),
@@ -237,7 +238,7 @@ mod tests {
             "ITimeTrackingSettings/IsSelfieRequired": false,
             "ITimeTrackingSettings/VerificationMethod": "None",
         })));
-        assert_eq!(p.tz, chrono_tz::Europe::Samara);
+        assert_eq!(p.tz.iana_name(), Some("Europe/Samara"));
         assert_eq!(p.name, "Acme");
         assert_eq!(p.warnings(), Vec::<String>::new());
     }
@@ -249,7 +250,7 @@ mod tests {
                 &json!({"ICalculationSettings/TimeSheetTimeZone": "Mars/Base"})
             )
             .tz,
-            Tz::UTC
+            TimeZone::UTC
         );
         assert_eq!(Policy::from_organization(&json!({})), Policy::default());
     }
@@ -307,7 +308,7 @@ mod tests {
     fn frozen_pay_periods() {
         let p: PayPeriod = serde_json::from_value(json!({"startDate": "2025-03-03", "endDate": "2025-03-09", "status": "Open", "locked": false})).unwrap();
         assert!(!p.frozen());
-        assert!(p.contains(NaiveDate::from_ymd_opt(2025, 3, 9).unwrap()));
+        assert!(p.contains(jiff::civil::date(2025, 3, 9)));
         let p: PayPeriod = serde_json::from_value(
             json!({"startDate": "2025-03-03", "endDate": "2025-03-09", "status": "Approved"}),
         )

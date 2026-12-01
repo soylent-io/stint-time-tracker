@@ -10,8 +10,9 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, NaiveDate, NaiveTime, SecondsFormat, Utc};
-use chrono_tz::Tz;
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use tt_core::model::{
     Activity, Catalog, Client as CatalogClient, Identity, Project, RemoteRef, SyncMode, SyncTarget,
@@ -62,8 +63,8 @@ const PAY_PERIODS_TTL: std::time::Duration = std::time::Duration::from_hours(1);
 const NAMESPACE: Uuid = Uuid::from_u128(0x5f1e_2c4a_7b3d_4e8f_9a10_b2c3_d4e5_f607);
 
 /// Punch and hour-entry times: whole seconds, UTC.
-fn wire_time(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+fn wire_time(t: Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 /// The fields Stint sets on punches and hour entries.
@@ -81,7 +82,7 @@ pub fn credentials(client_id: &str, client_secret: &str) -> Credentials {
 
 #[derive(Default)]
 struct PayPeriodCache {
-    fetched: Option<(Instant, NaiveDate, NaiveDate)>,
+    fetched: Option<(Instant, Date, Date)>,
     periods: Vec<PayPeriod>,
     warned: bool,
 }
@@ -151,16 +152,15 @@ impl Jibble {
         }
     }
 
-    fn local_date(tz: Tz, t: DateTime<Utc>) -> NaiveDate {
-        t.with_timezone(&tz).date_naive()
+    fn local_date(tz: &TimeZone, t: Timestamp) -> Date {
+        t.to_zoned_datetime(tz.clone()).date()
     }
 
-    fn midnight(tz: Tz, d: NaiveDate) -> DateTime<Utc> {
-        let naive = d.and_time(NaiveTime::MIN);
-        naive
-            .and_local_timezone(tz)
-            .earliest()
-            .map_or(naive.and_utc(), |t| t.to_utc())
+    /// The first instant of `d` in `tz` (later of two midnights after a DST gap).
+    fn midnight(tz: &TimeZone, d: Date) -> Timestamp {
+        d.to_zoned_datetime(tz.clone())
+            .and_then(|z| z.start_of_day())
+            .map_or_else(|_| Timestamp::default(), |z| z.timestamp())
     }
 
     /// Idempotent id for one record of one queued operation.
@@ -185,7 +185,7 @@ impl Jibble {
         &self,
         kind: &str,
         id: &str,
-        at: DateTime<Utc>,
+        at: Timestamp,
         entry: Option<&TimeEntry>,
         target: &SyncTarget,
     ) -> Result<()> {
@@ -230,11 +230,11 @@ impl Jibble {
         &self,
         entry: &TimeEntry,
         target: &SyncTarget,
-        end: DateTime<Utc>,
+        end: Timestamp,
     ) -> Result<Value> {
         let tz = self.policy().await?.tz;
         let mut body = fields(entry, target);
-        body["date"] = json!(Self::local_date(tz, entry.start).to_string());
+        body["date"] = json!(Self::local_date(&tz, entry.start).to_string());
         body["duration"] = json!(duration::format(end - entry.start));
         Ok(body)
     }
@@ -263,7 +263,7 @@ impl Jibble {
 
     /// Frozen (approved or locked) pay periods covering `from..=to`, reused
     /// for an hour. Unavailable periods (e.g. no permission) are logged once.
-    async fn frozen_periods(&self, person: &str, from: NaiveDate, to: NaiveDate) -> Vec<PayPeriod> {
+    async fn frozen_periods(&self, person: &str, from: Date, to: Date) -> Vec<PayPeriod> {
         let mut cache = self.pay_periods.lock().await;
         let fresh = cache
             .fetched
@@ -551,8 +551,12 @@ impl Provider for Jibble {
         let tz = self.policy().await?.tz;
         // belongsToDate and hour-entry dates are local dates in the org's zone:
         // widen by a day each side to cover the whole UTC range.
-        let from = Self::local_date(tz, range.start) - Duration::days(1);
-        let to = Self::local_date(tz, range.end) + Duration::days(1);
+        let from = Self::local_date(&tz, range.start)
+            .yesterday()
+            .unwrap_or(Date::MIN);
+        let to = Self::local_date(&tz, range.end)
+            .tomorrow()
+            .unwrap_or(Date::MAX);
         let (punches, hours, frozen) = tokio::join!(
             self.client.get_all::<Punch>(
                 self.tracking("TimeEntries")
@@ -573,7 +577,7 @@ impl Provider for Jibble {
         let mut entries = timeline::entries(&punches?);
         for h in hours? {
             match duration::parse(&h.duration) {
-                Some(d) => entries.push(timeline::hour_entry(&h, Self::midnight(tz, h.date), d)),
+                Some(d) => entries.push(timeline::hour_entry(&h, Self::midnight(&tz, h.date), d)),
                 None => {
                     tracing::warn!(entry = %h.id, duration = %h.duration, "Jibble hour entry with an unreadable duration skipped");
                 }
@@ -581,7 +585,7 @@ impl Provider for Jibble {
         }
         if !frozen.is_empty() {
             for e in &mut entries {
-                let date = Self::local_date(tz, e.start);
+                let date = Self::local_date(&tz, e.start);
                 e.locked = frozen.iter().any(|p| p.contains(date));
             }
         }
@@ -599,14 +603,14 @@ impl Provider for Jibble {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .map_or(Tz::UTC, |p| p.tz);
-            let len = |s: DateTime<Utc>, e: Option<DateTime<Utc>>| e.map(|e| (e - s).num_seconds());
+                .map_or(TimeZone::UTC, |p| p.tz.clone());
+            let len = |s: Timestamp, e: Option<Timestamp>| e.map(|e| (e - s).as_secs());
             return same_fields
-                && Self::local_date(tz, local.start) == Self::local_date(tz, remote.start)
+                && Self::local_date(&tz, local.start) == Self::local_date(&tz, remote.start)
                 && len(local.start, local.end) == len(remote.start, remote.end);
         }
         // Punch times have whole seconds.
-        let sec = |t: DateTime<Utc>| t.timestamp();
+        let sec = |t: Timestamp| t.as_second();
         same_fields
             && sec(local.start) == sec(remote.start)
             && local.end.map(sec) == remote.end.map(sec)
@@ -744,13 +748,12 @@ pub fn edit_impact(
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use tt_core::model::AccountId;
 
     use super::*;
 
-    fn at(h: u32, m: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 2, h, m, 0).unwrap()
+    fn at(h: u32, m: u32) -> Timestamp {
+        format!("2026-11-02T{h:02}:{m:02}:00Z").parse().unwrap()
     }
 
     fn clock(start: (u32, u32), end: Option<(u32, u32)>, remote: RemoteRef) -> TimeEntry {

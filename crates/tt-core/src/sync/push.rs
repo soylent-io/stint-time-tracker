@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::backoff;
 use crate::clock::Clock;
@@ -28,11 +28,11 @@ pub struct PushReport {
     /// The batch stopped on this retryable or auth error.
     pub stopped_on: Option<ProviderError>,
     /// Earliest time a deferred operation becomes due.
-    pub next_due: Option<DateTime<Utc>>,
+    pub next_due: Option<Timestamp>,
 }
 
 /// The next due operation, respecting per-entry order.
-fn next_due_head(queue: &[QueueHead], now: DateTime<Utc>) -> Option<i64> {
+fn next_due_head(queue: &[QueueHead], now: Timestamp) -> Option<i64> {
     let mut blocked = HashSet::new();
     queue
         .iter()
@@ -50,7 +50,7 @@ fn next_due_head(queue: &[QueueHead], now: DateTime<Utc>) -> Option<i64> {
 }
 
 /// Earliest retry time of a deferred, not failed operation.
-fn next_retry(queue: &[QueueHead], now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+fn next_retry(queue: &[QueueHead], now: Timestamp) -> Option<Timestamp> {
     queue
         .iter()
         .filter(|q| !q.failed && q.next_attempt_at > now)
@@ -181,8 +181,7 @@ pub async fn push(
                 // Back off from when the request ended (it may have timed out).
                 let now = clock.now();
                 let attempts = item.attempts + 1;
-                let delay = chrono::Duration::from_std(backoff::random_delay(attempts))
-                    .unwrap_or_else(|_| chrono::Duration::minutes(15));
+                let delay = backoff::random_delay(attempts);
                 s.defer_queue_item(item.id, attempts, now + delay, &error.to_string())?;
                 report.next_due = next_retry(&s.queue_heads(account)?, now);
                 report.stopped_on = Some(error);
@@ -331,8 +330,9 @@ mod tests {
             let before = env.clock.now();
             let report = env.push().await;
             let due = report.next_due.unwrap();
-            delays.push((due - before).num_milliseconds());
-            tokio::time::advance((due - before).to_std().unwrap()).await;
+            let wait = due - before;
+            delays.push(wait.as_millis());
+            tokio::time::advance(std::time::Duration::try_from(wait).unwrap()).await;
         }
         let expected = [5_000, 10_000, 20_000, 40_000];
         for (d, e) in delays.iter().zip(expected) {

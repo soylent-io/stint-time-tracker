@@ -6,7 +6,7 @@
 //! Needs `JIBBLE_CLIENT_ID` and `JIBBLE_CLIENT_SECRET`; `JIBBLE_ENV=test`
 //! selects the test environment. Prints counts only, never data or secrets.
 
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use tt_core::provider::{DateRange, Provider};
 use tt_core::require_env;
 use tt_provider_jibble::{Hosts, Jibble};
@@ -42,9 +42,12 @@ async fn read_only_contract() {
         }
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let entries = jibble
-        .list(DateRange::new(now - Duration::days(14), now))
+        .list(DateRange::new(
+            now - SignedDuration::from_hours(14 * 24),
+            now,
+        ))
         .await
         .expect("list");
     for e in &entries {

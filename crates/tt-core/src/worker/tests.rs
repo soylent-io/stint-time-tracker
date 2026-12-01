@@ -658,8 +658,8 @@ async fn catalog_refreshes_hourly_and_survives_offline() {
 async fn catch_up_is_offered_on_login_and_sends_entries() {
     let mut h = Harness::new().await;
     for i in 0..3 {
-        let mut e = TimeEntry::started(h.clock.now() - chrono::Duration::hours(5 - i));
-        e.end = Some(e.start + chrono::Duration::minutes(30));
+        let mut e = TimeEntry::started(h.clock.now() - SignedDuration::from_hours(5 - i));
+        e.end = Some(e.start + SignedDuration::from_mins(30));
         h.send(Command::Change(Change::New {
             entry: e,
             mode: None,
@@ -684,8 +684,8 @@ async fn catch_up_is_offered_on_login_and_sends_entries() {
 #[tokio::test(start_paused = true)]
 async fn not_now_sends_nothing_and_offer_returns_from_settings() {
     let mut h = Harness::new().await;
-    let mut e = TimeEntry::started(h.clock.now() - chrono::Duration::hours(2));
-    e.end = Some(e.start + chrono::Duration::minutes(30));
+    let mut e = TimeEntry::started(h.clock.now() - SignedDuration::from_hours(2));
+    e.end = Some(e.start + SignedDuration::from_mins(30));
     h.send(Command::Change(Change::New {
         entry: e,
         mode: None,
@@ -752,8 +752,8 @@ async fn pull_imports_remote_entries() {
         remote: crate::model::RemoteRef::new("web-1"),
         sync_mode: SyncMode::Timer,
         kind: crate::model::EntryKind::Work,
-        start: h.clock.now() - chrono::Duration::hours(2),
-        end: Some(h.clock.now() - chrono::Duration::hours(1)),
+        start: h.clock.now() - SignedDuration::from_hours(2),
+        end: Some(h.clock.now() - SignedDuration::from_hours(1)),
         client_id: None,
         project_id: None,
         activity_id: None,
@@ -836,11 +836,11 @@ async fn stale_pull_does_not_undo_a_push() {
     h.send(Command::Refresh);
     h.idle(1).await;
     // ...while a new entry is created at the provider, then deleted locally.
-    let mut created = TimeEntry::started(h.clock.now() - chrono::Duration::hours(2));
-    created.end = Some(created.start + chrono::Duration::minutes(30));
+    let mut created = TimeEntry::started(h.clock.now() - SignedDuration::from_hours(2));
+    created.end = Some(created.start + SignedDuration::from_mins(30));
     created.description = "created".into();
-    let mut deleted = TimeEntry::started(h.clock.now() - chrono::Duration::hours(4));
-    deleted.end = Some(deleted.start + chrono::Duration::minutes(30));
+    let mut deleted = TimeEntry::started(h.clock.now() - SignedDuration::from_hours(4));
+    deleted.end = Some(deleted.start + SignedDuration::from_mins(30));
     deleted.description = "deleted".into();
     for entry in [&created, &deleted] {
         h.send(Command::Change(Change::New {
@@ -884,8 +884,8 @@ async fn switching_accounts_mid_sync_keeps_syncing() {
     // A push for the first account is in flight (create waits on the gate)...
     let gate = Arc::new(tokio::sync::Notify::new());
     h.fake.state.lock().unwrap().hold_create = Some(gate.clone());
-    let mut first = TimeEntry::started(h.clock.now() - chrono::Duration::hours(2));
-    first.end = Some(first.start + chrono::Duration::minutes(30));
+    let mut first = TimeEntry::started(h.clock.now() - SignedDuration::from_hours(2));
+    first.end = Some(first.start + SignedDuration::from_mins(30));
     h.send(Command::Change(Change::New {
         entry: first,
         mode: None,
@@ -898,8 +898,8 @@ async fn switching_accounts_mid_sync_keeps_syncing() {
     h.idle(1).await;
     // The second account still pushes its own changes.
     h.fake.clear_calls();
-    let mut next = TimeEntry::started(h.clock.now() - chrono::Duration::hours(1));
-    next.end = Some(next.start + chrono::Duration::minutes(10));
+    let mut next = TimeEntry::started(h.clock.now() - SignedDuration::from_hours(1));
+    next.end = Some(next.start + SignedDuration::from_mins(10));
     h.send(Command::Change(Change::New {
         entry: next,
         mode: None,

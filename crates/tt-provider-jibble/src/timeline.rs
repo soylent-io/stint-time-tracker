@@ -4,7 +4,7 @@
 //! open entry is ignored and logged. Archived `In` punches are reported as
 //! deleted entries so foreign deletions can win.
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use tt_core::model::{EntryKind, RemoteRef, SyncMode};
 use tt_core::provider::RemoteEntry;
 
@@ -20,7 +20,7 @@ pub const PREV_IN: &str = "prev_in";
 
 fn punch_entry(
     punch: &Punch,
-    end: Option<DateTime<Utc>>,
+    end: Option<Timestamp>,
     remote: RemoteRef,
     deleted: bool,
 ) -> RemoteEntry {
@@ -41,7 +41,7 @@ fn punch_entry(
 }
 
 /// An hour entry starting at `start` (the date's local midnight).
-pub fn hour_entry(h: &HourEntry, start: DateTime<Utc>, duration: Duration) -> RemoteEntry {
+pub fn hour_entry(h: &HourEntry, start: Timestamp, duration: SignedDuration) -> RemoteEntry {
     RemoteEntry {
         remote: RemoteRef::new(&h.id),
         sync_mode: SyncMode::HourEntry,
@@ -113,20 +113,18 @@ pub fn entries(punches: &[Punch]) -> Vec<RemoteEntry> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
-
     use super::*;
 
     type Row = (
-        DateTime<Utc>,
-        Option<DateTime<Utc>>,
+        Timestamp,
+        Option<Timestamp>,
         String,
         Vec<(String, String)>,
         bool,
     );
 
-    fn at(h: u32, m: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 2, h, m, 0).unwrap()
+    fn at(h: u32, m: u32) -> Timestamp {
+        format!("2026-11-02T{h:02}:{m:02}:00Z").parse().unwrap()
     }
 
     fn punch(id: &str, kind: PunchType, h: u32, m: u32, project: &str) -> Punch {

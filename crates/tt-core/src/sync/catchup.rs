@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::catalog;
 use crate::model::{AccountId, Catalog, EntryId, SyncMode, SyncState, TimeEntry};
@@ -25,7 +25,7 @@ pub struct CatchUpPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unmatched {
     pub entry: EntryId,
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     pub names: Vec<String>,
 }
 

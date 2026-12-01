@@ -1,6 +1,5 @@
 //! "Sync N entries to <provider>?" question with a Details view.
 
-use chrono::Local;
 use iced::widget::{button, checkbox, column, container, row, text};
 use iced::{Element, Length};
 use tt_core::worker::CatchUpOffer;
@@ -45,7 +44,7 @@ pub fn dialog(
                 col = col.push(
                     text(format!(
                         "{} — {}",
-                        u.start.with_timezone(&Local).format("%Y-%m-%d %H:%M"),
+                        super::local_time(u.start, "%Y-%m-%d %H:%M"),
                         u.names.join(", ")
                     ))
                     .size(small),
@@ -96,7 +95,7 @@ mod tests {
                 pending_delete: vec![EntryId::new()],
                 unmatched: vec![Unmatched {
                     entry: EntryId::new(),
-                    start: chrono::Utc::now(),
+                    start: jiff::Timestamp::now(),
                     names: vec!["Project \"X\"".into()],
                 }],
             },
