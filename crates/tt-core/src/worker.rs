@@ -270,6 +270,8 @@ enum JobResult {
     Pushed(Result<push::PushReport, StoreError>),
     Pulled {
         range: DateRange,
+        /// [`Worker::pushes`] when the pull started.
+        pushes: u64,
         result: Result<Vec<RemoteEntry>, ProviderError>,
     },
     CatalogFetched(Result<Catalog, ProviderError>),
@@ -354,6 +356,8 @@ struct Jobs {
     pull: Job,
     catalog: Job,
     check: Job,
+    /// Pull once the running push finishes.
+    pull_after_push: bool,
 }
 
 struct Worker {
@@ -377,6 +381,9 @@ struct Worker {
     /// Ask the catch-up question when the running catalog refresh ends.
     offer_after_catalog: bool,
     jobs: Jobs,
+    /// Pushes started so far. A pull that overlapped a push lists a stale
+    /// remote state, so its result is dropped and the pull repeated.
+    pushes: u64,
     timers: Timers,
     /// Active catalog of the current account (or the local one).
     catalog: Arc<Catalog>,
@@ -434,6 +441,7 @@ impl Worker {
             catch_up: None,
             offer_after_catalog: false,
             jobs: Jobs::default(),
+            pushes: 0,
             timers: Timers::default(),
             catalog: Arc::default(),
             network,
@@ -814,6 +822,7 @@ impl Worker {
         if !self.jobs.push.request() {
             return;
         }
+        self.pushes += 1;
         self.timers.push = None;
         let (store, clock) = (self.store.clone(), self.config.clock.clone());
         self.spawn_job(async move {
@@ -834,14 +843,19 @@ impl Worker {
         let Some((provider, _)) = self.syncing_allowed() else {
             return;
         };
+        if self.jobs.push.running {
+            self.jobs.pull_after_push = true;
+            return;
+        }
         if !self.jobs.pull.request() {
             return;
         }
         self.timers.pull = None;
-        let range = self.range;
+        let (range, pushes) = (self.range, self.pushes);
         self.spawn_job(async move {
             JobResult::Pulled {
                 range,
+                pushes,
                 result: provider.list(range).await,
             }
         });
@@ -998,9 +1012,15 @@ impl Worker {
             },
             JobResult::Pushed(report) => {
                 let again = self.jobs.push.finish();
+                let pull = std::mem::take(&mut self.jobs.pull_after_push);
                 let report = match report {
                     Ok(r) => r,
-                    Err(e) => return tracing::error!(error = %e, "push failed in the store"),
+                    Err(e) => {
+                        if pull {
+                            self.spawn_pull();
+                        }
+                        return tracing::error!(error = %e, "push failed in the store");
+                    }
                 };
                 for error in &report.outcomes {
                     self.observe(error.as_ref(), false);
@@ -1009,34 +1029,18 @@ impl Worker {
                     let wait = (due - self.now()).to_std().unwrap_or_default();
                     self.timers.push = Some(Instant::now() + wait);
                 }
-                if report.pushed > 0 {
+                if report.pushed > 0 || pull {
                     self.spawn_pull();
                 }
                 if again {
                     self.spawn_push();
                 }
             }
-            JobResult::Pulled { range, result } => {
-                let again = self.jobs.pull.finish();
-                if self.window_open {
-                    self.timers.pull = Some(Instant::now() + PULL_EVERY);
-                }
-                self.observe(result.as_ref().err(), false);
-                if let (Ok(remote), Some(live)) = (result, &self.live) {
-                    let (provider, account, now) =
-                        (live.provider.clone(), live.account.id, self.now());
-                    match self.with_store(|s| {
-                        merge::merge(s, provider.as_ref(), account, range, &remote, now)
-                    }) {
-                        Ok(report) if report.restored > 0 => self.spawn_push(),
-                        Ok(_) => {}
-                        Err(e) => tracing::error!(error = %e, "merging pulled entries failed"),
-                    }
-                }
-                if again {
-                    self.spawn_pull();
-                }
-            }
+            JobResult::Pulled {
+                range,
+                pushes,
+                result,
+            } => self.on_pulled(range, pushes, result),
             JobResult::CatalogFetched(result) => {
                 let again = self.jobs.catalog.finish();
                 self.timers.catalog = Some(Instant::now() + CATALOG_EVERY);
@@ -1069,6 +1073,36 @@ impl Worker {
                     self.spawn_check();
                 }
             }
+        }
+    }
+
+    fn on_pulled(
+        &mut self,
+        range: DateRange,
+        pushes: u64,
+        result: Result<Vec<RemoteEntry>, ProviderError>,
+    ) {
+        let again = self.jobs.pull.finish();
+        if self.window_open {
+            self.timers.pull = Some(Instant::now() + PULL_EVERY);
+        }
+        self.observe(result.as_ref().err(), false);
+        if result.is_ok() && pushes != self.pushes {
+            // A push ran meanwhile: the list may predate its changes.
+            return self.spawn_pull();
+        }
+        if let (Ok(remote), Some(live)) = (result, &self.live) {
+            let (provider, account, now) = (live.provider.clone(), live.account.id, self.now());
+            match self
+                .with_store(|s| merge::merge(s, provider.as_ref(), account, range, &remote, now))
+            {
+                Ok(report) if report.restored > 0 => self.spawn_push(),
+                Ok(_) => {}
+                Err(e) => tracing::error!(error = %e, "merging pulled entries failed"),
+            }
+        }
+        if again {
+            self.spawn_pull();
         }
     }
 
@@ -1192,9 +1226,18 @@ impl Worker {
                     },
                     |l| l.provider.capabilities(),
                 );
-                let connectivity = self
-                    .tracker
-                    .status(&account.display_name, s.waiting_count(account.id)?);
+                let connectivity = match &account.needs_attention {
+                    // Syncing stays paused until new credentials, even if a
+                    // later check succeeds.
+                    Some(reason) if !self.tracker.is_offline() => Connectivity::ProviderError {
+                        kind: ErrorKind::Auth,
+                        provider: account.display_name.clone(),
+                        message: reason.clone(),
+                    },
+                    _ => self
+                        .tracker
+                        .status(&account.display_name, s.waiting_count(account.id)?),
+                };
                 (account.display_name.clone(), capabilities, connectivity)
             }
         };
