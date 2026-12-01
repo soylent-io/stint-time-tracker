@@ -7,7 +7,7 @@ Users need to see what they tracked, check that it reached the provider, and pic
 ## What Changes
 
 - Add a scrollable history in the main window, newest end time first, with the running entry pinned on top.
-- Each row shows start, end, duration, client/project/activity, description and sync state.
+- Each row shows start, end, duration, client/project/activity, description and a synced / not synced indicator for the current provider.
 - Group rows by local day with a day total.
 - Load older entries in date-range pages while scrolling; pull them from the provider as they load.
 - Add a refresh action.

@@ -10,7 +10,7 @@
 ## 2. History UI
 
 - [ ] 2.1 Build `src/ui/history.rs`: `scrollable` column over a flat `Vec<HistoryRow>` of day headers and entry rows, rows wrapped in `lazy` keyed by entry id+version; verify an `iced_test` test renders headers, rows and totals
-- [ ] 2.2 Show sync state markers and failure text; verify UI test with pending and failed fixtures
+- [ ] 2.2 Show the synced / not synced indicator for the current provider (none in local-only mode) and error text on hover or selection; verify `iced_test` tests with synced, pending, failed and outdated fixtures (all non-synced states show "not synced")
 - [ ] 2.3 Pin the running entry and update its elapsed time; verify UI test that the running row stays first
 - [ ] 2.4 Load the next page when scrolling within 10 rows of the end, show loading and "No older entries"; verify UI test scrolling through 3 pages
 - [ ] 2.5 Add Refresh button and "Start again" row action (edit/delete hooks for change 8, hidden per capabilities); verify UI tests for both actions

@@ -28,7 +28,7 @@
 
 - [ ] 5.1 Implement the per-account queue worker on the tokio runtime with ordered processing per entry; verify a test that queues start+stop offline and asserts call order on a mock provider
 - [ ] 5.2 Implement backoff (5 s doubling, 15 min cap, jitter) and retryable/non-retryable/auth classification; verify with paused-time tokio tests
-- [ ] 5.3 Implement pull + merge by remote id with the conflict rule (current account only; outdated or queued local changes win); verify tests for remote-only insert, remote delete with and without other targets, remote-wins marking other targets outdated, local-dirty-wins
+- [ ] 5.3 Implement pull for the current account: import unknown remote entries, and for known entries queue `update`/`create` restoring local values on any remote difference or deletion; verify tests for remote-only import, remote edit restored, remote delete re-created, and no change when equal
 - [ ] 5.4a Sync edits and deletes to the current account only and mark other targets `Outdated`/`PendingDelete` (tombstone until all targets gone), without prompts; verify in-memory tests with two accounts for edit, delete and switching back
 - [ ] 5.4 Emit state snapshots and errors as `Message::State` from the core subscription; verify with an integration test that drives `update` from the subscription stream
 - [ ] 5.5 Add `Connectivity` state, outcome classification (network vs HTTP), debounce, and `Provider::ping()` with default `verify()`; verify with mock-provider tests for each scenario in the connection requirements of `specs/entry-sync/spec.md` using paused tokio time

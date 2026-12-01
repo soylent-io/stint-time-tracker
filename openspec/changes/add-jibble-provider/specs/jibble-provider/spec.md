@@ -85,23 +85,19 @@ In hour entry mode, a running entry SHALL exist only locally. On stop, the syste
 - **THEN** the hour entry is dated on the start day with a duration of 1 h
 
 ### Requirement: Remote state reconciliation
-The system SHALL pull Jibble punches and hour entries for the visible date range and turn each person's ordered punches into entries: an `In` starts an entry that ends at the next punch, whether `Out` or another `In` (a switch). The system SHALL detect sessions started, switched or stopped outside the app.
+The system SHALL pull Jibble punches and hour entries for the visible date range and turn each person's ordered punches into entries: an `In` starts an entry that ends at the next punch, whether `Out` or another `In` (a switch). Entries made entirely outside the app SHALL be imported. Punches made outside the app that end or split an entry the app already has SHALL be undone, because local data is authoritative.
 
 #### Scenario: Clocked in from another device
-- **WHEN** the user clocked in from the Jibble mobile app and the next sync runs
+- **WHEN** nothing runs locally, the user clocked in from the Jibble mobile app, and the next sync runs
 - **THEN** the app shows a running entry with that start time, project and activity
 
-#### Scenario: Clocked out elsewhere
-- **WHEN** the app shows a running clock in/out entry and Jibble reports the person clocked out
-- **THEN** the app ends the entry at Jibble's `Out` time and stops its timer
-
 #### Scenario: Switch made in Jibble
-- **WHEN** Jibble contains `In` 09:00 project A, `In` 10:30 project B, `Out` 12:00
-- **THEN** the app shows two entries: A 09:00–10:30 and B 10:30–12:00
+- **WHEN** Jibble contains `In` 09:00 project A, `In` 10:30 project B, `Out` 12:00, none known locally
+- **THEN** the app imports two entries: A 09:00–10:30 and B 10:30–12:00
 
-#### Scenario: Switched elsewhere while running
-- **WHEN** the app shows project A running and the user switched to project B in the Jibble mobile app at 11:00
-- **THEN** after the next sync the app shows A ending at 11:00 and B running since 11:00
+#### Scenario: Clocked out elsewhere while running
+- **WHEN** project A runs locally and the user clocked out in the Jibble mobile app at 11:00
+- **THEN** after the next sync A is still running locally and the foreign `Out` punch is archived in Jibble
 
 #### Scenario: Orphan clock-out
 - **WHEN** an `Out` punch has no preceding `In` on or before its day

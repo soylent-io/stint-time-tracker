@@ -11,7 +11,7 @@ Every create, start, stop, edit and delete SHALL be saved locally first and show
 
 #### Scenario: Start while offline
 - **WHEN** the user starts tracking with no network connection
-- **THEN** the running entry appears immediately with a pending sync state
+- **THEN** the running entry appears immediately, marked not synced
 
 ### Requirement: Ordered retry with backoff
 Unsent changes SHALL be retried automatically with increasing delay, capped at 15 minutes. Changes to the same entry MUST reach the provider in the order they were made.
@@ -25,15 +25,15 @@ Unsent changes SHALL be retried automatically with increasing delay, capped at 1
 - **THEN** the provider receives the start before the stop
 
 ### Requirement: Per-provider sync state
-Each entry SHALL record a sync state for every provider it is synced to: synced, pending, failed, outdated (changed locally while that provider was not current) or pending delete. A failed state MUST show that provider's error and offer retry.
+Each entry SHALL record a sync state for every provider it is synced to: synced, pending, failed, outdated (changed locally while that provider was not current) or pending delete. The UI SHALL show one indicator per entry for the current provider only: synced or not synced (nothing in local-only mode); detailed states and other providers' states are kept for sync but not shown. A not-synced entry with an error MUST show the provider's error on hover or selection and offer retry.
 
-#### Scenario: Synced to two providers
-- **WHEN** an entry was synced to Jibble and later to Clockify
-- **THEN** the entry shows Jibble and Clockify each with its own sync state
+#### Scenario: Only the current provider is shown
+- **WHEN** an entry is synced to Jibble and outdated for Clockify, and Jibble is current
+- **THEN** the entry shows only "synced"
 
 #### Scenario: Provider rejects a change
 - **WHEN** the current provider rejects a change with a non-retryable error
-- **THEN** the entry is marked failed for that provider with the error text, automatic retries stop for it, and the user can retry or edit it
+- **THEN** the entry shows not synced with the error text, automatic retries stop for it, and the user can retry or edit it
 
 ### Requirement: Changes sync to the current provider only
 Edits and deletes SHALL apply locally at once and sync only to the current provider, without asking. Every other provider that has the entry SHALL be marked outdated (after an edit) or pending delete (after a delete) and SHALL receive the change only when it becomes current again and the user confirms the catch-up sync.
@@ -53,27 +53,27 @@ Provider and network errors SHALL be reported to the user and logged. Authentica
 - **WHEN** the provider answers a sync request with an authentication error that a credential refresh does not fix
 - **THEN** the account is marked as needing attention, syncing pauses, and the settings window prompts for new credentials
 
-### Requirement: Pull and merge remote entries
-The app SHALL fetch the current provider's entries for the date range being viewed and merge them with local entries by remote id. Remote entries unknown locally MUST be added; when an entry is missing remotely, its target for that provider MUST be removed, and the entry removed locally if no other provider has it.
+### Requirement: Pull and import new remote entries
+The app SHALL fetch the current provider's entries for the date range being viewed. Remote entries not known locally (created in the provider's own apps) MUST be imported. Remote changes or deletions of entries the app already has MUST NOT change local data (see the conflict rule).
 
 #### Scenario: Entry created in the web app
 - **WHEN** an entry for today was created in the current provider's web app and the list refreshes
-- **THEN** it appears in the history
+- **THEN** it appears in the history, synced to that provider
 
-#### Scenario: Entry deleted in the web app
-- **WHEN** an entry synced only to the current provider was deleted remotely and the list for its date refreshes
-- **THEN** it disappears from the history
+#### Scenario: Clocked in on another device
+- **WHEN** nothing runs locally and the user started tracking in the provider's mobile app
+- **THEN** after the next sync the app shows that entry running
 
-### Requirement: Conflict rule
-When an entry changed both locally and in the current provider, the remote version SHALL win unless the entry has unsent or outdated changes for that provider; in that case the local version MUST be sent and overwrite the remote one.
+### Requirement: Local data is authoritative
+For entries the app already has, local data SHALL always win. When a pull finds an entry changed or deleted in the current provider, the app SHALL keep the local version and queue an update (or re-create) so the provider matches local data again.
 
-#### Scenario: Remote edit, no local changes
-- **WHEN** an entry without pending local changes for the current provider was edited in that provider
-- **THEN** the local entry takes the remote values, and other providers that have it are marked outdated
+#### Scenario: Edited in the web app
+- **WHEN** an entry synced to Jibble was edited in Jibble's web app
+- **THEN** after the next sync the local entry is unchanged and Jibble is updated back to the local values
 
-#### Scenario: Both edited
-- **WHEN** an entry with pending or outdated local changes for the current provider was also edited there
-- **THEN** the local values are sent and replace the remote ones
+#### Scenario: Deleted in the web app
+- **WHEN** an entry synced to Jibble was deleted in Jibble's web app
+- **THEN** the entry stays in the history and is created in Jibble again
 
 ### Requirement: Durable local store
 Entries and queued changes SHALL survive app restarts and crashes. The store MUST be upgraded automatically between app versions and the app MUST refuse to open a store written by a newer version.

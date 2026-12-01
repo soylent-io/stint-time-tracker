@@ -11,7 +11,7 @@ The app SHALL let the user add an account by choosing a provider and entering it
 
 #### Scenario: Valid credentials
 - **WHEN** the user enters valid credentials and confirms
-- **THEN** the account is saved, shown with the provider's user and organization name, and becomes the active account
+- **THEN** the account is saved, shown with the provider's user and organization name, and becomes the current account
 
 #### Scenario: Invalid credentials
 - **WHEN** the provider rejects the credentials
@@ -33,11 +33,11 @@ Account secrets (API keys, client secrets, tokens) MUST be stored only in the op
 - **THEN** the account is not saved and the app names the missing service
 
 ### Requirement: One current provider
-At most one account SHALL be current at a time; with none, the app is in local-only mode. New entries, the running timer and live sync SHALL use the current account and its catalog. The history SHALL show all entries on this computer with their per-provider sync status. The data model MUST allow several stored accounts.
+At most one account SHALL be current at a time; with none, the app is in local-only mode. New entries, the running timer and live sync SHALL use the current account and its catalog. The history SHALL show all entries on this computer with their sync state for the current provider only. The data model MUST allow several stored accounts.
 
 #### Scenario: Switching the current account
 - **WHEN** the user makes another stored account current
-- **THEN** the start form and menu bar use that account's catalog, and the history still shows all entries with their per-provider sync status
+- **THEN** the start form and menu bar use that account's catalog, and the history still shows all entries with their sync state for that account
 
 #### Scenario: Switching while tracking
 - **WHEN** an entry is running and the user switches the current account

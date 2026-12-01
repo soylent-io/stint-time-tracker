@@ -7,10 +7,10 @@ Lets users take and end breaks that the provider records as breaks rather than a
 ## ADDED Requirements
 
 ### Requirement: Break availability
-Break controls SHALL be shown only when the active account's provider supports breaks. The available break types SHALL come from the provider; for Jibble, from the break types of the person's work schedule, or a single generic "Break" when the schedule defines none.
+Break controls SHALL be shown only when the current account's provider supports breaks. The available break types SHALL come from the provider; for Jibble, from the break types of the person's work schedule, or a single generic "Break" when the schedule defines none.
 
 #### Scenario: Provider without breaks
-- **WHEN** the active account is a Clockify account
+- **WHEN** the current account is a Clockify account
 - **THEN** no break controls are shown
 
 #### Scenario: Several break types

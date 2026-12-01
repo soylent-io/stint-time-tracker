@@ -18,15 +18,19 @@ The history SHALL list finished entries sorted by end time, newest first. A runn
 - **THEN** it is the first row, marked as running, with its elapsed time
 
 ### Requirement: Entry row content
-Each row SHALL show start time, end time, duration, client, project, activity (when the provider supports activities), description and sync state. Missing optional values MUST be shown as empty, not as placeholders that look like data.
+Each row SHALL show start time, end time, duration, client, project, activity (when the provider supports activities), description and a synced / not synced indicator for the current provider (no indicator in local-only mode). Missing optional values MUST be shown as empty, not as placeholders that look like data.
 
 #### Scenario: Entry without project
 - **WHEN** an entry has no client or project
 - **THEN** its row shows the times, duration and description, and leaves the client and project empty
 
-#### Scenario: Failed sync
-- **WHEN** an entry failed to sync
-- **THEN** its row shows a failed marker and the error on hover or selection
+#### Scenario: Not synced
+- **WHEN** an entry is not yet synced to the current provider
+- **THEN** its row shows the not-synced indicator
+
+#### Scenario: Sync error
+- **WHEN** an entry failed to sync to the current provider
+- **THEN** its row shows the not-synced indicator and the error on hover or selection
 
 ### Requirement: Grouped by day with totals
 Rows SHALL be grouped under day headers in the local time zone, each showing that day's total tracked time. An entry SHALL appear under the day of its end time.

@@ -14,7 +14,8 @@ Every user-facing feature reads and writes time entries that ultimately live in 
 - Add a `LocalOnly` provider that keeps entries on this computer, for development, tests and users without an account.
 - Add an Accounts section to the settings window.
 - Add first-run onboarding: a one-time welcome dialog to connect a provider (guided credential setup, verification, default sync mode) or continue local-only, and a "Sync N entries to <provider>?" question when a provider becomes current.
-- Per-provider sync status: entries store client/project/activity by name and have a sync state per provider; Stint syncs only with the current provider (none in local-only mode); other providers are marked outdated / pending delete and catch up when they become current again.
+- Local data is authoritative: entries created in a provider's own apps are imported; remote edits or deletions of known entries are overwritten with local values.
+- Per-provider sync status: entries store client/project/activity by name and have a sync state per provider (the UI shows only the current provider's); Stint syncs only with the current provider (none in local-only mode); other providers are marked outdated / pending delete and catch up when they become current again.
 - Add offline detection and a connection status bar at the top of the main window (Online, Syncing, Offline since …, Provider error, Local only) with Retry now.
 
 ## Capabilities
