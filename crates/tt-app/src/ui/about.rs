@@ -1,7 +1,7 @@
 //! About dialog: version, license and third-party licenses.
 
-use iced::widget::{button, column, container, text};
-use iced::{Element, Length};
+use iced::Element;
+use iced::widget::{button, column, text};
 
 use super::APP_NAME;
 use super::style::STYLE;
@@ -29,7 +29,7 @@ pub fn dialog<'a>() -> Element<'a, Message> {
         column![text("Third-party licenses").size(STYLE.text_size)].spacing(2),
         |col, line| col.push(text(*line).size(STYLE.small_text_size)),
     );
-    container(
+    super::style::dialog(
         column![
             text(APP_NAME).size(STYLE.title_size),
             text(VERSION_LABEL).size(STYLE.text_size),
@@ -39,8 +39,5 @@ pub fn dialog<'a>() -> Element<'a, Message> {
         ]
         .spacing(STYLE.spacing),
     )
-    .padding(STYLE.padding)
-    .width(Length::Shrink)
-    .style(container::bordered_box)
     .into()
 }

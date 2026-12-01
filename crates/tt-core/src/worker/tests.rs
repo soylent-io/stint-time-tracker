@@ -1065,7 +1065,7 @@ async fn invalid_starts_and_stops_are_refused_with_a_reason() {
     let Event::Notice(message) = h.event().await else {
         panic!()
     };
-    assert!(message.contains("before the start"), "{message}");
+    assert!(message.contains("after the start"), "{message}");
     // Stopping earlier than now is fine.
     h.send(Command::Stop {
         end: Some(now - SignedDuration::from_mins(10)),
@@ -1285,4 +1285,205 @@ async fn local_only_history_is_complete() {
     h.stop_entry(&e);
     let s = h.wait(|s| s.history.len() == 1).await;
     assert!(s.history_complete && !s.history_loading);
+}
+
+// ---- editing (change 8) ----
+
+/// A finished entry from 1 h to 30 min ago, created through the worker.
+async fn finished_entry(h: &mut Harness, description: &str) -> TimeEntry {
+    let e = h.start_entry(description);
+    h.idle(60).await;
+    h.stop_entry(&e);
+    h.idle(5).await;
+    store_of(h).entry(e.id).unwrap().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn edit_is_validated_and_saved() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    let e = finished_entry(&mut h, "a").await;
+    let mut bad = e.clone();
+    bad.end = Some(bad.start - SignedDuration::from_mins(1));
+    h.send(Command::Change(Change::Edit {
+        entry: bad,
+        mode: None,
+        linked: vec![],
+    }));
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert_eq!(message, "The end must be after the start.");
+    let mut good = e.clone();
+    good.start = e.start - SignedDuration::from_mins(30);
+    good.description = "b".into();
+    h.send(Command::Change(Change::Edit {
+        entry: good,
+        mode: None,
+        linked: vec![],
+    }));
+    h.idle(5).await;
+    let saved = store_of(&h).entry(e.id).unwrap().unwrap();
+    assert_eq!(
+        (saved.start, saved.description.as_str()),
+        (e.start - SignedDuration::from_mins(30), "b")
+    );
+    assert!(h.fake.methods().contains(&"update"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn edit_and_delete_follow_capabilities() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    let e = finished_entry(&mut h, "a").await;
+    {
+        let mut s = h.fake.state.lock().unwrap();
+        s.capabilities.edit = false;
+        s.capabilities.delete = false;
+    }
+    let mut edited = e.clone();
+    edited.description = "b".into();
+    h.send(Command::Change(Change::Edit {
+        entry: edited,
+        mode: None,
+        linked: vec![],
+    }));
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(
+        message.ends_with("does not allow editing entries."),
+        "{message}"
+    );
+    h.send(Command::Change(Change::Delete(e.id)));
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(
+        message.ends_with("does not allow deleting entries."),
+        "{message}"
+    );
+    assert_eq!(store_of(&h).entry(e.id).unwrap().unwrap().description, "a");
+}
+
+#[tokio::test(start_paused = true)]
+async fn offline_delete_hides_at_once_and_syncs_later() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    let e = finished_entry(&mut h, "a").await;
+    h.wait(|s| s.history.iter().any(|x| x.id == e.id)).await;
+    h.fake.set_offline(true);
+    h.send(Command::Change(Change::Delete(e.id)));
+    h.wait(|s| s.history.iter().all(|x| x.id != e.id)).await;
+    assert!(
+        h.fake.remote().values().any(|r| r.description == "a"),
+        "still at the provider"
+    );
+    h.fake.set_offline(false);
+    h.send(Command::RetryNow);
+    h.idle(60).await;
+    assert!(h.fake.remote().is_empty());
+    assert_eq!(store_of(&h).entry(e.id).unwrap(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn linked_changes_are_previewed_and_saved_together() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    let a = finished_entry(&mut h, "a").await;
+    let b = finished_entry(&mut h, "b").await;
+    // The provider reports that moving B's start also moves A's end.
+    let new_start = b.start - SignedDuration::from_mins(10);
+    h.fake.state.lock().unwrap().impact = vec![crate::provider::EntryChange {
+        id: a.id,
+        start: a.start,
+        end: Some(new_start),
+    }];
+    let mut edited = b.clone();
+    edited.start = new_start;
+    h.send(Command::PreviewEdit {
+        entry: edited.clone(),
+        mode: None,
+    });
+    let Event::EditPreview(preview) = h.event().await else {
+        panic!()
+    };
+    assert_eq!(preview.linked.len(), 1);
+    assert_eq!(preview.linked[0].end, (a.end, Some(new_start)));
+    assert_eq!(preview.overlap, None, "a linked change is not an overlap");
+    // Saved with other linked changes than the provider reports now: refused.
+    h.send(Command::Change(Change::Edit {
+        entry: edited.clone(),
+        mode: None,
+        linked: vec![],
+    }));
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains("check the edit again"), "{message}");
+    h.send(Command::Change(Change::Edit {
+        entry: edited,
+        mode: None,
+        linked: preview.linked,
+    }));
+    h.idle(5).await;
+    let store = store_of(&h);
+    assert_eq!(store.entry(b.id).unwrap().unwrap().start, new_start);
+    assert_eq!(store.entry(a.id).unwrap().unwrap().end, Some(new_start));
+}
+
+#[tokio::test(start_paused = true)]
+async fn preview_names_an_overlap() {
+    let mut h = Harness::new().await;
+    let a = finished_entry(&mut h, "first").await;
+    let b = finished_entry(&mut h, "second").await;
+    let mut edited = b.clone();
+    edited.start = a.start;
+    h.send(Command::PreviewEdit {
+        entry: edited,
+        mode: None,
+    });
+    let Event::EditPreview(preview) = h.event().await else {
+        panic!()
+    };
+    let overlap = preview.overlap.unwrap();
+    assert_eq!((overlap.label.as_str(), overlap.allowed), ("first", true));
+    assert_eq!(overlap.adjusted.0, a.end.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn overlap_is_refused_where_the_mode_cannot_overlap() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    let a = finished_entry(&mut h, "first").await;
+    let b = finished_entry(&mut h, "second").await;
+    h.fake.state.lock().unwrap().no_overlap = true;
+    let mut edited = b.clone();
+    edited.start = a.start;
+    h.send(Command::PreviewEdit {
+        entry: edited.clone(),
+        mode: None,
+    });
+    let Event::EditPreview(preview) = h.event().await else {
+        panic!()
+    };
+    assert_eq!(preview.overlap.map(|o| o.allowed), Some(false));
+    assert_eq!(
+        (preview.start, preview.end),
+        (edited.start, edited.end),
+        "echoes its input"
+    );
+    h.send(Command::Change(Change::Edit {
+        entry: edited,
+        mode: None,
+        linked: vec![],
+    }));
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(
+        message.contains("cannot record overlapping entries"),
+        "{message}"
+    );
+    assert_eq!(store_of(&h).entry(b.id).unwrap().unwrap().start, b.start);
 }

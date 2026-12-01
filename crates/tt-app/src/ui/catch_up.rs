@@ -1,7 +1,7 @@
 //! "Sync N entries to <provider>?" question with a Details view.
 
-use iced::widget::{button, checkbox, column, container, row, text};
-use iced::{Element, Length};
+use iced::Element;
+use iced::widget::{button, checkbox, column, row, text};
 use tt_core::worker::CatchUpOffer;
 
 use super::style::STYLE;
@@ -72,11 +72,7 @@ pub fn dialog(
         buttons =
             buttons.push(button(text("Details").size(size)).on_press(Message::CatchUpDetails));
     }
-    container(col.push(buttons))
-        .padding(STYLE.padding)
-        .width(Length::Shrink)
-        .style(container::bordered_box)
-        .into()
+    super::style::dialog(col.push(buttons)).into()
 }
 
 #[cfg(test)]

@@ -4,14 +4,14 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use iced::widget::{Column, button, column, container, lazy, row, scrollable, space};
+use iced::widget::{Column, button, column, container, lazy, row, scrollable, space, tooltip};
 use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use tt_core::history::{self, SyncMark};
 use tt_core::model::{AccountId, EntryId, TimeEntry};
-use tt_core::timer::format_duration;
+use tt_core::timer::{self, format_duration};
 use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
@@ -32,8 +32,14 @@ pub enum Msg {
     More,
     Refresh,
     StartAgain(EntryId),
+    /// Open the edit dialog (handled by the app).
+    Edit(EntryId),
+    /// Ask to delete (handled by the app).
+    Delete(EntryId),
     /// Show or hide a row's sync details.
     Select(EntryId),
+    /// Send a rejected entry again.
+    Retry(EntryId),
 }
 
 /// What the list shows, rebuilt only when its inputs change (not on every
@@ -45,6 +51,9 @@ struct Model {
     rows_per_page: Vec<usize>,
     /// The oldest day with entries.
     oldest: Option<Date>,
+    /// Why editing / deleting is not possible (the provider's limit).
+    edit_blocked: Option<String>,
+    delete_blocked: Option<String>,
 }
 
 /// Everything the model is built from.
@@ -57,26 +66,25 @@ struct Inputs {
     selected: Option<EntryId>,
     today: Date,
     time: TimeFormat,
+    /// What the provider allows, and its name for the reasons.
+    edit: bool,
+    delete: bool,
+    provider: String,
 }
 
 impl Inputs {
+    /// Equal, comparing the entries by identity (a new snapshot of the same
+    /// entries is a new `Arc`).
     fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.history, &other.history)
-            && (
-                self.pages,
-                self.current,
-                self.activities,
-                self.selected,
-                self.today,
-                self.time,
-            ) == (
-                other.pages,
-                other.current,
-                other.activities,
-                other.selected,
-                other.today,
-                other.time,
-            )
+            && self.pages == other.pages
+            && self.current == other.current
+            && self.activities == other.activities
+            && self.selected == other.selected
+            && self.today == other.today
+            && self.time == other.time
+            && (self.edit, self.delete) == (other.edit, other.delete)
+            && self.provider == other.provider
     }
 }
 
@@ -133,13 +141,23 @@ impl HistoryView {
             selected: self.selected,
             today: history::local_date(now, &tz),
             time,
+            edit: core.capabilities.edit,
+            delete: core.capabilities.delete,
+            provider: core.provider_name.clone(),
         };
         if self.model.as_ref().is_some_and(|m| m.inputs.same(&inputs)) {
             return;
         }
         let days = history::days(&inputs.history, &tz);
         let rows_per_page = history::rows_per_page(&days, inputs.pages, inputs.today);
+        let caps = &core.capabilities;
         let model = Model {
+            edit_blocked: timer::check_editable(caps, &inputs.provider)
+                .err()
+                .map(|e| e.to_string()),
+            delete_blocked: timer::check_delete(caps, &inputs.provider)
+                .err()
+                .map(|e| e.to_string()),
             oldest: days.last().map(|d| d.date),
             rows_per_page,
             days: days
@@ -158,6 +176,11 @@ impl HistoryView {
         };
         self.model = Some(Arc::new(model));
         self.version += 1;
+    }
+
+    /// Why the provider does not allow editing, if it does not.
+    pub fn edit_blocked(&self) -> Option<&str> {
+        self.model.as_ref()?.edit_blocked.as_deref()
     }
 
     pub fn list_end(&self, core: &AppState) -> ListEnd {
@@ -219,6 +242,8 @@ impl HistoryView {
             Msg::More => self.load_more(core),
             Msg::Refresh => Some(Command::Refresh),
             Msg::StartAgain(id) => Some(Command::StartAgain(id)),
+            Msg::Edit(_) | Msg::Delete(_) => None,
+            Msg::Retry(id) => Some(Command::RetryEntry(id)),
             Msg::Select(id) => {
                 self.selected = (self.selected != Some(id)).then_some(id);
                 self.refresh(core, now, time);
@@ -226,19 +251,6 @@ impl HistoryView {
             }
         }
     }
-}
-
-/// "Project · Client · Activity" (activity only when the provider has
-/// activities); empty when none is set.
-pub fn names(entry: &TimeEntry, activities: bool) -> String {
-    let activity = entry.activity.as_ref().filter(|_| activities);
-    [&entry.project, &entry.client]
-        .into_iter()
-        .flatten()
-        .chain(activity)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 /// "09:00 – 10:30", with "(+1)" when it ends on a later day.
@@ -258,15 +270,36 @@ fn row_data(entry: &TimeEntry, inputs: &Inputs, tz: &TimeZone) -> RowData {
         duration: entry.end.map_or_else(String::new, |end| {
             format_duration(end.duration_since(entry.start))
         }),
-        names: names(entry, inputs.activities),
+        names: tt_core::edit::entry_names(entry, inputs.activities),
         description: entry.description.clone(),
         mark: history::sync_mark(entry, inputs.current),
         selected: inputs.selected == Some(entry.id),
     }
 }
 
+/// A row action, disabled with the reason as a tooltip when `blocked`.
+pub fn action<M: Clone + 'static>(
+    label: &'static str,
+    blocked: Option<&str>,
+    msg: M,
+) -> Element<'static, M> {
+    let b = button(small(label));
+    match blocked {
+        None => b.on_press(msg).into(),
+        Some(reason) => tooltip(
+            b,
+            container(small(reason.to_owned()))
+                .padding(4)
+                .style(container::bordered_box),
+            tooltip::Position::Top,
+        )
+        .into(),
+    }
+}
+
 fn entry_row<M: Clone + 'static>(
     d: &RowData,
+    model: &Model,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'static, M> {
     let mark: Element<'static, M> = match &d.mark {
@@ -283,16 +316,29 @@ fn entry_row<M: Clone + 'static>(
         column![body(d.names.clone()), small(d.description.clone())].width(Length::Fill),
         mark,
         button(small("Start again")).on_press(wrap(Msg::StartAgain(d.id))),
+        action("Edit", model.edit_blocked.as_deref(), wrap(Msg::Edit(d.id))),
+        action(
+            "Delete",
+            model.delete_blocked.as_deref(),
+            wrap(Msg::Delete(d.id))
+        ),
     ]
     .spacing(STYLE.spacing)
     .align_y(Alignment::Center);
     let mut col = column![main].spacing(2);
     if let (true, SyncMark::NotSynced { error }) = (d.selected, &d.mark) {
-        col = col.push(small(
-            error
-                .clone()
-                .unwrap_or_else(|| "Waiting to be sent.".to_owned()),
-        ));
+        col = col.push(match error {
+            // A rejected change waits for the user: retry it.
+            Some(error) => Element::from(
+                row![
+                    small(error.clone()),
+                    button(small("Retry")).on_press(wrap(Msg::Retry(d.id))),
+                ]
+                .spacing(STYLE.spacing)
+                .align_y(Alignment::Center),
+            ),
+            None => small("Waiting to be sent.").into(),
+        });
     }
     col.into()
 }
@@ -332,7 +378,7 @@ fn rows<M: Clone + 'static>(
             .padding([STYLE.spacing / 2.0, 0.0]),
         );
         for data in &day.rows {
-            list = list.push(entry_row(data, wrap));
+            list = list.push(entry_row(data, model, wrap));
         }
     }
     list.into()
@@ -454,12 +500,14 @@ mod tests {
             time_range(&e, &tz, TimeFormat { h24: false }),
             "11:30 PM – 1:15 AM (+1)"
         );
-        assert_eq!(names(&e, true), "", "nothing set: empty");
+        assert_eq!(
+            tt_core::edit::entry_names(&e, true),
+            "",
+            "nothing set: empty"
+        );
         e.project = Some("Web".into());
         e.client = Some("Acme".into());
         e.activity = Some("Dev".into());
-        assert_eq!(names(&e, true), "Web · Acme · Dev");
-        assert_eq!(names(&e, false), "Web · Acme");
     }
 
     fn with_state(mut e: TimeEntry, account: AccountId, state: SyncState) -> TimeEntry {
@@ -520,6 +568,12 @@ mod tests {
         state.update(Msg::Select(failed), &core, now(), H24);
         let mut ui = iced_test::simulator(view(&state, &core, |m| m));
         assert!(ui.find("Period locked").is_ok());
+        ui.click("Retry").unwrap();
+        assert_eq!(ui.into_messages().collect::<Vec<_>>(), [Msg::Retry(failed)]);
+        assert_eq!(
+            state.update(Msg::Retry(failed), &core, now(), H24),
+            Some(Command::RetryEntry(failed))
+        );
         let not_synced = core
             .history
             .iter()

@@ -43,6 +43,8 @@ pub struct FakeState {
     pub hold_list: Option<Arc<tokio::sync::Notify>>,
     /// Ranges passed to `list`, in order.
     pub listed: Vec<DateRange>,
+    /// No sync mode allows overlapping entries.
+    pub no_overlap: bool,
 }
 
 /// Fake provider: records calls, returns scripted errors and keeps remote
@@ -247,6 +249,10 @@ impl Provider for FakeProvider {
 
     fn edit_impact(&self, _: &TimeEntry, _: &TimeEntry, _: &[TimeEntry]) -> Vec<EntryChange> {
         self.state.lock().unwrap().impact.clone()
+    }
+
+    fn allows_overlap(&self, _mode: crate::model::SyncMode) -> bool {
+        !self.state.lock().unwrap().no_overlap
     }
 
     fn runs_locally(&self, _mode: crate::model::SyncMode) -> bool {

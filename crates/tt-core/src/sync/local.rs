@@ -8,7 +8,7 @@ use jiff::Timestamp;
 
 use crate::catalog;
 use crate::model::{AccountId, Catalog, EntryId, SyncMode, SyncState, TimeEntry};
-use crate::store::{Op, Store, StoreError};
+use crate::store::{Op, QueueItem, Store, StoreError};
 
 /// The provider that syncs live; `None` everywhere below = local-only mode.
 #[derive(Debug, Clone)]
@@ -21,12 +21,7 @@ pub struct Current {
 impl Current {
     /// The current account with its cached catalog; `None` in local-only mode.
     pub fn load(store: &Store) -> std::result::Result<Option<Self>, StoreError> {
-        let Some(account) = store
-            .current_account()?
-            .map(|id| store.account(id))
-            .transpose()?
-            .flatten()
-        else {
+        let Some(account) = store.current_account_record()? else {
             return Ok(None);
         };
         Ok(Some(Self {
@@ -165,11 +160,16 @@ pub fn record_stop(
     })
 }
 
-/// Saves an edited entry and queues `update` with the before-state.
+/// Saves an edited entry and queues `update` with the before-state. A
+/// queued create, start or update not yet being sent already carries the
+/// latest values, so repeated edits keep one operation with the original
+/// before-state. With `mode` different from the target's sync mode, the entry
+/// is removed at the provider and created again in the new mode.
 pub fn record_edit(
     store: &Store,
     current: Option<&Current>,
     mut after: TimeEntry,
+    mode: Option<SyncMode>,
     now: Timestamp,
 ) -> Result<TimeEntry> {
     store.tx(|s| {
@@ -177,15 +177,28 @@ pub fn record_edit(
         ensure_single_running(s, &after)?;
         after.targets.clone_from(&before.targets);
         after.deleted = false;
-        if before.same_content(&after) {
+        let account = current.map(|c| c.account);
+        let new_mode = mode.filter(|m| {
+            account
+                .and_then(|a| before.target(a))
+                .is_some_and(|t| t.sync_mode != *m)
+        });
+        if before.same_content(&after) && new_mode.is_none() {
             return Ok(before);
         }
         after.updated_at = now;
-        let account = current.map(|c| c.account);
         if let Some(c) = current
             && catalog::retarget(&mut after, c.account, &c.catalog)
         {
-            s.enqueue(after.id, c.account, Op::Update, Some(&before))?;
+            let unsent = s.unsent_ops(after.id, c.account)?;
+            if let Some(mode) = new_mode {
+                change_mode(s, c.account, &before, &mut after, mode, &unsent)?;
+            } else if !unsent
+                .iter()
+                .any(|q| matches!(q.op, Op::Create | Op::Start | Op::Update))
+            {
+                s.enqueue(after.id, c.account, Op::Update, Some(&before))?;
+            }
             // A change by the user resumes a rejected entry's sync.
             s.resume_entry(after.id, c.account)?;
         }
@@ -193,6 +206,35 @@ pub fn record_edit(
         s.save_entry(&after)?;
         Ok(after)
     })
+}
+
+/// Queues the sync-mode change: unsent operations are dropped, the record
+/// at the provider (if any, or one an operation being sent may create) is
+/// deleted, and the entry is created again in `mode`. The local entry keeps
+/// its id and data; its remote stays until the provider confirms the delete.
+fn change_mode(
+    s: &Store,
+    account: AccountId,
+    before: &TimeEntry,
+    after: &mut TimeEntry,
+    mode: SyncMode,
+    unsent: &[QueueItem],
+) -> Result<()> {
+    for q in unsent {
+        s.remove_queue_item(q.id)?;
+    }
+    // The first dropped update knows the provider's version.
+    let remote_version = unsent
+        .iter()
+        .find_map(|q| q.before.as_ref().filter(|_| q.op == Op::Update))
+        .unwrap_or(before);
+    let target = after.target_mut(account).expect("retargeted");
+    target.sync_mode = mode;
+    if target.remote.is_some() || s.has_ops(after.id, account)? {
+        s.enqueue(after.id, account, Op::Delete, Some(remote_version))?;
+    }
+    s.enqueue(after.id, account, Op::for_new(after), None)?;
+    Ok(())
 }
 
 /// Deletes an entry locally: it disappears at once, the current provider gets a
@@ -393,7 +435,7 @@ mod tests {
         let e = synced_to_both(&store, a, b);
         let mut after = e.clone();
         after.description = "changed".into();
-        let saved = record_edit(&store, Some(&current(a, &c)), after, at(12, 0)).unwrap();
+        let saved = record_edit(&store, Some(&current(a, &c)), after, None, at(12, 0)).unwrap();
         assert_eq!(saved.target(a).unwrap().state, SyncState::Pending);
         assert_eq!(saved.target(b).unwrap().state, SyncState::Outdated);
         let queue = store.queue(a).unwrap();
@@ -411,6 +453,7 @@ mod tests {
             &store,
             Some(&current(a, &Catalog::default())),
             e.clone(),
+            None,
             at(12, 0),
         )
         .unwrap();
@@ -447,13 +490,109 @@ mod tests {
         let e = synced_to_both(&store, a, b);
         let mut after = e.clone();
         after.description = "edited on A".into();
-        record_edit(&store, Some(&current(a, &c)), after.clone(), at(12, 0)).unwrap();
+        record_edit(
+            &store,
+            Some(&current(a, &c)),
+            after.clone(),
+            None,
+            at(12, 0),
+        )
+        .unwrap();
         // B becomes current: a later edit queues for B, A becomes outdated.
         after.description = "edited on B".into();
-        let saved = record_edit(&store, Some(&current(b, &c)), after, at(13, 0)).unwrap();
+        let saved = record_edit(&store, Some(&current(b, &c)), after, None, at(13, 0)).unwrap();
         assert_eq!(saved.target(a).unwrap().state, SyncState::Outdated);
         assert_eq!(saved.target(b).unwrap().state, SyncState::Pending);
         assert_eq!(ops(&store, b), [Op::Update]);
+    }
+
+    #[test]
+    fn repeated_edits_keep_one_update_with_the_first_before() {
+        let (store, a, b) = setup();
+        let c = Catalog::default();
+        let e = synced_to_both(&store, a, b);
+        for (i, desc) in ["one", "two", "three"].into_iter().enumerate() {
+            let mut after = store.entry(e.id).unwrap().unwrap();
+            after.description = desc.into();
+            record_edit(
+                &store,
+                Some(&current(a, &c)),
+                after,
+                None,
+                at(12, u32::try_from(i).unwrap()),
+            )
+            .unwrap();
+        }
+        let queue = store.queue(a).unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].op, Op::Update);
+        assert_eq!(
+            queue[0].before.as_ref().map(|b| b.description.as_str()),
+            Some("")
+        );
+        assert_eq!(store.entry(e.id).unwrap().unwrap().description, "three");
+        // While that update is being sent, a further edit queues its own.
+        store.set_sending(a, &[queue[0].id]);
+        let mut after = store.entry(e.id).unwrap().unwrap();
+        after.description = "four".into();
+        record_edit(&store, Some(&current(a, &c)), after, None, at(13, 0)).unwrap();
+        let queue = store.queue(a).unwrap();
+        assert_eq!(queue.len(), 2);
+        assert_eq!(
+            queue[1].before.as_ref().map(|b| b.description.as_str()),
+            Some("three")
+        );
+    }
+
+    #[test]
+    fn mode_change_deletes_and_creates_again() {
+        let (store, a, b) = setup();
+        let c = Catalog::default();
+        let e = synced_to_both(&store, a, b);
+        // An unsent edit first: dropped, its before-state is what the provider has.
+        let mut edited = e.clone();
+        edited.description = "edited".into();
+        record_edit(
+            &store,
+            Some(&current(a, &c)),
+            edited.clone(),
+            None,
+            at(12, 0),
+        )
+        .unwrap();
+        record_edit(
+            &store,
+            Some(&current(a, &c)),
+            edited,
+            Some(SyncMode::HourEntry),
+            at(12, 5),
+        )
+        .unwrap();
+        let queue = store.queue(a).unwrap();
+        assert_eq!(
+            queue.iter().map(|q| q.op).collect::<Vec<_>>(),
+            [Op::Delete, Op::Create]
+        );
+        let deleted = queue[0].before.as_ref().unwrap();
+        assert_eq!(deleted.description, "", "the provider's version is deleted");
+        assert_eq!(deleted.target(a).unwrap().sync_mode, SyncMode::Timer);
+        let saved = store.entry(e.id).unwrap().unwrap();
+        let target = saved.target(a).unwrap();
+        assert_eq!(
+            (target.sync_mode, target.remote.is_some(), saved.id),
+            (SyncMode::HourEntry, true, e.id),
+            "the remote stays until the delete is confirmed"
+        );
+        // The same mode again changes nothing.
+        record_edit(
+            &store,
+            Some(&current(a, &c)),
+            saved,
+            Some(SyncMode::HourEntry),
+            at(12, 10),
+        )
+        .unwrap();
+        assert_eq!(store.queue(a).unwrap().len(), 2);
     }
 
     #[test]
@@ -469,11 +608,12 @@ mod tests {
             .unwrap();
         let mut after = e.clone();
         after.project = Some("Web".into());
-        record_edit(&store, Some(&current(a, &c)), after, at(11, 0)).unwrap();
+        record_edit(&store, Some(&current(a, &c)), after, None, at(11, 0)).unwrap();
+        // The resumed create sends the edited values; no extra update.
         let queue = store.queue(a).unwrap();
         assert_eq!(
             queue.iter().map(|q| (q.op, q.failed)).collect::<Vec<_>>(),
-            [(Op::Create, false), (Op::Update, false)]
+            [(Op::Create, false)]
         );
     }
 

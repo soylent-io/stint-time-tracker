@@ -23,7 +23,7 @@ Times follow your system's clock format (24-hour or AM/PM). The app reads the fo
 With a provider connected, each row shows:
 
 - **✓ synced**: the provider has the entry as shown.
-- **not synced**: a change is still waiting to be sent, was rejected, or was made while another provider was active. Click it to see why, e.g. the provider's error message.
+- **not synced**: a change is still waiting to be sent, was rejected, or was made while another provider was active. Click it to see why, e.g. the provider's error message; a rejected change has a **Retry** button.
 
 In local-only mode, rows have no marker.
 

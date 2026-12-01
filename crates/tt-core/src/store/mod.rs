@@ -4,7 +4,7 @@
 
 mod migrate;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
@@ -138,6 +138,8 @@ pub struct QueueHead {
 pub struct Store {
     conn: Connection,
     tx_depth: Cell<u32>,
+    /// Queue items being sent right now, per account (not stored).
+    sending: RefCell<HashMap<AccountId, Vec<i64>>>,
 }
 
 fn ms(t: Timestamp) -> i64 {
@@ -275,6 +277,7 @@ impl Store {
         Ok(Self {
             conn,
             tx_depth: Cell::new(0),
+            sending: RefCell::default(),
         })
     }
 
@@ -769,6 +772,36 @@ impl Store {
             "SELECT COUNT(*) FROM sync_queue WHERE account_id = ?1 AND failed = 0",
             [account.to_string()],
         )
+    }
+
+    /// Marks `account`'s queue items as being sent (replacing its earlier
+    /// marks); a later edit then queues a new operation instead of joining one.
+    pub fn set_sending(&self, account: AccountId, ids: &[i64]) {
+        self.sending.borrow_mut().insert(account, ids.to_vec());
+    }
+
+    /// Queued operations of the entry at `account` that are not being sent.
+    pub fn unsent_ops(&self, entry: EntryId, account: AccountId) -> Result<Vec<QueueItem>> {
+        let mut ops = self.rows(
+            &format!(
+                "SELECT {QUEUE_COLS} FROM sync_queue WHERE entry_id = ?1 AND account_id = ?2 ORDER BY id"
+            ),
+            [entry.to_string(), account.to_string()],
+            queue_row,
+        )?;
+        if let Some(sending) = self.sending.borrow().get(&account) {
+            ops.retain(|q| !sending.contains(&q.id));
+        }
+        Ok(ops)
+    }
+
+    /// The current account's record, if any.
+    pub fn current_account_record(&self) -> Result<Option<Account>> {
+        Ok(self
+            .current_account()?
+            .map(|id| self.account(id))
+            .transpose()?
+            .flatten())
     }
 
     pub fn has_ops(&self, entry: EntryId, account: AccountId) -> Result<bool> {

@@ -9,12 +9,12 @@ use std::time::Duration;
 use iced::{Element, Size, Subscription, Task, Theme, window};
 use tokio::sync::mpsc::UnboundedSender;
 use tt_core::local_only::LocalItem;
-use tt_core::model::{AccountId, SyncMode};
+use tt_core::model::{AccountId, EntryId, SyncMode};
 use tt_core::onboarding;
 use tt_core::registry::ProviderRegistry;
 use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::{Settings, SettingsStore, ThemePreference};
-use tt_core::worker::{self, AppState, Command, CoreConfig};
+use tt_core::worker::{self, AppState, Change, Command, CoreConfig};
 use tt_platform::single_instance::InstanceHandle;
 
 use crate::ui::connect::{self, Flow};
@@ -62,6 +62,9 @@ pub enum Message {
     StartForm(ui::start_form::Msg),
     Running(ui::running_entry::Msg),
     History(ui::history::Msg),
+    Edit(ui::edit_entry::Msg),
+    /// Answer to "Delete this entry?".
+    ConfirmDelete(bool),
     /// While the main window is open: every second while an entry runs,
     /// otherwise every minute.
     Tick,
@@ -246,6 +249,11 @@ pub struct App {
     start_form: ui::start_form::StartForm,
     running_view: ui::running_entry::RunningView,
     history: ui::history::HistoryView,
+    edit: Option<ui::edit_entry::EditDialog>,
+    /// A saved edit until core accepts or refuses it.
+    saved_edit: Option<ui::edit_entry::EditDialog>,
+    /// The entry the delete question is about, with its label.
+    confirm_delete: Option<(EntryId, String)>,
     /// Wall clock for the views (elapsed time, "now"); updated by ticks and
     /// state snapshots.
     pub(crate) now: jiff::Timestamp,
@@ -284,6 +292,9 @@ impl App {
             start_form: ui::start_form::StartForm::default(),
             running_view: ui::running_entry::RunningView::default(),
             history: ui::history::HistoryView::default(),
+            edit: None,
+            saved_edit: None,
+            confirm_delete: None,
             now: jiff::Timestamp::now(),
         }
     }
@@ -327,6 +338,21 @@ impl App {
             vec![Effect::DetectTheme]
         } else {
             vec![]
+        }
+    }
+
+    /// Opens the edit dialog for a listed or the running entry.
+    fn open_edit(&mut self, id: EntryId) {
+        let entry = self
+            .core_state
+            .running
+            .iter()
+            .chain(self.core_state.history.iter())
+            .find(|e| e.id == id);
+        if let Some(entry) = entry {
+            let (dialog, preview) = ui::edit_entry::EditDialog::open(entry, &self.core_state);
+            self.edit = Some(dialog);
+            self.send(preview);
         }
     }
 
@@ -512,6 +538,12 @@ impl App {
                 }
                 vec![]
             }
+            Message::Running(ui::running_entry::Msg::Edit) => {
+                if let Some(id) = self.core_state.running.as_ref().map(|e| e.id) {
+                    self.open_edit(id);
+                }
+                vec![]
+            }
             Message::Running(msg) => {
                 self.now = jiff::Timestamp::now();
                 if let Some(command) =
@@ -519,6 +551,44 @@ impl App {
                         .update(msg, self.core_state.running.as_ref(), self.now)
                 {
                     self.send(command);
+                }
+                vec![]
+            }
+            Message::History(ui::history::Msg::Edit(id)) => {
+                self.open_edit(id);
+                vec![]
+            }
+            Message::History(ui::history::Msg::Delete(id)) => {
+                self.confirm_delete = self
+                    .core_state
+                    .history
+                    .iter()
+                    .find(|e| e.id == id)
+                    .map(|e| (id, tt_core::edit::entry_label(e)));
+                vec![]
+            }
+            Message::ConfirmDelete(yes) => {
+                if let (true, Some((id, _))) = (yes, self.confirm_delete.take()) {
+                    self.send(Command::Change(Change::Delete(id)));
+                }
+                vec![]
+            }
+            Message::Edit(msg) => {
+                self.now = jiff::Timestamp::now();
+                let Some(dialog) = &mut self.edit else {
+                    return vec![];
+                };
+                match dialog.update(msg, &self.core_state, self.now) {
+                    ui::edit_entry::Outcome::Stay => {}
+                    ui::edit_entry::Outcome::Send(command) => self.send(command),
+                    ui::edit_entry::Outcome::Close(command) => {
+                        let dialog = self.edit.take();
+                        if let Some(command) = command {
+                            // Kept until core answers: a refusal reopens it.
+                            self.saved_edit = dialog;
+                            self.send(command);
+                        }
+                    }
                 }
                 vec![]
             }
@@ -595,6 +665,8 @@ impl App {
                 vec![]
             }
             worker::Event::State(state) => {
+                // The saved edit was accepted.
+                self.saved_edit = None;
                 let running = |s: &worker::AppState| s.running.as_ref().map(|e| e.id);
                 if running(&state) != running(&self.core_state) {
                     // A half-entered end belonged to the previous entry.
@@ -653,6 +725,15 @@ impl App {
             }
             worker::Event::Notice(message) => {
                 self.notice = Some(message);
+                if let Some(dialog) = self.saved_edit.take() {
+                    self.edit = Some(dialog);
+                }
+                vec![]
+            }
+            worker::Event::EditPreview(preview) => {
+                if let Some(dialog) = &mut self.edit {
+                    dialog.preview(preview);
+                }
                 vec![]
             }
             worker::Event::Stopped => {
@@ -864,6 +945,11 @@ impl App {
                 start_form: &self.start_form,
                 running_view: &self.running_view,
                 history: &self.history,
+                edit: self.edit.as_ref(),
+                confirm_delete: self
+                    .confirm_delete
+                    .as_ref()
+                    .map(|(_, label)| label.as_str()),
                 now: self.now,
                 time: self.options.time_format,
             }),

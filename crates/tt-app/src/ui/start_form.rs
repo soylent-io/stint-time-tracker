@@ -4,34 +4,21 @@
 //! and core agree.
 
 use std::fmt;
-use std::sync::Arc;
 
-use iced::widget::{Column, button, column, combo_box, row, text_input};
-use iced::{Alignment, Element, Length};
+use iced::widget::{Column, button, column, row, text_input};
+use iced::{Alignment, Element};
 use jiff::Timestamp;
-use tt_core::model::{Catalog, same_name};
 use tt_core::timer::{self, StartRequest, TimeError};
-use tt_core::worker::{AppState, Command, Recent};
+use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
+use super::names::{self, Names};
 use super::style::{STYLE, body, small};
 use super::time_input::{self, TimeInput};
 
-/// A selector choice: a name or "None".
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pick(pub Option<String>);
-
-impl fmt::Display for Pick {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.as_deref().unwrap_or("None"))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
-    Client(Pick),
-    Project(Pick),
-    Activity(Pick),
+    Names(names::Msg),
     Description(String),
     /// Use a custom start time (`true`) or now.
     CustomTime(bool),
@@ -60,129 +47,24 @@ impl fmt::Display for Problem {
 
 #[derive(Default)]
 pub struct StartForm {
-    pub client: Option<String>,
-    pub project: Option<String>,
-    pub activity: Option<String>,
+    pub names: Names,
     pub description: String,
     /// `None` = start now.
     pub custom: Option<TimeInput>,
-    clients: combo_box::State<Pick>,
-    projects: combo_box::State<Pick>,
-    activities: combo_box::State<Pick>,
-    /// Catalog and recent names the options were built from.
-    built_from: Option<(Arc<Catalog>, Recent)>,
-}
-
-/// "None", then `recent` (in order), then the rest alphabetically; names are
-/// compared ignoring case.
-pub fn ordered(recent: &[String], all: impl IntoIterator<Item = String>) -> Vec<Pick> {
-    let mut first: Vec<&String> = Vec::new();
-    for r in recent {
-        if !first.iter().any(|f| same_name(f, r)) {
-            first.push(r);
-        }
-    }
-    let mut rest: Vec<String> = all
-        .into_iter()
-        .filter(|n| !recent.iter().any(|r| same_name(r, n)))
-        .collect();
-    rest.sort_by_cached_key(|n| n.trim().to_lowercase());
-    rest.dedup_by(|a, b| same_name(a, b));
-    std::iter::once(Pick(None))
-        .chain(
-            first
-                .into_iter()
-                .chain(&rest)
-                .map(|n| Pick(Some(n.clone()))),
-        )
-        .collect()
-}
-
-/// Project names for the chosen client (all without one).
-pub fn project_names(catalog: &Catalog, client: Option<&str>) -> Vec<String> {
-    let client_id = client.map(|c| catalog.client_by_name(c).map(|x| x.id.as_str()));
-    catalog
-        .projects
-        .iter()
-        .filter(|p| match client_id {
-            None => true,
-            Some(id) => id.is_some() && p.client_id.as_deref() == id,
-        })
-        .map(|p| p.name.clone())
-        .collect()
-}
-
-/// The client a project belongs to, by name.
-pub fn client_of(catalog: &Catalog, project: &str) -> Option<String> {
-    let client_id = catalog.project_by_name(project)?.client_id.as_deref()?;
-    catalog.client_name(client_id).map(str::to_owned)
-}
-
-/// Activity names for the chosen project: workspace-wide ones plus the
-/// project's own.
-pub fn activity_names(catalog: &Catalog, project: Option<&str>) -> Vec<String> {
-    let project_id = project
-        .and_then(|p| catalog.project_by_name(p))
-        .map(|p| p.id.as_str());
-    catalog
-        .activities
-        .iter()
-        .filter(|a| {
-            a.project_id.is_none()
-                || (project_id.is_some() && a.project_id.as_deref() == project_id)
-        })
-        .map(|a| a.name.clone())
-        .collect()
 }
 
 impl StartForm {
     /// Rebuilds the selector options when the catalog or recent names changed;
     /// on the first state, applies the last used project.
     pub fn refresh(&mut self, core: &AppState) {
-        let same = self
-            .built_from
-            .as_ref()
-            .is_some_and(|(c, r)| Arc::ptr_eq(c, &core.catalog) && *r == core.recent);
-        if same {
-            return;
-        }
-        if self.built_from.is_none() {
-            self.project = core.recent.projects.first().cloned();
-            self.client = self
-                .project
-                .as_deref()
-                .and_then(|p| client_of(&core.catalog, p));
-        }
-        self.built_from = Some((core.catalog.clone(), core.recent.clone()));
-        self.clients = combo_box::State::new(ordered(
-            &core.recent.clients,
-            core.catalog.clients.iter().map(|x| x.name.clone()),
-        ));
-        self.rebuild_projects(core);
-    }
-
-    /// Projects follow the client; activities follow the project.
-    fn rebuild_projects(&mut self, core: &AppState) {
-        let allowed = project_names(&core.catalog, self.client.as_deref());
-        let recent: Vec<String> = core
-            .recent
-            .projects
-            .iter()
-            .filter(|p| self.client.is_none() || allowed.iter().any(|a| same_name(a, p)))
-            .cloned()
-            .collect();
-        self.projects = combo_box::State::new(ordered(&recent, allowed));
-        self.activities = combo_box::State::new(ordered(
-            &core.recent.activities,
-            activity_names(&core.catalog, self.project.as_deref()),
-        ));
+        self.names.refresh(core, true);
     }
 
     fn request(&self, start: Option<Timestamp>) -> StartRequest {
         StartRequest {
-            client: self.client.clone(),
-            project: self.project.clone(),
-            activity: self.activity.clone(),
+            client: self.names.client.clone(),
+            project: self.names.project.clone(),
+            activity: self.names.activity.clone(),
             description: self.description.trim().to_owned(),
             start,
         }
@@ -222,7 +104,7 @@ impl StartForm {
     fn start(&mut self, start: Option<Timestamp>) -> Command {
         let request = self.request(start);
         self.description.clear();
-        self.activity = None;
+        self.names.activity = None;
         self.custom = None;
         Command::Start {
             request,
@@ -232,27 +114,7 @@ impl StartForm {
 
     pub fn update(&mut self, msg: Msg, core: &AppState, now: Timestamp) -> Option<Command> {
         match msg {
-            Msg::Client(Pick(c)) => {
-                self.client = c;
-                // A project of another client no longer fits.
-                let allowed = project_names(&core.catalog, self.client.as_deref());
-                if self
-                    .project
-                    .as_ref()
-                    .is_some_and(|p| !allowed.iter().any(|a| same_name(a, p)))
-                {
-                    self.project = None;
-                }
-                self.rebuild_projects(core);
-            }
-            Msg::Project(Pick(p)) => {
-                if let Some(client) = p.as_deref().and_then(|p| client_of(&core.catalog, p)) {
-                    self.client = Some(client);
-                }
-                self.project = p;
-                self.rebuild_projects(core);
-            }
-            Msg::Activity(Pick(a)) => self.activity = a,
+            Msg::Names(m) => self.names.update(m, core),
             Msg::Description(d) => self.description = d,
             Msg::CustomTime(on) => time_input::toggle(&mut self.custom, on, now),
             Msg::Time(m) => time_input::edit(&mut self.custom, m),
@@ -272,23 +134,6 @@ impl StartForm {
         }
         None
     }
-}
-
-fn selector<'a, M: Clone + 'a>(
-    label: &'static str,
-    state: &'a combo_box::State<Pick>,
-    value: Option<&String>,
-    on_pick: impl Fn(Pick) -> M + 'static,
-) -> Element<'a, M> {
-    // Nothing chosen shows the placeholder.
-    let selected = value.map(|n| Pick(Some(n.clone())));
-    column![
-        small(label),
-        combo_box(state, "None", selected.as_ref(), on_pick).size(STYLE.text_size)
-    ]
-    .spacing(2)
-    .width(Length::Fill)
-    .into()
 }
 
 /// "Start: now" with Set time, or the custom date and time with Now.
@@ -323,26 +168,9 @@ pub fn view<'a, M: Clone + 'a>(
     time: TimeFormat,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let mut selectors = row![
-        selector(
-            "Client",
-            &form.clients,
-            form.client.as_ref(),
-            move |p| wrap(Msg::Client(p))
-        ),
-        selector("Project", &form.projects, form.project.as_ref(), move |p| {
-            wrap(Msg::Project(p))
-        }),
-    ]
-    .spacing(STYLE.spacing);
-    if core.capabilities.activities {
-        selectors = selectors.push(selector(
-            "Activity",
-            &form.activities,
-            form.activity.as_ref(),
-            move |p| wrap(Msg::Activity(p)),
-        ));
-    }
+    let selectors = form
+        .names
+        .view(core.capabilities.activities, move |m| wrap(Msg::Names(m)));
     let mut col: Column<'a, M> = column![
         selectors,
         text_input("Description", &form.description)
@@ -387,7 +215,12 @@ pub fn view<'a, M: Clone + 'a>(
 
 #[cfg(test)]
 mod tests {
-    use tt_core::model::{Activity, Client, Project};
+    use std::sync::Arc;
+
+    use tt_core::model::{Activity, Catalog, Client, Project};
+    use tt_core::worker::Recent;
+
+    use super::names::{Pick, activity_names, client_of, ordered, project_names};
     use tt_core::provider::Capabilities;
 
     use super::*;
@@ -485,17 +318,20 @@ mod tests {
         let core = state();
         let mut form = StartForm::default();
         form.refresh(&core);
-        form.update(Msg::Project(Pick(Some("Ops".into()))), &core, at(10, 0));
-        assert_eq!(form.client.as_deref(), Some("Globex"));
+        form.update(
+            Msg::Names(names::Msg::Project(Pick(Some("Ops".into())))),
+            &core,
+            at(10, 0),
+        );
+        assert_eq!(form.names.client.as_deref(), Some("Globex"));
         // Choosing another client drops a project that does not belong to it.
-        form.update(Msg::Client(Pick(Some("Acme".into()))), &core, at(10, 0));
-        assert_eq!(form.project, None);
-        let offered: Vec<String> = form
-            .projects
-            .options()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        form.update(
+            Msg::Names(names::Msg::Client(Pick(Some("Acme".into())))),
+            &core,
+            at(10, 0),
+        );
+        assert_eq!(form.names.project, None);
+        let offered: Vec<String> = form.names.project_options();
         assert_eq!(offered, ["None", "Shop", "Website"]);
     }
 
@@ -511,7 +347,11 @@ mod tests {
                 mode: None
             })
         );
-        form.update(Msg::Project(Pick(Some("Website".into()))), &core, at(10, 0));
+        form.update(
+            Msg::Names(names::Msg::Project(Pick(Some("Website".into())))),
+            &core,
+            at(10, 0),
+        );
         form.update(Msg::Description(" homepage ".into()), &core, at(10, 0));
         let Some(Command::Start { request, .. }) = form.update(Msg::Start, &core, at(10, 0)) else {
             panic!()
@@ -526,7 +366,7 @@ mod tests {
         );
         assert_eq!(form.description, "", "description cleared after start");
         assert_eq!(
-            form.project.as_deref(),
+            form.names.project.as_deref(),
             Some("Website"),
             "project kept: it is the last used"
         );
@@ -537,7 +377,7 @@ mod tests {
         let mut core = state();
         let mut form = StartForm::default();
         form.refresh(&core);
-        assert_eq!(form.project, None, "empty history: none");
+        assert_eq!(form.names.project, None, "empty history: none");
         core.recent = Recent {
             projects: vec!["Website".into(), "Ops".into()],
             ..Recent::default()
@@ -545,16 +385,10 @@ mod tests {
         let mut form = StartForm::default();
         form.refresh(&core);
         assert_eq!(
-            (form.project.as_deref(), form.client.as_deref()),
+            (form.names.project.as_deref(), form.names.client.as_deref()),
             (Some("Website"), Some("Acme"))
         );
-        let first: Vec<String> = form
-            .projects
-            .options()
-            .iter()
-            .take(3)
-            .map(ToString::to_string)
-            .collect();
+        let first: Vec<String> = form.names.project_options().into_iter().take(3).collect();
         assert_eq!(first, ["None", "Website", "Shop"]);
     }
 
@@ -563,18 +397,17 @@ mod tests {
         let core = state();
         let mut form = StartForm::default();
         form.refresh(&core);
-        form.update(Msg::Client(Pick(Some("Acme".into()))), &core, at(10, 0));
+        form.update(
+            Msg::Names(names::Msg::Client(Pick(Some("Acme".into())))),
+            &core,
+            at(10, 0),
+        );
         // Another snapshot with the same catalog and history (e.g. a status change).
         form.refresh(&AppState {
             pings: 5,
             ..core.clone()
         });
-        let offered: Vec<String> = form
-            .projects
-            .options()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        let offered: Vec<String> = form.names.project_options();
         assert_eq!(offered, ["None", "Shop", "Website"]);
     }
 
@@ -647,7 +480,7 @@ mod tests {
         let mut form = StartForm::default();
         form.refresh(&core);
         form.update(
-            Msg::Project(Pick(Some("Internal".into()))),
+            Msg::Names(names::Msg::Project(Pick(Some("Internal".into())))),
             &core,
             at(10, 0),
         );

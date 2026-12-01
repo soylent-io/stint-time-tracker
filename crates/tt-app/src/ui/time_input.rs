@@ -50,6 +50,14 @@ impl TimeInput {
             .map(|z| z.timestamp())
     }
 
+    /// Applies an edit of one field.
+    pub fn apply(&mut self, msg: Msg) {
+        match msg {
+            Msg::Date(d) => self.date = d,
+            Msg::Time(t) => self.time = t,
+        }
+    }
+
     /// The instant in the system time zone, or a message naming `what`
     /// ("start", "end") and the expected format.
     pub fn parse(&self, what: &str) -> Result<Timestamp, String> {
@@ -66,10 +74,7 @@ pub fn toggle(slot: &mut Option<TimeInput>, on: bool, now: Timestamp) {
 /// Applies an edit to the input, if it is shown.
 pub fn edit(slot: &mut Option<TimeInput>, msg: Msg) {
     if let Some(input) = slot {
-        match msg {
-            Msg::Date(d) => input.date = d,
-            Msg::Time(t) => input.time = t,
-        }
+        input.apply(msg);
     }
 }
 

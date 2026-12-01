@@ -127,7 +127,7 @@ Footprint against the targets (binary size, memory, idle CPU; runs the app for a
 cargo xtask footprint
 ```
 
-Tracking: `docs/tracking.md`; history: `docs/history.md`. Accounts, local-only mode and syncing: `docs/accounts.md`; Jibble: `docs/providers/jibble.md`; solidtime: `docs/providers/solidtime.md`. Logs, settings and development environment variables: `docs/troubleshooting.md`. Measured footprint: `docs/footprint.md`. CI jobs and their local equivalents: `docs/ci.md`.
+Tracking: `docs/tracking.md`; history: `docs/history.md`; editing: `docs/editing.md`. Accounts, local-only mode and syncing: `docs/accounts.md`; Jibble: `docs/providers/jibble.md`; solidtime: `docs/providers/solidtime.md`. Logs, settings and development environment variables: `docs/troubleshooting.md`. Measured footprint: `docs/footprint.md`. CI jobs and their local equivalents: `docs/ci.md`.
 
 ## Contributing
 

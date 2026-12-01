@@ -273,7 +273,7 @@ mod tests {
         for id in &ids[..2] {
             let mut e = env.store.entry(*id).unwrap().unwrap();
             e.description = "edited".into();
-            local::record_edit(&env.store, Some(&cur(env.jibble, c)), e, at(20, 0)).unwrap();
+            local::record_edit(&env.store, Some(&cur(env.jibble, c)), e, None, at(20, 0)).unwrap();
         }
         local::record_delete(&env.store, Some(&cur(env.jibble, c)), ids[2], at(20, 0)).unwrap();
         for h in 10..13 {
