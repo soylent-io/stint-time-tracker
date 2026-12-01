@@ -7,6 +7,7 @@
 
 ## 2. Core
 
+- [ ] 2.0 Add the "Use breaks" setting (default off) gating break controls, idle-as-break and Pomodoro record-as-break, while imported breaks still show; verify settings unit tests for default and round-trip and `update()` tests that controls are hidden when off
 - [ ] 2.1 Add take-break / end-break commands as switches, with `resume_from` on the break entry; verify with in-memory provider tests for take, end (resumes previous attributes) and stop during break
 - [ ] 2.2 Separate work and break totals in day/range aggregation; verify with a unit test for the "day with lunch" scenario
 - [ ] 2.3 Add "Record idle time as break" setting and wire it into the idle state machine for `ask` and `pause`; verify fake-clock tests for every idle-related scenario in `specs/breaks/spec.md`

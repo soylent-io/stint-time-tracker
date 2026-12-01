@@ -18,6 +18,7 @@ What Jibble's API shows (https://docs.api.jibble.io):
 
 ## Decisions
 
+- **Opt-in.** `settings.use_breaks` (default false) gates every break control and break-based option (idle as break, Pomodoro record as break). Import and display of breaks from the provider ignore it, so history stays complete. Alternative: on whenever the provider supports breaks — rejected per maintainer decision; many users only clock in and out.
 - **A break is an entry of kind `Break`.** It reuses storage, sync queue, history, editing and switching. Alternative: a separate break table — rejected, it duplicates sync and editing logic.
 - **Taking and ending a break are switches.** Take break = switch from the work entry to a break entry; end break = switch to a copy of the work entry from before the break (core keeps `resume_from` on the break). Stop during a break = ordinary stop. This keeps the "one running entry" invariant and Jibble's punch timeline intact.
 - **Jibble break punches (spike).** Candidates, in order: (1) `POST TimeEntries` with a break type/`breakId` field, (2) a dedicated break endpoint used by Jibble's apps. Ending a break is expected to be an `In` punch with the previous project/activity. Spike task 1.1 confirms the shape; until then the Jibble provider reports `breaks = []` so nothing breaks.

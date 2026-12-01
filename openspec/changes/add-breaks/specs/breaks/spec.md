@@ -6,8 +6,23 @@ Lets users take and end breaks that the provider records as breaks rather than a
 
 ## ADDED Requirements
 
+### Requirement: Breaks are optional
+Settings SHALL offer "Use breaks" (default off), available only when the current provider supports breaks. While it is off, the app SHALL show no break controls and SHALL NOT offer idle time or Pomodoro breaks as provider breaks. Breaks recorded in the provider's own apps SHALL still be shown in the history.
+
+#### Scenario: Off by default
+- **WHEN** a Jibble account is connected for the first time
+- **THEN** "Use breaks" is off and no "Take a break" control is shown
+
+#### Scenario: Turned on
+- **WHEN** the user turns "Use breaks" on
+- **THEN** "Take a break" appears in the main window and the tray menu
+
+#### Scenario: Break from Jibble's app while off
+- **WHEN** "Use breaks" is off and the user took a break in the Jibble mobile app
+- **THEN** after the next sync the break appears in the history
+
 ### Requirement: Break availability
-Break controls SHALL be shown only when the current account's provider supports breaks. The available break types SHALL come from the provider; for Jibble, from the break types of the person's work schedule, or a single generic "Break" when the schedule defines none.
+Break controls SHALL be shown only when "Use breaks" is on and the current account's provider supports breaks. The available break types SHALL come from the provider; for Jibble, from the break types of the person's work schedule, or a single generic "Break" when the schedule defines none.
 
 #### Scenario: Provider without breaks
 - **WHEN** the current account is a Clockify account
@@ -58,7 +73,7 @@ The history SHALL show breaks as rows marked as breaks with their name and durat
 - **THEN** the following work entry starts at 12:55, and the edit view showed this before saving
 
 ### Requirement: Record idle time as break
-Settings SHALL offer "Record idle time as break" (default off), available only when the provider supports breaks. When on, with idle action `ask` or `pause`, idle SHALL start a break of the first break type at the idle start instead of ending the work entry.
+Settings SHALL offer "Record idle time as break" (default off), available only when "Use breaks" is on. When on, with idle action `ask` or `pause`, idle SHALL start a break of the first break type at the idle start instead of ending the work entry.
 
 #### Scenario: Pause with breaks
 - **WHEN** the setting is on, action is `pause`, project A runs and the user is idle from 10:12 to 10:59

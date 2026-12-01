@@ -40,7 +40,7 @@ Starting a Pomodoro SHALL start a work phase. If no entry is running, it SHALL a
 - **THEN** a work phase begins and the "Docs" entry keeps running unchanged
 
 ### Requirement: Break tracking behavior
-Settings SHALL offer break behavior `keep tracking` (default), `pause tracking`, or `record as break` (only when the provider supports breaks; Pomodoro breaks are then recorded as provider breaks, see `add-breaks`). With `pause tracking`, the running entry SHALL end when a break starts and a new entry with the same attributes SHALL start when the next work phase starts.
+Settings SHALL offer break behavior `keep tracking` (default), `pause tracking`, or `record as break` (only when "Use breaks" is on and the provider supports breaks; Pomodoro breaks are then recorded as provider breaks, see `add-breaks`). With `pause tracking`, the running entry SHALL end when a break starts and a new entry with the same attributes SHALL start when the next work phase starts.
 
 #### Scenario: Pause tracking on break
 - **WHEN** break behavior is `pause tracking` and a work phase ends at 10:25
@@ -51,7 +51,7 @@ Settings SHALL offer break behavior `keep tracking` (default), `pause tracking`,
 - **THEN** the running entry continues through the break
 
 #### Scenario: Record as break
-- **WHEN** break behavior is `record as break`, the provider supports breaks, and a work phase ends at 10:25
+- **WHEN** break behavior is `record as break`, "Use breaks" is on, the provider supports breaks, and a work phase ends at 10:25
 - **THEN** a break starts at 10:25 and, when the next work phase starts, the previous task resumes
 
 ### Requirement: Phase end notifications
