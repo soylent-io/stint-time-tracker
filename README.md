@@ -24,6 +24,8 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux, built
 |---|---|
 | Local only | Track on this computer without an account |
 | [Jibble](https://www.jibble.io) | First supported backend: clock in/out or hour entries, breaks |
+| [Kimai](https://www.kimai.org) | Planned: free and self-hostable, unlimited users |
+| [solidtime](https://www.solidtime.io) | Planned: free and self-hostable, unlimited users |
 | [Clockify](https://clockify.me) | Planned |
 
 More backends can be added behind a common provider interface.

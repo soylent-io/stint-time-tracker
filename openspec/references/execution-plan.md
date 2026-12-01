@@ -21,6 +21,8 @@ Each lane session implements its changes in order, commits each finished change 
 | 6 | ⬜ | [add-time-tracking](../changes/add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |  |
 | 7 | ⬜ | [add-time-entry-list](../changes/add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |
 | 8 | ⬜ | [add-time-entry-editing](../changes/add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |  |
+| 16 | ⬜ | [add-kimai-provider](../changes/add-kimai-provider/proposal.md) | Kimai (free, self-hostable, unlimited users): token auth, catalog, timesheets, time-zone conversion | 8 |  |
+| 17 | ⬜ | [add-solidtime-provider](../changes/add-solidtime-provider/proposal.md) | solidtime (free, self-hostable, unlimited users): token auth, organization, catalog, time entries | 8 |  |
 | 9 | ⬜ | [add-menu-bar](../changes/add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 | ↗ |
 | 10 | ⬜ | [add-tray-status](../changes/add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 | ↗ |
 | 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
@@ -46,14 +48,14 @@ Ported together with the ↗ change that introduces or uses them (common infra):
 After 1, two lanes can run independently:
 
 - **Delivery lane:** 2 → 3 → (13 once 9 is done)
-- **Product lane:** 4 → 5 → 6 → 7 → 8 → 14, with 9 → 10 → 11 → 12 → 15 branching off after 6
+- **Product lane:** 4 → 5 → 6 → 7 → 8 → 16 → 17 → 14, with 9 → 10 → 11 → 12 → 15 branching off after 6
 
 ## Milestones
 
 - **M1 — Usable on Jibble (1–8):** start, stop, list and edit Jibble time from the window.
 - **M2 — Menu bar app (9–12):** status in the menu bar, idle handling, breaks.
 - **M3 — Shippable (3, 13):** signed installers and self-update.
-- **M4 — Extras (14–15):** Clockify, Pomodoro.
+- **M4 — More providers and extras (14–17):** Kimai and solidtime (free, self-hostable), Clockify, Pomodoro.
 
 ## Workflow per change
 
