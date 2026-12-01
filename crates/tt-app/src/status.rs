@@ -13,7 +13,9 @@ use tt_core::worker::AppState;
 use tt_platform::tray::Status;
 use tt_platform::tray::icons::Asset;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+use crate::tray;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackState {
     NotTracking,
     Running,
@@ -69,70 +71,75 @@ pub fn derive(
     settings: &Settings,
 ) -> TrayStatus {
     let sync_error = core.failed_entries > 0;
-    let (state, project, name, time) = match (&core.running, paused) {
+    // State, project for the title, tooltip text before the time, elapsed.
+    let (state, project, label, time) = match (&core.running, paused) {
         (Some(entry), _) => {
-            let state = match &entry.kind {
-                EntryKind::Work => TrackState::Running,
-                EntryKind::Break { .. } => TrackState::Break,
+            let (state, label) = match &entry.kind {
+                EntryKind::Work => (
+                    TrackState::Running,
+                    tray::entry_name(entry).unwrap_or("No project").to_owned(),
+                ),
+                EntryKind::Break { break_type } => (
+                    TrackState::Break,
+                    break_type.clone().unwrap_or_else(|| "Break".to_owned()),
+                ),
             };
-            let name = match &entry.kind {
-                EntryKind::Break { break_type } => {
-                    break_type.clone().unwrap_or_else(|| "Break".to_owned())
-                }
-                EntryKind::Work => [&entry.project, &entry.activity]
-                    .into_iter()
-                    .flatten()
-                    .chain(Some(&entry.description))
-                    .map(|s| s.trim())
-                    .find(|s| !s.is_empty())
-                    .unwrap_or("No project")
-                    .to_owned(),
-            };
-            (
-                state,
-                entry.project.clone(),
-                name,
-                now.duration_since(entry.start),
-            )
+            let project = entry.project.as_deref().map(str::trim);
+            (state, project, label, now.duration_since(entry.start))
         }
         (None, Some(p)) => (
             TrackState::Paused,
             None,
-            p.name.clone().unwrap_or_else(|| "No project".to_owned()),
+            format!("Paused: {}", p.name.as_deref().unwrap_or("No project")),
             p.elapsed,
         ),
         (None, None) => {
-            let tooltip = with_error("Not tracking".to_owned(), sync_error);
             return TrayStatus {
                 state: TrackState::NotTracking,
                 title: None,
-                tooltip,
+                tooltip: with_error(tray::NOT_TRACKING.to_owned(), sync_error),
                 sync_error,
             };
         }
     };
     let title = settings.show_time.then(|| {
         let time = elapsed(time, settings.show_seconds);
-        match (state, &project) {
-            (TrackState::Paused, _) => format!("‖ {time}"),
-            (_, Some(project)) if settings.show_project && !project.trim().is_empty() => {
-                format!("{} · {time}", truncate(project.trim()))
+        match project {
+            _ if state == TrackState::Paused => format!("‖ {time}"),
+            Some(project) if settings.show_project && !project.is_empty() => {
+                format!("{} · {time}", truncate(project))
             }
             _ => time,
         }
     });
-    let prefix = if state == TrackState::Paused {
-        "Paused: "
-    } else {
-        ""
-    };
-    let tooltip = format!("{prefix}{name} — {}", self::elapsed(time, false));
+    let tail = with_error(format!(" — {}", elapsed(time, false)), sync_error);
     TrayStatus {
         state,
         title,
-        tooltip: with_error(tooltip, sync_error),
+        tooltip: fit_tooltip(&label, &tail),
         sync_error,
     }
+}
+
+/// Windows keeps 127 UTF-16 units of a tooltip; longer ones lose the end.
+const TOOLTIP_UNITS: usize = 127;
+
+/// `label` + `tail`, with `label` cut (`…`) so the whole fits [`TOOLTIP_UNITS`].
+fn fit_tooltip(label: &str, tail: &str) -> String {
+    let units = |s: &str| s.encode_utf16().count();
+    if units(label) + units(tail) <= TOOLTIP_UNITS {
+        return format!("{label}{tail}");
+    }
+    let budget = TOOLTIP_UNITS.saturating_sub(units(tail) + 1); // 1 for `…`
+    let mut used = 0;
+    let cut: String = label
+        .chars()
+        .take_while(|c| {
+            used += c.len_utf16();
+            used <= budget
+        })
+        .collect();
+    format!("{}…{tail}", cut.trim_end())
 }
 
 fn with_error(tooltip: String, sync_error: bool) -> String {
@@ -143,84 +150,65 @@ fn with_error(tooltip: String, sync_error: bool) -> String {
     }
 }
 
+/// One file per state and badge: `[[plain, with badge]; 4]` in [`TrackState`] order.
+macro_rules! icon_table {
+    ($kind:literal) => {
+        [
+            icon_table!($kind, "idle"),
+            icon_table!($kind, "running"),
+            icon_table!($kind, "paused"),
+            icon_table!($kind, "break"),
+        ]
+    };
+    ($kind:literal, $state:literal) => {
+        [
+            include_bytes!(concat!(
+                "../../../packaging/icons/tray/",
+                $kind,
+                "-",
+                $state,
+                ".png"
+            )),
+            include_bytes!(concat!(
+                "../../../packaging/icons/tray/",
+                $kind,
+                "-",
+                $state,
+                "-error.png"
+            )),
+        ]
+    };
+}
+
+// `static`: one address per file, which `Asset` equality relies on.
+static TEMPLATE_ICONS: [[&[u8]; 2]; 4] = icon_table!("template");
+static COLOR_ICONS: [[&[u8]; 2]; 4] = icon_table!("color");
+
 /// macOS: black template glyphs the system tints for light and dark menu
 /// bars (36 px, drawn at 18 pt). Windows and Linux: colored icons.
 pub fn icon(os: Os, state: TrackState, sync_error: bool) -> Asset {
-    macro_rules! assets {
-        ($dir:literal) => {{
-            let p = |n: &'static [u8], e: &'static [u8]| if sync_error { e } else { n };
-            match state {
-                TrackState::NotTracking => p(
-                    include_bytes!(concat!("../../../packaging/icons/tray/", $dir, "-idle.png")),
-                    include_bytes!(concat!(
-                        "../../../packaging/icons/tray/",
-                        $dir,
-                        "-idle-error.png"
-                    )),
-                ),
-                TrackState::Running => p(
-                    include_bytes!(concat!(
-                        "../../../packaging/icons/tray/",
-                        $dir,
-                        "-running.png"
-                    )),
-                    include_bytes!(concat!(
-                        "../../../packaging/icons/tray/",
-                        $dir,
-                        "-running-error.png"
-                    )),
-                ),
-                TrackState::Paused => p(
-                    include_bytes!(concat!(
-                        "../../../packaging/icons/tray/",
-                        $dir,
-                        "-paused.png"
-                    )),
-                    include_bytes!(concat!(
-                        "../../../packaging/icons/tray/",
-                        $dir,
-                        "-paused-error.png"
-                    )),
-                ),
-                TrackState::Break => p(
-                    include_bytes!(concat!(
-                        "../../../packaging/icons/tray/",
-                        $dir,
-                        "-break.png"
-                    )),
-                    include_bytes!(concat!(
-                        "../../../packaging/icons/tray/",
-                        $dir,
-                        "-break-error.png"
-                    )),
-                ),
-            }
-        }};
-    }
-    match os {
-        Os::MacOs => Asset {
-            png: assets!("template"),
-            template: true,
-        },
-        Os::Windows | Os::Linux => Asset {
-            png: assets!("color"),
-            template: false,
-        },
+    let (table, template) = match os {
+        Os::MacOs => (&TEMPLATE_ICONS, true),
+        Os::Windows | Os::Linux => (&COLOR_ICONS, false),
+    };
+    Asset {
+        png: table[state as usize][usize::from(sync_error)],
+        template,
     }
 }
 
 impl TrayStatus {
-    pub fn render(&self, os: Os) -> Status {
+    pub fn into_status(self, os: Os) -> Status {
         Status {
             icon: icon(os, self.state, self.sync_error),
-            title: self.title.clone(),
-            tooltip: self.tooltip.clone(),
+            title: self.title,
+            tooltip: self.tooltip,
         }
     }
 }
 
-const SECOND: Duration = Duration::from_secs(1);
-const MINUTE: Duration = Duration::from_secs(60);
+pub const SECOND: Duration = Duration::from_secs(1);
+pub const MINUTE: Duration = Duration::from_mins(1);
 
 /// How often the status changes: every second while seconds are visible
 /// (`shows_title`: the tray draws the title), every minute otherwise, never
@@ -389,6 +377,25 @@ mod tests {
         assert_eq!(s.state, TrackState::Break);
         assert_eq!(s.title.as_deref(), Some("00:30:00"));
         assert_eq!(s.tooltip, "Lunch — 00:30");
+    }
+
+    #[test]
+    fn long_tooltips_are_cut_to_fit_windows() {
+        let mut core = running(t(START), None);
+        core.running.as_mut().unwrap().description = "ü".repeat(200);
+        core.failed_entries = 1;
+        let s = derive(&core, None, t("2026-11-02T10:00:00Z"), &Settings::default());
+        assert_eq!(s.tooltip.encode_utf16().count(), TOOLTIP_UNITS);
+        assert!(
+            s.tooltip.ends_with("ü… — 01:00 · Sync error"),
+            "{}",
+            s.tooltip
+        );
+        // Surrogate pairs count twice and are never split: an odd budget
+        // (127 - 7 - 1 = 119) leaves one unit free.
+        let cut = fit_tooltip(&"😀".repeat(100), " — 0:01");
+        assert_eq!(cut.encode_utf16().count(), 126);
+        assert_eq!(fit_tooltip("Website", " — 00:01"), "Website — 00:01");
     }
 
     #[test]

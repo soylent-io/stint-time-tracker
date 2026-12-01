@@ -10,10 +10,17 @@ pub struct Rgba {
 
 /// An embedded PNG. `template` images are black glyphs that macOS tints for
 /// light and dark menu bars.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Eq)]
 pub struct Asset {
     pub png: &'static [u8],
     pub template: bool,
+}
+
+/// Embedded files are compared by address, not content.
+impl PartialEq for Asset {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.png, other.png) && self.template == other.template
+    }
 }
 
 impl Asset {

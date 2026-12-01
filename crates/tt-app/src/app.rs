@@ -18,7 +18,7 @@ use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::{Settings, SettingsStore, ThemePreference};
 use tt_core::worker::{self, AppState, Change, Command, CoreConfig};
 use tt_platform::single_instance::InstanceHandle;
-use tt_platform::tray::{Recorder, Status, Tray, TrayEvent, TrayMenu, Unavailable};
+use tt_platform::tray::{Recorder, Status, StatusChange, Tray, TrayEvent, TrayMenu, Unavailable};
 
 use crate::tray::MenuAction;
 use crate::ui::connect::{self, Flow};
@@ -69,14 +69,13 @@ pub enum Message {
     Edit(ui::edit_entry::Msg),
     /// Answer to "Delete this entry?".
     ConfirmDelete(bool),
-    /// While the main window is open: every second while an entry runs,
-    /// otherwise every minute.
+    /// Every minute while the main window is open and nothing runs.
     Tick,
     StartAtLoginToggled(bool),
     MenuBarOnlyToggled(bool),
     StatusSetting(StatusSetting, bool),
-    /// The tray status ticker reached a boundary.
-    StatusTick(jiff::Timestamp),
+    /// A start-aligned tick while an entry runs (window and tray status).
+    RunningTick(jiff::Timestamp),
     /// Create the tray icon; sent once, right after boot (the event loop runs).
     CreateTray,
     Tray(TrayEvent),
@@ -311,8 +310,6 @@ pub struct App {
     /// The menu and status last given to the tray.
     tray_menu: Option<TrayMenu>,
     tray_status: Option<Status>,
-    /// The tray draws the status title (macOS; Linux label hosts).
-    tray_shows_title: bool,
     /// Bumped on every state snapshot; restarts the status ticker so it
     /// re-aligns after sleep or clock changes.
     snapshots: u64,
@@ -361,7 +358,6 @@ impl App {
             tray: TrayState::Pending(deps.tray),
             tray_menu: None,
             tray_status: None,
-            tray_shows_title: false,
             snapshots: 0,
             dock_icon: None,
             os: deps.os,
@@ -530,16 +526,16 @@ impl App {
                 };
                 *field = on;
                 self.save_settings();
-                self.refresh_tray();
+                self.refresh_status();
                 vec![]
             }
-            Message::StatusTick(now) => {
+            Message::RunningTick(now) => {
                 self.now = now;
                 if matches!(self.windows.main, WindowState::Open(_)) {
                     self.history
                         .refresh(&self.core_state, self.now, self.options.time_format);
                 }
-                self.refresh_tray();
+                self.refresh_status();
                 vec![]
             }
             Message::CreateTray => self.create_tray(),
@@ -869,7 +865,6 @@ impl App {
         };
         match factory() {
             Ok(tray) => {
-                self.tray_shows_title = tray.shows_title();
                 self.tray = TrayState::Present(tray);
                 self.refresh_tray();
                 vec![]
@@ -882,31 +877,48 @@ impl App {
         }
     }
 
-    /// Gives the tray the menu and status for the current state, where they
-    /// changed.
+    /// Gives the tray the menu and status for the current state.
     fn refresh_tray(&mut self) {
+        if let TrayState::Present(tray) = &mut self.tray {
+            let menu = tray::menu(&self.core_state, self.options.time_format);
+            if self.tray_menu.as_ref() != Some(&menu) {
+                tray.set_menu(&menu);
+                self.tray_menu = Some(menu);
+            }
+        }
+        self.refresh_status();
+    }
+
+    /// Gives the tray what changed in its status (the menu has no clock).
+    fn refresh_status(&mut self) {
         let TrayState::Present(tray) = &mut self.tray else {
             return;
         };
-        let menu = tray::menu(&self.core_state, self.options.time_format);
-        if self.tray_menu.as_ref() != Some(&menu) {
-            tray.set_menu(&menu);
-            self.tray_menu = Some(menu);
-        }
         let status =
-            status::derive(&self.core_state, None, self.now, &self.settings).render(self.os);
-        if self.tray_status.as_ref() != Some(&status) {
-            tray.set_status(&status);
+            status::derive(&self.core_state, None, self.now, &self.settings).into_status(self.os);
+        let change = StatusChange::between(self.tray_status.as_ref(), &status);
+        if !change.is_empty() {
+            tray.set_status(&change);
             self.tray_status = Some(status);
         }
     }
 
-    /// The status ticker's period while the tray shows a running entry.
-    fn status_period(&self) -> Option<Duration> {
-        if !matches!(self.tray, TrayState::Present(_)) {
-            return None;
+    /// The tray draws the status title (macOS; Linux label hosts).
+    fn tray_shows_title(&self) -> bool {
+        matches!(&self.tray, TrayState::Present(tray) if tray.shows_title())
+    }
+
+    /// While an entry runs: every second with the window open, else as often
+    /// as the tray status changes; `None` without either.
+    fn running_tick(&self) -> Option<Duration> {
+        self.core_state.running.as_ref()?;
+        if matches!(self.windows.main, WindowState::Open(_)) {
+            Some(status::SECOND)
+        } else if matches!(self.tray, TrayState::Present(_)) {
+            status::tick_period(&self.core_state, &self.settings, self.tray_shows_title())
+        } else {
+            None
         }
-        status::tick_period(&self.core_state, &self.settings, self.tray_shows_title)
     }
 
     fn on_tray(&mut self, event: &TrayEvent) -> Vec<Effect> {
@@ -1141,31 +1153,25 @@ impl App {
         #[cfg(target_os = "macos")]
         let keys = None;
         let main_open = matches!(self.windows.main, WindowState::Open(_));
-        // Status ticks (start-aligned, per second while seconds show in the
-        // menu bar) also refresh the window; otherwise the window ticks every
-        // second while an entry runs and every minute for "now" and the day labels.
-        let period = self.status_period();
-        let status_tick = period
+        // One start-aligned ticker while an entry runs; otherwise the window
+        // ticks every minute for "now" and the day labels.
+        let running_tick = self
+            .running_tick()
             .zip(self.core_state.running.as_ref())
             .map(|(period, e)| {
                 Subscription::run_with((e.start, period, self.snapshots), |&(start, period, _)| {
                     status::ticks(Arc::new(SystemClock), start, period)
                 })
-                .map(Message::StatusTick)
+                .map(Message::RunningTick)
             });
-        let every = if self.core_state.running.is_some() {
-            1
-        } else {
-            60
-        };
-        let tick = (main_open && !(every == 1 && period == Some(Duration::from_secs(1))))
-            .then(|| iced::time::every(Duration::from_secs(every)).map(|_| Message::Tick));
+        let tick = (main_open && self.core_state.running.is_none())
+            .then(|| iced::time::every(status::MINUTE).map(|_| Message::Tick));
         Subscription::batch(
             [core]
                 .into_iter()
                 .chain(windows)
                 .chain(keys)
-                .chain(status_tick)
+                .chain(running_tick)
                 .chain(tick),
         )
     }
@@ -1175,7 +1181,7 @@ impl App {
             Some(WindowKind::Settings) => ui::settings::window(&ui::settings::SettingsView {
                 settings: &self.settings,
                 menu_bar_only_setting: self.os == Os::MacOs,
-                status_settings: self.tray_shows_title,
+                status_settings: self.tray_shows_title(),
                 tray_hint: match &self.tray {
                     TrayState::Absent(reason) => Some(tray::no_tray_hint(reason)),
                     _ => None,

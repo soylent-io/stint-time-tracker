@@ -1,5 +1,6 @@
 //! Tray / menu bar menu: built from core state, actions parsed back from item ids.
 
+use tt_core::model::TimeEntry;
 use tt_core::timer::RecentProject;
 use tt_core::worker::AppState;
 use tt_platform::tray::{MenuItem, TrayMenu, Unavailable};
@@ -66,19 +67,24 @@ pub fn recent_label(recent: &RecentProject) -> String {
         .join(" / ")
 }
 
-/// First menu line: the running entry's project (or activity, or description)
-/// and start time, or "Not tracking".
-pub fn summary(state: &AppState, time: ui::TimeFormat) -> String {
-    let Some(entry) = &state.running else {
-        return "Not tracking".to_owned();
-    };
-    let name = [&entry.project, &entry.activity]
+pub const NOT_TRACKING: &str = "Not tracking";
+
+/// A work entry's project, else activity, else description; `None` if all empty.
+pub fn entry_name(entry: &TimeEntry) -> Option<&str> {
+    [&entry.project, &entry.activity]
         .into_iter()
         .flatten()
-        .map(String::as_str)
-        .chain(Some(entry.description.trim()))
+        .chain(Some(&entry.description))
+        .map(|s| s.trim())
         .find(|s| !s.is_empty())
-        .unwrap_or("Tracking");
+}
+
+/// First menu line: the running entry's name and start time, or "Not tracking".
+pub fn summary(state: &AppState, time: ui::TimeFormat) -> String {
+    let Some(entry) = &state.running else {
+        return NOT_TRACKING.to_owned();
+    };
+    let name = entry_name(entry).unwrap_or("Tracking");
     format!("{name} — since {}", time.clock(entry.start))
 }
 

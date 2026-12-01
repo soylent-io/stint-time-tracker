@@ -100,6 +100,10 @@ pub struct StatusChange {
 }
 
 impl StatusChange {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
     pub fn between(previous: Option<&Status>, next: &Status) -> Self {
         Self {
             icon: previous
@@ -119,17 +123,17 @@ impl StatusChange {
 pub trait Tray {
     /// Replaces the menu. Callers skip identical menus.
     fn set_menu(&mut self, menu: &TrayMenu);
-    /// Shows `status`. Callers skip identical statuses.
-    fn set_status(&mut self, status: &Status);
+    /// Applies what changed since the last status (see [`StatusChange::between`]).
+    fn set_status(&mut self, change: &StatusChange);
     /// The title is visible next to the icon (macOS; Linux hosts with labels).
     fn shows_title(&self) -> bool;
 }
 
-/// A [`Tray`] that records the menus and statuses it is given (tests).
+/// A [`Tray`] that records the menus and status changes it is given (tests).
 #[derive(Debug, Clone, Default)]
 pub struct Recorder {
     pub menus: std::sync::Arc<std::sync::Mutex<Vec<TrayMenu>>>,
-    pub statuses: std::sync::Arc<std::sync::Mutex<Vec<Status>>>,
+    pub changes: std::sync::Arc<std::sync::Mutex<Vec<StatusChange>>>,
     pub shows_title: bool,
 }
 
@@ -138,8 +142,8 @@ impl Tray for Recorder {
         self.menus.lock().unwrap().push(menu.clone());
     }
 
-    fn set_status(&mut self, status: &Status) {
-        self.statuses.lock().unwrap().push(status.clone());
+    fn set_status(&mut self, change: &StatusChange) {
+        self.changes.lock().unwrap().push(change.clone());
     }
 
     fn shows_title(&self) -> bool {

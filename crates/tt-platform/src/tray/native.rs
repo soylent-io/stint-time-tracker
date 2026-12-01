@@ -8,13 +8,12 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use super::icons::Asset;
 use super::{
-    ClickAction, Config, ItemKind, MenuItem, MouseButton, Platform, Status, StatusChange, Tray,
-    TrayEvent, Unavailable,
+    ClickAction, Config, ItemKind, MenuItem, MouseButton, Platform, StatusChange, Tray, TrayEvent,
+    Unavailable,
 };
 
 struct NativeTray {
     icon: TrayIcon,
-    status: Option<Status>,
 }
 
 fn native_icon(asset: &Asset) -> Result<Icon, String> {
@@ -69,7 +68,7 @@ pub(super) fn create(
         .map_err(|e| Unavailable::Failed(e.to_string()))?;
     #[cfg(target_os = "macos")]
     macos::use_monospaced_digits(&icon);
-    Ok(Box::new(NativeTray { icon, status: None }))
+    Ok(Box::new(NativeTray { icon }))
 }
 
 impl Tray for NativeTray {
@@ -83,40 +82,32 @@ impl Tray for NativeTray {
         self.icon.set_menu(Some(Box::new(menu)));
     }
 
-    fn set_status(&mut self, status: &Status) {
-        let change = StatusChange::between(self.status.as_ref(), status);
-        if let Some(asset) = change.icon {
-            match native_icon(&asset) {
+    fn set_status(&mut self, change: &StatusChange) {
+        if let Some(asset) = &change.icon {
+            let result = native_icon(asset).and_then(|icon| {
                 #[cfg(target_os = "macos")]
-                Ok(icon) => {
-                    let result = if asset.template {
-                        self.icon.set_icon_templated(Some(icon))
-                    } else {
-                        self.icon.set_icon(Some(icon))
-                    };
-                    if let Err(e) = result {
-                        tracing::warn!(error = %e, "setting tray icon failed");
-                    }
-                }
+                let set = if asset.template {
+                    self.icon.set_icon_templated(Some(icon))
+                } else {
+                    self.icon.set_icon(Some(icon))
+                };
                 #[cfg(windows)]
-                Ok(icon) => {
-                    if let Err(e) = self.icon.set_icon(Some(icon)) {
-                        tracing::warn!(error = %e, "setting tray icon failed");
-                    }
-                }
-                Err(e) => tracing::warn!(error = %e, "tray icon unreadable"),
+                let set = self.icon.set_icon(Some(icon));
+                set.map_err(|e| e.to_string())
+            });
+            if let Err(e) = result {
+                tracing::warn!(error = %e, "setting tray icon failed");
             }
         }
         // Windows has no title; tray-icon ignores it there.
-        if let Some(title) = change.title {
-            self.icon.set_title(title);
+        if let Some(title) = &change.title {
+            self.icon.set_title(title.as_deref());
         }
-        if let Some(tooltip) = change.tooltip
+        if let Some(tooltip) = &change.tooltip
             && let Err(e) = self.icon.set_tooltip(Some(tooltip))
         {
             tracing::warn!(error = %e, "setting tray tooltip failed");
         }
-        self.status = Some(status.clone());
     }
 
     fn shows_title(&self) -> bool {

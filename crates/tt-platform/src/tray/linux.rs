@@ -5,9 +5,7 @@ use std::sync::Arc;
 use ksni::blocking::{Handle, TrayMethods};
 
 use super::icons::Asset;
-use super::{
-    Config, ItemKind, MenuItem, Status, StatusChange, Tray, TrayEvent, TrayMenu, Unavailable,
-};
+use super::{Config, ItemKind, MenuItem, StatusChange, Tray, TrayEvent, TrayMenu, Unavailable};
 
 type OnEvent = Arc<dyn Fn(TrayEvent) + Send + Sync>;
 
@@ -65,7 +63,6 @@ impl ksni::Tray for Sni {
 
 struct LinuxTray {
     handle: Handle<Sni>,
-    status: Option<Status>,
     shows_label: bool,
 }
 
@@ -83,9 +80,8 @@ impl Tray for LinuxTray {
         self.update(move |sni| sni.menu = menu);
     }
 
-    /// One D-Bus update with only the changed properties.
-    fn set_status(&mut self, status: &Status) {
-        let change = StatusChange::between(self.status.as_ref(), status);
+    /// One update; ksni signals only the properties that changed.
+    fn set_status(&mut self, change: &StatusChange) {
         let icon = match change.icon.as_ref().map(pixmap).transpose() {
             Ok(icon) => icon,
             Err(e) => {
@@ -95,9 +91,10 @@ impl Tray for LinuxTray {
         };
         let label = change
             .title
+            .clone()
             .filter(|_| self.shows_label)
             .map(Option::unwrap_or_default);
-        let tooltip = change.tooltip;
+        let tooltip = change.tooltip.clone();
         if icon.is_some() || label.is_some() || tooltip.is_some() {
             self.update(move |sni| {
                 if let Some(icon) = icon {
@@ -111,7 +108,6 @@ impl Tray for LinuxTray {
                 }
             });
         }
-        self.status = Some(status.clone());
     }
 
     fn shows_title(&self) -> bool {
@@ -171,7 +167,6 @@ pub(super) fn create(
     let handle = sni.spawn().map_err(|e| map_error(&e))?;
     Ok(Box::new(LinuxTray {
         handle,
-        status: None,
         shows_label: shows_labels(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()),
     }))
 }
