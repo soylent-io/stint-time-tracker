@@ -1,0 +1,16 @@
+{
+  "data": {
+    "id": "a701e231-736d-4e4d-936a-bad13617b131",
+    "start": "2026-11-30T08:00:00Z",
+    "end": "2026-11-30T09:30:00Z",
+    "duration": 5400,
+    "description": "Design review",
+    "task_id": "8903a73f-99c1-4c74-9beb-6537941c4134",
+    "project_id": "81fd7d63-d665-4303-9d21-2ff68ca33aaf",
+    "organization_id": "c21d95b5-b58d-47e7-a8e7-0851378e9a21",
+    "user_id": "909365c9-ba30-4057-8a9b-81a11a055bb0",
+    "tags": [],
+    "billable": false,
+    "type": "work"
+  }
+}

@@ -454,7 +454,7 @@ fn account_view(pending: usize, needs_attention: Option<&str>) -> AccountView {
             identity: Identity {
                 person: "Ada".into(),
                 organization: "Engines".into(),
-                warnings: vec![],
+                ..Identity::default()
             },
             default_sync_mode: SyncMode::ClockInOut,
             needs_attention: needs_attention.map(str::to_owned),
@@ -564,6 +564,7 @@ fn connect_from_welcome_verifies_saves_and_opens_main() {
             person: "Ada".into(),
             organization: "Engines".into(),
             warnings: vec!["Selfies required".into()],
+            ..Identity::default()
         }),
     }));
     assert!(find(&app, id, "Connected as Ada · Engines"));
@@ -667,6 +668,18 @@ fn set_current_and_remove_with_confirmation() {
     click(&mut app, id, "Remove");
     app.update(Message::ConfirmRemove(other_id));
     assert_eq!(next_command(&mut rx), Command::RemoveAccount(other_id));
+}
+
+#[test]
+fn settings_show_account_warnings() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let mut view = account_view(0, None);
+    view.account.identity.warnings = vec!["Your role is Employee".into()];
+    core_state(&mut app, state(vec![view]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    assert!(find(&app, id, "⚠ Your role is Employee"));
 }
 
 #[test]
@@ -811,6 +824,7 @@ fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
             person: "Ada".into(),
             organization: "Org".into(),
             warnings: vec!["Your organization requires a selfie or face check to clock in, so clock in/out from Stint may be rejected. Hour entry mode avoids this.".into()],
+            ..Identity::default()
         }),
     }));
     assert!(find(
@@ -820,6 +834,74 @@ fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
     ));
     // Only clock in/out until hour entry creation is confirmed: no mode selector.
     assert!(!find(&app, id, "Default sync mode"));
+}
+
+#[test]
+fn solidtime_connect_asks_for_the_organization_before_saving() {
+    use tt_core::model::{ORGANIZATION_KEY, OrganizationChoice};
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    core_state(
+        &mut app,
+        AppState {
+            providers: crate::providers().providers(),
+            ..AppState::default()
+        },
+    );
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    click(&mut app, id, "Connect solidtime");
+    assert!(find(&app, id, "Server URL"));
+    assert!(find(&app, id, "API token"));
+    assert!(find(
+        &app,
+        id,
+        "3. Copy the token right away: solidtime shows it only once."
+    ));
+    for (key, value) in [("server", "https://app.solidtime.io"), ("token", "t")] {
+        app.update(Message::Connect(
+            Owner::Welcome,
+            connect::Msg::Field(key.into(), value.into()),
+        ));
+    }
+    click(&mut app, id, "Verify");
+    assert!(
+        matches!(next_command(&mut rx), Command::VerifyCredentials { kind, .. } if kind.as_str() == "solidtime")
+    );
+    let org = |id: &str, name: &str| OrganizationChoice {
+        id: id.into(),
+        name: name.into(),
+        warnings: Vec::new(),
+    };
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("solidtime"),
+        result: Ok(Identity {
+            person: "Ada".into(),
+            organizations: vec![org("o1", "Acme"), org("o2", "Side Org")],
+            ..Identity::default()
+        }),
+    }));
+    assert!(find(&app, id, "Connected as Ada"));
+    assert!(find(&app, id, "Organization"));
+    click(&mut app, id, "Finish");
+    assert!(rx.try_recv().is_err(), "not saved without an organization");
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Organization(org("o2", "Side Org")),
+    ));
+    click(&mut app, id, "Finish");
+    let Command::AddAccount {
+        credentials,
+        identity,
+        ..
+    } = next_command(&mut rx)
+    else {
+        panic!("account not added");
+    };
+    assert_eq!(
+        credentials.get(ORGANIZATION_KEY).map(String::as_str),
+        Some("o2")
+    );
+    assert_eq!(identity.organization, "Side Org");
 }
 
 #[test]

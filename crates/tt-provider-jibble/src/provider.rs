@@ -330,6 +330,7 @@ impl Provider for Jibble {
                 .to_owned(),
             organization: policy.name.clone(),
             warnings: policy.warnings(),
+            ..Identity::default()
         })
     }
 

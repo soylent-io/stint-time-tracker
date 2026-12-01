@@ -83,9 +83,35 @@ impl fmt::Display for ProviderKind {
 pub struct Identity {
     pub person: String,
     pub organization: String,
-    /// Organization policies that may block syncing (shown when connecting).
+    /// Organization policies or role limits that may block syncing (shown when
+    /// connecting and in settings).
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Organizations to pick from before saving, when the credentials reach
+    /// several. The pick is saved as credential [`ORGANIZATION_KEY`]; empty
+    /// once chosen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub organizations: Vec<OrganizationChoice>,
+}
+
+/// Credential key holding the organization picked from
+/// [`Identity::organizations`].
+pub const ORGANIZATION_KEY: &str = "organization";
+
+/// One organization offered by [`Identity::organizations`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationChoice {
+    pub id: String,
+    pub name: String,
+    /// [`Identity::warnings`] once this organization is picked.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+impl fmt::Display for OrganizationChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
 }
 
 /// One configured provider connection. The secret lives in the OS keychain.

@@ -456,7 +456,10 @@ impl App {
             }
             Message::Reconnect(id) => {
                 if let Some(a) = self.core_state.accounts.iter().find(|a| a.account.id == id) {
-                    self.settings_flow = Some(Flow::for_kind(a.account.kind.clone(), Some(id)));
+                    self.settings_flow = Some(
+                        Flow::for_kind(a.account.kind.clone(), Some(id))
+                            .keeping_organization(a.account.identity.organization.clone()),
+                    );
                 }
                 self.show(WindowKind::Settings)
             }
