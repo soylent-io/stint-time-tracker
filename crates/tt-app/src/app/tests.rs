@@ -1501,4 +1501,5 @@ fn a_refused_edit_reopens_the_dialog() {
 }
 
 mod idle;
+mod pomodoro;
 mod tray;

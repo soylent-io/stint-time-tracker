@@ -37,7 +37,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 12 | ✅ | [add-breaks](../changes/archive/2026-12-02-add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
 | 14 | ✅ | [add-clockify-provider](../changes/archive/2026-12-02-add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 4 |  |
-| 15 | ⬜ | [add-pomodoro](../changes/add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |  |
+| 15 | ✅ | [add-pomodoro](../changes/archive/2026-12-02-add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |  |
 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.
 

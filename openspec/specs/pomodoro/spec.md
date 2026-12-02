@@ -1,10 +1,10 @@
-# Spec Delta
+# pomodoro Specification
 
 ## Purpose
 
 Provides optional Pomodoro work/break cycles that are linked to time tracking, so focus sessions and tracked time stay aligned.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Pomodoro is optional
 Pomodoro SHALL be off by default and enabled in Settings. While off, no Pomodoro controls SHALL be shown in the window or tray menu.
@@ -15,7 +15,7 @@ Pomodoro SHALL be off by default and enabled in Settings. While off, no Pomodoro
 
 #### Scenario: Enabled
 - **WHEN** the user enables Pomodoro in Settings
-- **THEN** Start Pomodoro appears in the main window and the tray menu
+- **THEN** Start Pomodoro appears in a row under the main window's toolbar and in the tray menu after the break item
 
 ### Requirement: Configurable cycle
 Settings SHALL provide work duration (default 25 min), short break (default 5 min), long break (default 15 min) and long-break interval (default every 4 work phases). A long break SHALL follow every N-th completed work phase; other work phases SHALL be followed by a short break.
@@ -29,10 +29,10 @@ Settings SHALL provide work duration (default 25 min), short break (default 5 mi
 - **THEN** a 5-minute short break starts
 
 ### Requirement: Start links to time tracking
-Starting a Pomodoro SHALL start a work phase. If no entry is running, it SHALL also start one with the project chosen for the Pomodoro; if an entry is running, it SHALL keep it.
+Starting a Pomodoro SHALL start a work phase. If an entry is running, it SHALL keep it. If no entry is running, Start Pomodoro SHALL open the Start dialog, whose "Start Pomodoro" button (shown while Pomodoro is on) starts the entry and the work phase together.
 
 #### Scenario: Nothing running
-- **WHEN** nothing is running and the user starts a Pomodoro for project "Website"
+- **WHEN** nothing is running, the user chooses Start Pomodoro, picks "Website" in the Start dialog and presses "Start Pomodoro"
 - **THEN** a work phase begins and an entry for "Website" starts at the same time
 
 #### Scenario: Already tracking
@@ -53,6 +53,13 @@ Settings SHALL offer break behavior `keep tracking` (default), `pause tracking`,
 #### Scenario: Record as break
 - **WHEN** break behavior is `record as break`, "Use breaks" is on, the provider supports breaks, and a work phase ends at 10:25
 - **THEN** a break starts at 10:25 and, when the next work phase starts, the previous task resumes
+
+### Requirement: Only the Pomodoro's own break ends
+With `record as break`, only the break the Pomodoro started SHALL end when work resumes, even if the settings changed during the break; a break the user started SHALL keep running.
+
+#### Scenario: User's own break
+- **WHEN** break behavior is `record as break` and the user took a break during a work phase
+- **THEN** the Pomodoro's break phases neither start another break nor end the user's break
 
 ### Requirement: Phase end notifications
 At the end of each phase the app SHALL show a system notification naming the next phase and its duration, and the next phase SHALL start automatically.
@@ -84,14 +91,14 @@ The user SHALL be able to skip the current phase (next phase starts immediately)
 - **THEN** Pomodoro controls return to their start state and the entry keeps running
 
 ### Requirement: Idle pauses the work phase
-When idle detection reports the user idle during a work phase, the phase countdown SHALL freeze and resume with the same remaining time when the user returns. Idle during a break SHALL NOT affect the countdown.
+When idle detection reports the user idle (inactivity or screen lock) during a work phase, the phase countdown SHALL freeze as of the idle start and resume with the same remaining time when the user returns. Sleep SHALL NOT freeze the countdown. Idle during a break SHALL NOT affect the countdown.
 
 #### Scenario: Idle during work
 - **WHEN** 10 minutes remain in a work phase and the user is idle for 20 minutes
 - **THEN** on return the work phase still has 10 minutes remaining
 
 ### Requirement: Sleep across phase ends
-When the computer wakes after one or more phase ends passed, the app SHALL advance to the phase that is current at wake time and show a single notification.
+When the computer wakes after one or more phase ends passed, the app SHALL advance to the phase that is current at wake time and show a single notification. A break that began while asleep SHALL NOT stop or record the running entry (idle detection's sleep setting decides about the time away); a break that began before the sleep SHALL still be undone when work resumes.
 
 #### Scenario: Long sleep
 - **WHEN** the computer sleeps through two phase ends

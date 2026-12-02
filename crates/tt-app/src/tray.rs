@@ -19,6 +19,7 @@ pub enum MenuAction {
     /// The break type with this [`break_key`].
     TakeBreak(u64),
     EndBreak,
+    Pomodoro(ui::pomodoro::Msg),
     OpenWindow,
     Settings,
     About,
@@ -37,6 +38,9 @@ const OPEN: &str = "open";
 const SETTINGS: &str = "settings";
 const ABOUT: &str = "about";
 const POMODORO: &str = "pomodoro";
+const POMODORO_START: &str = "pomodoro-start";
+const POMODORO_SKIP: &str = "pomodoro-skip";
+const POMODORO_STOP: &str = "pomodoro-stop";
 const CHECK_UPDATES: &str = "check-updates";
 const QUIT: &str = "quit";
 
@@ -50,6 +54,9 @@ impl MenuAction {
             ABOUT => Self::About,
             QUIT => Self::Quit,
             END_BREAK => Self::EndBreak,
+            POMODORO_START => Self::Pomodoro(ui::pomodoro::Msg::Start),
+            POMODORO_SKIP => Self::Pomodoro(ui::pomodoro::Msg::Skip),
+            POMODORO_STOP => Self::Pomodoro(ui::pomodoro::Msg::Stop),
             _ if id.starts_with(BREAK) => {
                 Self::TakeBreak(u64::from_str_radix(id.strip_prefix(BREAK)?, 16).ok()?)
             }
@@ -145,10 +152,34 @@ pub fn summary(state: &AppState, time: ui::TimeFormat) -> String {
     format!("{name} — since {}", time.clock(entry.start))
 }
 
+/// Hidden while Pomodoro is off (`None`); "Start Pomodoro", or while one is
+/// active (`Some(true)`) a "Pomodoro" submenu with Skip and Stop Pomodoro.
+fn pomodoro_item(pomodoro: Option<bool>) -> MenuItem {
+    use ui::pomodoro::{SKIP, START, STOP};
+    match pomodoro {
+        None => MenuItem::action(POMODORO, "Pomodoro", false).hidden(),
+        Some(false) => MenuItem::action(POMODORO_START, START, true),
+        Some(true) => MenuItem::submenu(
+            POMODORO,
+            "Pomodoro",
+            true,
+            vec![
+                MenuItem::action(POMODORO_SKIP, SKIP, true),
+                MenuItem::action(POMODORO_STOP, STOP, true),
+            ],
+        ),
+    }
+}
+
 /// The tray menu: summary, Start…, Start recent ▸, Stop, the break item
-/// (with `breaks`), Open window, Settings, About, Quit. Pomodoro and Check for
-/// updates stay hidden until their features exist.
-pub fn menu(state: &AppState, time: ui::TimeFormat, breaks: &[BreakType]) -> TrayMenu {
+/// (with `breaks`), the Pomodoro item, Open window, Settings, About, Quit.
+/// Check for updates stays hidden until its feature exists.
+pub fn menu(
+    state: &AppState,
+    time: ui::TimeFormat,
+    breaks: &[BreakType],
+    pomodoro: Option<bool>,
+) -> TrayMenu {
     // The running combination is left out: picking it would only split the entry.
     let running = state.running.as_ref().map(|e| RecentProject {
         client: e.client.clone(),
@@ -174,7 +205,7 @@ pub fn menu(state: &AppState, time: ui::TimeFormat, breaks: &[BreakType]) -> Tra
     ];
     items.extend(break_item(state, breaks, writable));
     items.extend([
-        MenuItem::action(POMODORO, "Pomodoro", false).hidden(),
+        pomodoro_item(pomodoro),
         MenuItem::separator(),
         MenuItem::action(OPEN, "Open window", true),
         MenuItem::action(SETTINGS, "Settings…", true),
@@ -247,7 +278,7 @@ mod tests {
 
     #[test]
     fn idle_menu_order_and_flags() {
-        let menu = menu(&AppState::default(), ui::TimeFormat::default(), &[]);
+        let menu = menu(&AppState::default(), ui::TimeFormat::default(), &[], None);
         assert_eq!(
             labels(&menu),
             [
@@ -287,7 +318,7 @@ mod tests {
             },
             ..AppState::default()
         };
-        let menu = menu(&state, ui::TimeFormat::default(), &[]);
+        let menu = menu(&state, ui::TimeFormat::default(), &[], None);
         let time = ui::TimeFormat::default().clock(start);
         assert_eq!(menu.items[0].label, format!("Website — since {time}"));
         assert!(!menu.items[0].enabled);
@@ -317,7 +348,7 @@ mod tests {
             running: Some(TimeEntry::started(jiff::Timestamp::UNIX_EPOCH)),
             ..AppState::default()
         };
-        let menu = menu(&state, ui::TimeFormat::default(), &[]);
+        let menu = menu(&state, ui::TimeFormat::default(), &[], None);
         assert!(!menu.items[STOP_INDEX].enabled);
         assert!(!menu.items[START_INDEX].enabled);
     }
@@ -356,6 +387,7 @@ mod tests {
             },
             ui::TimeFormat::default(),
             &[],
+            None,
         );
         let ids: Vec<_> = menu
             .items
@@ -388,14 +420,14 @@ mod tests {
         let time = ui::TimeFormat::default();
         let mut state = AppState::default();
         // No break types: no item.
-        assert_eq!(labels(&menu(&state, time, &[]))[3].0, "Stop");
-        assert_eq!(labels(&menu(&state, time, &[]))[4].0, "Pomodoro");
+        assert_eq!(labels(&menu(&state, time, &[], None))[3].0, "Stop");
+        assert_eq!(labels(&menu(&state, time, &[], None))[4].0, "Pomodoro");
         // One type: an action, disabled while nothing runs.
         let lunch = break_type("Lunch", 30);
-        let one = menu(&state, time, std::slice::from_ref(&lunch));
+        let one = menu(&state, time, std::slice::from_ref(&lunch), None);
         assert_eq!(labels(&one)[4], ("Take a break", false, true));
         state.running = Some(TimeEntry::started(jiff::Timestamp::UNIX_EPOCH));
-        let one = menu(&state, time, std::slice::from_ref(&lunch));
+        let one = menu(&state, time, std::slice::from_ref(&lunch), None);
         assert_eq!(labels(&one)[4], ("Take a break", true, true));
         assert_eq!(
             MenuAction::parse(&one.items[4].id),
@@ -406,6 +438,7 @@ mod tests {
             &state,
             time,
             &[lunch.clone(), break_type("Coffee break", 15)],
+            None,
         );
         let ItemKind::Submenu(children) = &two.items[4].kind else {
             panic!("a submenu of break types")
@@ -422,10 +455,10 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
             jiff::Timestamp::UNIX_EPOCH,
         ));
-        let on_break = menu(&state, time, &[lunch]);
+        let on_break = menu(&state, time, &[lunch], None);
         assert_eq!(labels(&on_break)[4], ("End break", true, true));
         // Breaks off (no types) while a break runs: still "End break".
-        assert_eq!(labels(&menu(&state, time, &[]))[4].0, "End break");
+        assert_eq!(labels(&menu(&state, time, &[], None))[4].0, "End break");
         assert_eq!(MenuAction::parse(END_BREAK), Some(MenuAction::EndBreak));
         assert!(on_break.items[0].label.starts_with("Lunch — since"));
     }
@@ -436,5 +469,33 @@ mod tests {
         assert!(dock_icon_visible(true, true));
         assert!(dock_icon_visible(false, false));
         assert!(dock_icon_visible(false, true));
+    }
+
+    #[test]
+    fn pomodoro_item_after_the_break_item() {
+        let time = ui::TimeFormat::default();
+        let state = AppState::default();
+        let off = menu(&state, time, &[], None);
+        assert_eq!(labels(&off)[4], ("Pomodoro", false, false), "off: hidden");
+        let idle = menu(&state, time, &[], Some(false));
+        assert_eq!(labels(&idle)[4], ("Start Pomodoro", true, true));
+        let active = menu(&state, time, &[], Some(true));
+        let item = &active.items[4];
+        assert_eq!(item.label, "Pomodoro");
+        let ItemKind::Submenu(children) = &item.kind else {
+            panic!("Pomodoro is a submenu while active")
+        };
+        let actions: Vec<_> = children.iter().map(|c| MenuAction::parse(&c.id)).collect();
+        assert_eq!(
+            actions,
+            [
+                Some(MenuAction::Pomodoro(ui::pomodoro::Msg::Skip)),
+                Some(MenuAction::Pomodoro(ui::pomodoro::Msg::Stop)),
+            ]
+        );
+        assert_eq!(
+            MenuAction::parse(POMODORO_START),
+            Some(MenuAction::Pomodoro(ui::pomodoro::Msg::Start))
+        );
     }
 }

@@ -10,6 +10,8 @@ Stint lives in the macOS menu bar, the Windows notification area and the Linux s
 | Start… | Opens the main window with the Start dialog |
 | Start recent ▸ | Up to 5 recent client / project / activity combinations; starts one now with an empty description, stopping a running entry first. Uses the current account |
 | Stop | Ends the running entry now |
+| Take a break / End break | With *Use breaks* on, see [Breaks](breaks.md) |
+| Start Pomodoro / Pomodoro ▸ | With *Use Pomodoro* on: starts a work phase, or Skip and Stop Pomodoro while one runs; see [Pomodoro](pomodoro.md) |
 | Open window, Settings…, About Stint…, Quit | Settings, About and Quit are only here; without a tray icon (Linux with no tray host) they are at the bottom of the main window |
 
 Clicking the icon: macOS opens the menu on any click. Windows and Linux open the main window on a left (primary) click and the menu on a right click.

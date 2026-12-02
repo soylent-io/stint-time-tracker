@@ -24,6 +24,8 @@ pub enum Msg {
     CustomTime(bool),
     Time(time_input::Msg),
     Start,
+    /// Start, and start a Pomodoro with it.
+    StartPomodoro,
     /// Overlap prompt: start at the previous entry's end.
     StartAtPreviousEnd,
 }
@@ -118,7 +120,7 @@ impl StartForm {
             Msg::Description(d) => self.description = d,
             Msg::CustomTime(on) => time_input::toggle(&mut self.custom, on, now),
             Msg::Time(m) => time_input::edit(&mut self.custom, m),
-            Msg::Start => {
+            Msg::Start | Msg::StartPomodoro => {
                 let start = self.check(core, now).ok()?;
                 return Some(self.start(start, core));
             }
@@ -161,11 +163,13 @@ fn time_row<'a, M: Clone + 'a>(
     row.spacing(STYLE.spacing).align_y(Alignment::Center).into()
 }
 
+/// The form; `pomodoro` adds "Start Pomodoro" next to Start.
 pub fn view<'a, M: Clone + 'a>(
     form: &'a StartForm,
     core: &'a AppState,
     now: Timestamp,
     time: TimeFormat,
+    pomodoro: bool,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let selectors = form
@@ -205,12 +209,26 @@ pub fn view<'a, M: Clone + 'a>(
         }
         Err(problem) => col
             .push(small(problem.to_string()))
-            .push(button(body("Start")))
+            .push(start_buttons(false, pomodoro, wrap))
             .into(),
-        Ok(_) => col
-            .push(button(body("Start")).on_press(wrap(Msg::Start)))
-            .into(),
+        Ok(_) => col.push(start_buttons(true, pomodoro, wrap)).into(),
     }
+}
+
+/// Start, and "Start Pomodoro" when `pomodoro`.
+fn start_buttons<'a, M: Clone + 'a>(
+    enabled: bool,
+    pomodoro: bool,
+    wrap: impl Fn(Msg) -> M + Copy + 'static,
+) -> Element<'a, M> {
+    let mut buttons = row![button(body("Start")).on_press_maybe(enabled.then(|| wrap(Msg::Start)))];
+    if pomodoro {
+        buttons = buttons.push(
+            button(body(super::pomodoro::START))
+                .on_press_maybe(enabled.then(|| wrap(Msg::StartPomodoro))),
+        );
+    }
+    buttons.spacing(STYLE.spacing).into()
 }
 
 #[cfg(test)]
@@ -484,16 +502,28 @@ mod tests {
             &core,
             at(10, 0),
         );
-        let mut ui =
-            iced_test::simulator(view(&form, &core, at(10, 0), TimeFormat::default(), |m| m));
+        let mut ui = iced_test::simulator(view(
+            &form,
+            &core,
+            at(10, 0),
+            TimeFormat::default(),
+            false,
+            |m| m,
+        ));
         ui.click("Description").unwrap();
         ui.typewrite("planning");
         let msgs: Vec<Msg> = ui.into_messages().collect();
         for m in msgs {
             form.update(m, &core, at(10, 0));
         }
-        let mut ui =
-            iced_test::simulator(view(&form, &core, at(10, 0), TimeFormat::default(), |m| m));
+        let mut ui = iced_test::simulator(view(
+            &form,
+            &core,
+            at(10, 0),
+            TimeFormat::default(),
+            false,
+            |m| m,
+        ));
         ui.click("Start").unwrap();
         let msgs: Vec<Msg> = ui.into_messages().collect();
         assert_eq!(msgs, [Msg::Start]);
@@ -511,15 +541,29 @@ mod tests {
         let mut core = state();
         let form = StartForm::default();
         assert!(
-            iced_test::simulator(view(&form, &core, at(10, 0), TimeFormat::default(), |m| m))
-                .find("Activity")
-                .is_ok()
+            iced_test::simulator(view(
+                &form,
+                &core,
+                at(10, 0),
+                TimeFormat::default(),
+                false,
+                |m| m
+            ))
+            .find("Activity")
+            .is_ok()
         );
         core.capabilities.activities = false;
         assert!(
-            iced_test::simulator(view(&form, &core, at(10, 0), TimeFormat::default(), |m| m))
-                .find("Activity")
-                .is_err()
+            iced_test::simulator(view(
+                &form,
+                &core,
+                at(10, 0),
+                TimeFormat::default(),
+                false,
+                |m| m
+            ))
+            .find("Activity")
+            .is_err()
         );
     }
 
@@ -533,5 +577,14 @@ mod tests {
             panic!("not started");
         };
         assert_eq!(request.activity, None);
+    }
+
+    #[test]
+    fn start_pomodoro_button_only_with_pomodoro_on() {
+        let mut off = iced_test::simulator(start_buttons(true, false, |m| m));
+        assert!(off.find(super::super::pomodoro::START).is_err());
+        let mut on = iced_test::simulator(start_buttons(true, true, |m| m));
+        on.click(super::super::pomodoro::START).unwrap();
+        assert_eq!(on.into_messages().collect::<Vec<_>>(), [Msg::StartPomodoro]);
     }
 }

@@ -64,8 +64,10 @@ pub(super) async fn open_source(threshold: Duration) -> Result<SharedSource, Str
 const TICK_EVERY: SignedDuration = SignedDuration::from_mins(2);
 
 fn context<'a>(core: &'a AppState, settings: &'a Settings) -> Context<'a> {
-    let idle_break = (settings.use_breaks && settings.idle.record_as_break)
-        .then(|| tt_core::breaks::first_available(&core.capabilities, &core.catalog))
+    let idle_break = settings
+        .idle
+        .record_as_break
+        .then(|| super::break_type_in_use(core, settings))
         .flatten();
     Context {
         running: core.running.as_ref(),
@@ -162,7 +164,12 @@ impl App {
         let outputs = self
             .idle
             .session(event, at, &context(&self.core_state, &self.settings));
-        self.apply_idle(outputs)
+        let mut effects = self.apply_idle(outputs);
+        // Phases that ended during sleep: one change and notification now.
+        if event == idle::SessionEvent::Wake {
+            effects.extend(self.pomodoro_due());
+        }
+        effects
     }
 
     pub(super) fn on_idle_prompt(&mut self, msg: idle_prompt::Msg) -> Vec<Effect> {
@@ -192,6 +199,7 @@ impl App {
 
     /// Turns machine outputs into commands and effects.
     fn apply_idle(&mut self, outputs: Vec<Output>) -> Vec<Effect> {
+        self.pomodoro_follow_idle();
         if outputs.is_empty() {
             return vec![];
         }

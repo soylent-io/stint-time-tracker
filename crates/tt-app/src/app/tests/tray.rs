@@ -8,7 +8,7 @@ use tt_platform::tray::ItemKind;
 use super::*;
 
 /// An app whose tray factory records menus, or fails with `tray`'s error.
-fn tray_app(os: Os, tray: Result<(), Unavailable>, settings: Settings) -> Setup {
+pub(super) fn tray_app(os: Os, tray: Result<(), Unavailable>, settings: Settings) -> Setup {
     tray_app_with(Recorder::default(), os, tray, settings)
 }
 
@@ -37,8 +37,8 @@ fn tray_app_with(
     }
 }
 
-struct Setup {
-    app: App,
+pub(super) struct Setup {
+    pub(super) app: App,
     boot: Vec<Effect>,
     menus: Arc<Mutex<Vec<TrayMenu>>>,
     changes: Arc<Mutex<Vec<StatusChange>>>,
@@ -46,13 +46,13 @@ struct Setup {
 }
 
 /// Linux, tray created.
-fn linux() -> Setup {
+pub(super) fn linux() -> Setup {
     let mut s = tray_app(Os::Linux, Ok(()), Settings::default());
     s.app.update(Message::CreateTray);
     s
 }
 
-fn last_menu(s: &Setup) -> TrayMenu {
+pub(super) fn last_menu(s: &Setup) -> TrayMenu {
     s.menus
         .lock()
         .unwrap()
@@ -61,7 +61,7 @@ fn last_menu(s: &Setup) -> TrayMenu {
         .expect("a menu was set")
 }
 
-fn pick(app: &mut App, id: &str) -> Vec<Effect> {
+pub(super) fn pick(app: &mut App, id: &str) -> Vec<Effect> {
     app.update(Message::Tray(TrayEvent::Menu(id.into())))
 }
 
@@ -443,7 +443,7 @@ fn titled() -> Setup {
     s
 }
 
-fn shown(app: &App) -> &Status {
+pub(super) fn shown(app: &App) -> &Status {
     app.tray_status.as_ref().expect("a status was set")
 }
 
@@ -462,12 +462,11 @@ fn status_follows_state_and_sends_only_changes() {
 
     // Ticks re-derive the title from the entry start and send only it.
     let at = start + jiff::SignedDuration::from_secs(3909);
-    s.app.update(Message::RunningTick(at));
+    s.app.update(Message::StatusTick(at));
     assert_eq!(shown(&s.app).title.as_deref(), Some("01:05:09"));
     let count = s.changes.lock().unwrap().len();
-    s.app.update(Message::RunningTick(
-        at + jiff::SignedDuration::from_secs(1),
-    ));
+    s.app
+        .update(Message::StatusTick(at + jiff::SignedDuration::from_secs(1)));
     assert_eq!(
         s.changes.lock().unwrap().last(),
         Some(&StatusChange {
@@ -475,9 +474,8 @@ fn status_follows_state_and_sends_only_changes() {
             ..StatusChange::default()
         })
     );
-    s.app.update(Message::RunningTick(
-        at + jiff::SignedDuration::from_secs(1),
-    ));
+    s.app
+        .update(Message::StatusTick(at + jiff::SignedDuration::from_secs(1)));
     assert_eq!(
         s.changes.lock().unwrap().len(),
         count + 1,
@@ -493,22 +491,22 @@ fn status_follows_state_and_sends_only_changes() {
 #[test]
 fn one_ticker_runs_only_while_tracking() {
     let mut s = titled();
-    assert_eq!(s.app.running_tick(), None, "not tracking: no timer");
+    assert_eq!(s.app.status_tick(), None, "not tracking: no timer");
     core_state(&mut s.app, running_since(jiff::Timestamp::now(), "Website"));
-    assert_eq!(s.app.running_tick(), Some(status::SECOND));
+    assert_eq!(s.app.status_tick(), Some(status::SECOND));
     s.app
         .update(Message::StatusSetting(StatusSetting::ShowSeconds, false));
-    assert_eq!(s.app.running_tick(), Some(status::MINUTE));
+    assert_eq!(s.app.status_tick(), Some(status::MINUTE));
     // An open window needs seconds for its elapsed time.
     s.app.update(Message::Activate);
     open_kind(&mut s.app, WindowKind::Main);
-    assert_eq!(s.app.running_tick(), Some(status::SECOND));
+    assert_eq!(s.app.status_tick(), Some(status::SECOND));
 
     // Without a visible title (Windows): minute ticks for the tooltip.
     let mut s = linux();
     s.app.windows.main = WindowState::Closed;
     core_state(&mut s.app, running_since(jiff::Timestamp::now(), "Website"));
-    assert_eq!(s.app.running_tick(), Some(status::MINUTE));
+    assert_eq!(s.app.status_tick(), Some(status::MINUTE));
 }
 
 #[test]

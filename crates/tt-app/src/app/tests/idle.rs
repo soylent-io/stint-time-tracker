@@ -391,3 +391,57 @@ fn ask_with_breaks_keep_idle_time_deletes_the_break() {
         [Command::Change(Change::Delete(id)), copy(Some(ts("10:12")))]
     );
 }
+
+#[test]
+fn lock_freezes_the_pomodoro_work_countdown_and_sleep_does_not() {
+    let mut i = idle_app(IdleSettings::default());
+    i.app.settings.pomodoro.enabled = true;
+    i.app.pomodoro.start(ts("09:00"), &i.app.settings.pomodoro);
+    i.app
+        .update(Message::Session(SessionEvent::Lock, ts("09:10")));
+    let phase = *i.app.pomodoro.phase().unwrap();
+    assert_eq!(phase.frozen, Some(jiff::SignedDuration::from_mins(15)));
+    assert_eq!(i.app.pomodoro.due(), None, "no phase timer while frozen");
+    i.app
+        .update(Message::Session(SessionEvent::Unlock, ts("09:40")));
+    assert!(i.app.pomodoro.due().is_some(), "counts on after unlock");
+
+    i.app.pomodoro.start(ts("09:00"), &i.app.settings.pomodoro);
+    i.app
+        .update(Message::Session(SessionEvent::Sleep, ts("09:10")));
+    assert!(
+        i.app.pomodoro.due().is_some(),
+        "sleep follows the wall clock"
+    );
+}
+
+#[test]
+fn after_sleep_pomodoro_leaves_tracking_to_idle_handling() {
+    let mut i = idle_app(IdleSettings::default());
+    i.app.settings.pomodoro = tt_core::pomodoro::PomodoroSettings {
+        enabled: true,
+        break_behavior: tt_core::pomodoro::BreakBehavior::PauseTracking,
+        ..Default::default()
+    };
+    i.app.pomodoro.start(ts("09:00"), &i.app.settings.pomodoro);
+    commands(&mut i.rx);
+    i.app
+        .update(Message::Session(SessionEvent::Sleep, ts("09:20")));
+    let effects = i
+        .app
+        .update(Message::Session(SessionEvent::Wake, ts("09:50")));
+    assert!(effects.contains(&Effect::OpenWindow(WindowKind::Idle)));
+    let sent = commands(&mut i.rx);
+    // Pomodoro neither stops the entry at the 09:25 break nor copies it.
+    assert!(
+        !sent.contains(&Command::Stop {
+            end: Some(ts("09:25"))
+        }),
+        "{sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|c| matches!(c, Command::Start { .. })),
+        "{sent:?}"
+    );
+    assert!(i.app.pomodoro.phase().is_some(), "phases moved on");
+}

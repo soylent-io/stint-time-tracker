@@ -15,6 +15,7 @@ pub mod local_only;
 pub mod model;
 pub mod onboarding;
 pub mod os;
+pub mod pomodoro;
 pub mod provider;
 pub mod registry;
 pub mod secrets;
@@ -27,3 +28,10 @@ pub mod test_env;
 pub mod testing;
 pub mod timer;
 pub mod worker;
+
+/// A desktop notification's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
+}

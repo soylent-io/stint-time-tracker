@@ -7,6 +7,7 @@ pub mod edit_entry;
 pub mod history;
 pub mod idle_prompt;
 pub mod names;
+pub mod pomodoro;
 pub mod running_entry;
 pub mod settings;
 pub mod start_form;
@@ -92,6 +93,9 @@ pub struct MainView<'a> {
     pub running_view: &'a running_entry::RunningView,
     /// Break types to offer (empty unless breaks are in use).
     pub break_types: Vec<tt_core::model::BreakType>,
+    /// The Pomodoro row: `Some` while Pomodoro is on, with the current
+    /// phase and the long-break interval.
+    pub pomodoro: Option<(Option<&'a tt_core::pomodoro::Phase>, u32)>,
     pub history: &'a history::HistoryView,
     pub edit: Option<&'a edit_entry::EditDialog>,
     /// Label of the entry the delete question is about.
@@ -175,6 +179,8 @@ fn start_dialog<'a>(view: &MainView<'a>) -> Element<'a, Message> {
                 view.core,
                 view.now,
                 view.time,
+                // Not while a cycle is active: it would restart.
+                matches!(view.pomodoro, Some((None, _))),
                 Message::StartForm,
             ),
             button(style::body("Cancel")).on_press(Message::ShowDialog(None)),
@@ -191,6 +197,9 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     }
     if let Some(notice) = view.notice {
         content = content.push(notice_row(notice));
+    }
+    if let Some((phase, every)) = view.pomodoro {
+        content = content.push(pomodoro::view(phase, every, view.now, Message::Pomodoro));
     }
     if let Some(entry) = &view.core.running {
         content = content
