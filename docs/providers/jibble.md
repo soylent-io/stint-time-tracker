@@ -15,7 +15,7 @@ the client ID or secret").
 
 1. Sign in to the Jibble web app.
 2. Open **Organization settings → API credentials** and create new credentials.
-3. In Stint, choose **Connect Jibble** (welcome dialog or **Settings → Accounts → Add
+3. In Stint, pick **Jibble** in the **Provider** drop-down (welcome dialog or **Settings → Accounts → Add
    account**), paste the **client ID** and **client secret**, and press **Verify**.
 
 Stint shows the person and organization the credentials belong to. The secret is stored

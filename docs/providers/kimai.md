@@ -22,7 +22,7 @@ API with personal API tokens; tested against Kimai 2.74.0 (see
 2. **API token.** In Kimai, open the user menu (top right) → **My profile** → **API access**
    and create a token (e.g. named "Stint"). Kimai shows it **only once**: copy it right away.
    Your password does not work here.
-3. In Stint, choose **Connect Kimai** (welcome dialog or **Settings → Accounts → Add
+3. In Stint, pick **Kimai** in the **Provider** drop-down (welcome dialog or **Settings → Accounts → Add
    account**), enter both fields and press **Verify**. Stint shows the Kimai user and server.
 4. **Plain HTTP.** With an `http://` address other than `localhost`, Stint warns after
    **Verify** that the token and your time data are sent unencrypted (the check itself already

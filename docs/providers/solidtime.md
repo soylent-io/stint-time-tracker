@@ -21,7 +21,7 @@ answer differently.
    token **only once**: copy it right away. On a self-hosted server the administrator
    must have run `php artisan passport:client --personal --name="API"` once, or creating
    tokens fails.
-3. In Stint, choose **Connect solidtime** (welcome dialog or **Settings → Accounts → Add
+3. In Stint, pick **solidtime** in the **Provider** drop-down (welcome dialog or **Settings → Accounts → Add
    account**), enter both fields and press **Verify**.
 4. **Organization.** If your solidtime user belongs to several organizations, pick one
    before **Finish**. With one organization Stint uses it. To sync with another
