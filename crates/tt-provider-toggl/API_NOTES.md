@@ -11,7 +11,9 @@ docs).
 
 - Base `https://api.track.toggl.com/api/v9/`. JSON bodies (`Content-Type: application/json`).
 - Auth: HTTP Basic with the API token as user name and the literal `api_token` as password.
-  The docs say a failed authentication answers **403** (not 401); Stint maps 401 and a 403
+  A failed authentication answers **403** (not 401) with the `text/plain` body
+  `Incorrect username and/or password` and no `X-Toggl-Quota-*` headers (**confirmed live**
+  2026-12-02, on `/me`, `/me/…` and `/workspaces/{ws}/…`); Stint maps 401 and a 403
   on `/me…` to "Toggl rejected the API token" (account needs attention). A 403 on a
   workspace route is checked with one `GET me`: refused too means a reset token (account
   needs attention), else "Toggl does not permit … in this workspace".

@@ -14,5 +14,5 @@ Re-record them against a real account in task 5.1 of `add-toggl-provider`.
 | `tasks.json`, `tasks_none.json` | `GET /workspaces/{ws}/tasks?active=both&per_page&page` |
 | `time_entries.json` | `GET /me/time_entries?start_date&end_date` |
 | `entry_running.json`, `entry_stopped.json` | `POST`/`PUT /workspaces/{ws}/time_entries…`, `GET /me/time_entries/current` |
-| `forbidden.txt` | 403 body for a rejected token (plain JSON string) |
+| `forbidden.txt` | 403 body for a rejected token (`text/plain`; recorded live 2026-12-02) |
 | `quota_exceeded.txt` | 402 body when the hourly quota is used up (with `X-Toggl-Quota-*` headers) |
