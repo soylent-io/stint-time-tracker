@@ -8,7 +8,7 @@ use tt_core::model::{
 };
 use tt_core::provider::{DateRange, Provider, ProviderError};
 use tt_provider_solidtime::Solidtime;
-use tt_provider_solidtime::provider::credentials;
+use tt_provider_solidtime::provider::{credential_warnings, credentials};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -846,4 +846,44 @@ fn capabilities_and_setup() {
         .collect();
     assert_eq!(keys, [("server", false), ("token", true)]);
     assert!(setup.steps.iter().any(|s| s.contains("only once")));
+}
+
+#[tokio::test]
+async fn too_many_requests_is_a_rate_limit() {
+    let server = MockServer::start().await;
+    // Verify reads both at once: either answer may come first.
+    for p in ["/api/v1/users/me", "/api/v1/users/me/memberships"] {
+        mock(
+            &server,
+            "GET",
+            p,
+            ResponseTemplate::new(429).insert_header("Retry-After", "42"),
+        )
+        .await;
+    }
+    let e = provider(&server, Some(ORG)).verify().await.unwrap_err();
+    assert_eq!(
+        e,
+        ProviderError::RateLimited {
+            retry_after: Some(jiff::SignedDuration::from_secs(42)),
+            message: "Rate limited by solidtime".into()
+        }
+    );
+}
+
+#[test]
+fn plain_http_warns_while_typing() {
+    let typed = |server: &str| credential_warnings(&credentials(server, ""));
+    assert_eq!(
+        typed("http://solidtime.example.com"),
+        [tt_core::http::UNENCRYPTED_WARNING]
+    );
+    for quiet in [
+        "",
+        "solidtime.example.com",
+        "https://app.solidtime.io",
+        "http://localhost:8000",
+    ] {
+        assert_eq!(typed(quiet), Vec::<String>::new(), "{quiet}");
+    }
 }

@@ -10,6 +10,8 @@ license.workspace = true
 [features]
 # Test doubles (fake provider, clock) for other crates' tests.
 test-support = []
+# HTTP helpers for provider crates (`tt_core::http`).
+http = ["dep:reqwest", "dep:rustls"]
 
 [dependencies]
 async-trait.workspace = true
@@ -19,6 +21,8 @@ fastrand.workspace = true
 futures.workspace = true
 if-watch.workspace = true
 keyring-core.workspace = true
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

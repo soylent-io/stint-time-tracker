@@ -20,7 +20,7 @@ use tt_core::model::{
 };
 use tt_core::provider::{
     Capabilities, CredentialField, Credentials, DateRange, Provider, ProviderError, RemoteEntry,
-    RequiredField, Result, SetupInfo, same_entry,
+    RequiredField, Result, SetupInfo, same_entry, whole_seconds, wire_time,
 };
 
 use crate::client::{Client, INVALID_KEY};
@@ -43,11 +43,6 @@ const PAGE: usize = 1000;
 /// Lists filter by start: they ask this much earlier, so entries started
 /// before a range but overlapping it (including a running timer) are found.
 const LOOKBACK: SignedDuration = SignedDuration::from_hours(24);
-
-/// Time entry times: whole seconds, UTC.
-fn wire_time(t: Timestamp) -> String {
-    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
 
 /// Credentials from the setup field.
 pub fn credentials(api_key: &str) -> Credentials {
@@ -178,9 +173,6 @@ pub struct Clockify {
     /// billable, as in Clockify's apps (the API defaults to not billable).
     billable_projects: Mutex<HashSet<String>>,
     page_size: usize,
-    /// Request keys of creates already sent once (a retry checks first
-    /// whether the lost attempt succeeded).
-    attempted: Mutex<HashSet<String>>,
 }
 
 impl Clockify {
@@ -202,7 +194,6 @@ impl Clockify {
             required: Mutex::default(),
             billable_projects: Mutex::default(),
             page_size: PAGE,
-            attempted: Mutex::default(),
         }
     }
 
@@ -306,28 +297,12 @@ impl Clockify {
         Err(ProviderError::Auth(INVALID_KEY.into()))
     }
 
-    /// Whether `target`'s operation was sent before (a retry). Marks it
-    /// sent until [`Self::done`].
-    fn retried(&self, target: &SyncTarget) -> bool {
-        !target.request_key.is_empty()
-            && !self
-                .attempted
-                .lock()
-                .unwrap()
-                .insert(target.request_key.clone())
-    }
-
     /// Whether a new entry for `target` is billable: its project is.
     fn billable_default(&self, target: &SyncTarget) -> bool {
         target
             .project_id
             .as_ref()
             .is_some_and(|p| self.billable_projects.lock().unwrap().contains(p))
-    }
-
-    /// Forgets a create that succeeded (it is not retried).
-    fn done(&self, target: &SyncTarget) {
-        self.attempted.lock().unwrap().remove(&target.request_key);
     }
 
     /// The user's entries in `[from, to)` (by start or wholly inside: the
@@ -361,7 +336,7 @@ impl Clockify {
             let url = Client::url(self.base()?, &self.user_entries().await?, &query)?;
             self.client.get("reading the running timer", url).await?
         } else {
-            let start = Timestamp::from_second(entry.start.as_second()).unwrap_or(entry.start);
+            let start = whole_seconds(entry.start);
             let end = entry.end.unwrap_or(start) + SignedDuration::from_secs(1);
             self.entries(start, end).await?
         };
@@ -377,13 +352,12 @@ impl Clockify {
             .map(|r| r.remote))
     }
 
-    /// Creates a running or completed entry; a retry adopts the entry its
-    /// lost first attempt created.
+    /// Creates a running or completed entry; after an attempt whose answer
+    /// was lost, adopts the entry that attempt created.
     async fn post(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
-        if self.retried(target)
+        if target.outcome_unknown
             && let Some(remote) = self.existing(entry, target).await?
         {
-            self.done(target);
             return Ok(remote);
         }
         let op = if entry.end.is_none() {
@@ -412,7 +386,6 @@ impl Clockify {
             }
             r => r?,
         };
-        self.done(target);
         Ok(remote_ref(&created))
     }
 
@@ -445,11 +418,7 @@ impl Clockify {
             Err(e) if is_gone(&e) => {
                 // The entry is gone, unless the whole workspace is.
                 self.read_workspace().await?;
-                let target = SyncTarget {
-                    remote: None,
-                    ..target.clone()
-                };
-                self.post(entry, &target).await
+                self.post(entry, &target.without_remote()).await
             }
             Err(e) => Err(e),
         }

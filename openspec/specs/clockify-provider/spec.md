@@ -65,7 +65,7 @@ The provider SHALL list the user's Clockify entries for a requested date range, 
 - **THEN** all 450 entries are returned to the sync engine
 
 ### Requirement: Rate limit handling
-On HTTP 429 the provider SHALL retry with exponential backoff (honouring `Retry-After` when present) up to 30 seconds between attempts, then report a retryable sync error without losing the local change.
+On HTTP 429 the provider SHALL retry with exponential backoff (honouring `Retry-After` when present) up to 30 seconds between attempts, then report a rate limit with the time Clockify asked to wait, so sync is delayed until then without losing the local change.
 
 #### Scenario: Temporary rate limit
 - **WHEN** Clockify answers 429 once and then 201
@@ -73,7 +73,7 @@ On HTTP 429 the provider SHALL retry with exponential backoff (honouring `Retry-
 
 #### Scenario: Persistent rate limit
 - **WHEN** Clockify keeps answering 429 beyond the retry budget
-- **THEN** the entry stays locally, its change stays queued with the error "Rate limited by Clockify", and the sync engine retries it later
+- **THEN** the entry stays locally, its change stays queued, the status bar says sync is delayed by Clockify's rate limit, and the sync engine sends it after the wait Clockify asked for (one minute when it named none)
 
 ### Requirement: Workspace rule errors
 When Clockify rejects an entry because of a workspace rule (required project, task or description), the provider SHALL report Clockify's message as the entry's sync error.

@@ -1487,3 +1487,81 @@ async fn overlap_is_refused_where_the_mode_cannot_overlap() {
     );
     assert_eq!(store_of(&h).entry(b.id).unwrap().unwrap().start, b.start);
 }
+
+// ---- harden-provider-sync ----
+
+#[tokio::test(start_paused = true)]
+async fn rate_limit_delays_sync_until_the_reset() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.fake.fail_next(
+        "start",
+        ProviderError::RateLimited {
+            retry_after: Some(SignedDuration::from_mins(10)),
+            message: "quota used up".into(),
+        },
+    );
+    h.start_entry("a");
+    let until = h.clock.now() + SignedDuration::from_mins(10);
+    let state = h
+        .wait(|s| matches!(s.connectivity, Connectivity::Delayed { .. }))
+        .await;
+    assert_eq!(
+        state.connectivity,
+        Connectivity::Delayed {
+            provider: "Fake".into(),
+            until,
+            pending: 1
+        }
+    );
+    h.fake.clear_calls();
+    h.send(Command::Refresh);
+    h.send(Command::RefreshCatalog);
+    h.idle(5 * 60).await;
+    h.send(Command::WindowOpened);
+    h.send(Command::SystemWoke);
+    h.send(Command::RetryNow);
+    h.idle(4 * 60).await;
+    assert_eq!(
+        h.fake.methods(),
+        Vec::<&str>::new(),
+        "nothing sent while delayed"
+    );
+    h.wait(|s| matches!(s.connectivity, Connectivity::Delayed { .. }))
+        .await;
+    h.idle(2 * 60).await;
+    let methods = h.fake.methods();
+    for m in ["start", "list", "catalog"] {
+        assert!(methods.contains(&m), "{m} after the reset: {methods:?}");
+    }
+    h.wait(|s| s.connectivity == Connectivity::Online).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn activity_field_follows_the_cached_catalog() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.wait(|s| !s.capabilities.activities).await;
+    // A hidden activity (e.g. from "Start again") is left out.
+    start_cmd(
+        &h,
+        StartRequest {
+            activity: Some("Design".into()),
+            ..StartRequest::default()
+        },
+    );
+    let state = h.wait(|s| s.running.is_some()).await;
+    assert_eq!(state.running.as_ref().unwrap().activity, None);
+
+    h.fake.set_catalog(Catalog {
+        activities: vec![crate::model::Activity {
+            id: "a-1".into(),
+            name: "Design".into(),
+            project_id: None,
+            archived: false,
+        }],
+        ..Catalog::default()
+    });
+    h.send(Command::RefreshCatalog);
+    h.wait(|s| s.capabilities.activities).await;
+}

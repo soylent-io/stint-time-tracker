@@ -16,6 +16,13 @@
 //!   account as needing attention. A network-level failure (DNS, connect, TLS,
 //!   timeout) must be [`ProviderError::Network`]; any HTTP response proves the
 //!   host is reachable and must map to one of the other variants.
+//! - **Lost answers.** When an earlier attempt of a write got no definite
+//!   answer ([`ProviderError::outcome_unknown`]), the engine sets
+//!   [`SyncTarget::outcome_unknown`], also after an app restart. A provider
+//!   without client-chosen ids must then look for the entry the lost attempt
+//!   may have made before writing again.
+//! - **Rate limits.** A used-up quota is [`ProviderError::RateLimited`]; the
+//!   engine then sends nothing to the account until it resets.
 //! - **Auth.** Providers refresh tokens themselves (once per 401) and only report
 //!   [`ProviderError::Auth`] when the refresh does not help.
 //! - **Secrets.** Error messages must never contain credentials or tokens.
@@ -24,12 +31,30 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use async_trait::async_trait;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
     Catalog, EntryId, EntryKind, Identity, RemoteRef, SyncMode, SyncTarget, TimeEntry,
 };
+
+/// Wait after a rate limit that names no reset time.
+pub const DEFAULT_RATE_LIMIT_WAIT: SignedDuration = SignedDuration::from_mins(1);
+/// Bounds of a rate-limit wait: a reset now still waits a moment (so a push
+/// is scheduled), and a bogus far reset does not stop sync for days.
+const RATE_LIMIT_WAIT_RANGE: (SignedDuration, SignedDuration) =
+    (SignedDuration::from_secs(1), SignedDuration::from_hours(24));
+
+/// A time as most services take it: UTC, whole seconds, `Z`
+/// (e.g. `2026-01-01T09:00:00Z`).
+pub fn wire_time(t: Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// `t` without its fraction of a second, as most services store it.
+pub fn whole_seconds(t: Timestamp) -> Timestamp {
+    Timestamp::from_second(t.as_second()).unwrap_or(t)
+}
 
 /// Credential values entered by the user, keyed by [`CredentialField::key`].
 /// `Debug` prints only the keys, so credentials never reach logs.
@@ -228,8 +253,14 @@ pub enum ErrorClass {
 pub enum ProviderError {
     /// No HTTP response: DNS, connect, TLS or timeout.
     Network(String),
-    /// HTTP response that may succeed later: 5xx, 408, 429.
+    /// HTTP response that may succeed later: 5xx, 408.
     Service { status: u16, message: String },
+    /// The request quota is used up (429 or the service's own signal). Sync
+    /// waits `retry_after` (one minute when `None`).
+    RateLimited {
+        retry_after: Option<SignedDuration>,
+        message: String,
+    },
     /// HTTP response rejecting the request: other 4xx.
     Rejected { status: u16, message: String },
     /// Credentials rejected after the provider's own refresh attempt.
@@ -244,14 +275,20 @@ impl ProviderError {
         let message = message.into();
         match status {
             401 => Self::Auth(message),
-            408 | 429 | 500..=599 => Self::Service { status, message },
+            429 => Self::RateLimited {
+                retry_after: None,
+                message,
+            },
+            408 | 500..=599 => Self::Service { status, message },
             _ => Self::Rejected { status, message },
         }
     }
 
     pub fn class(&self) -> ErrorClass {
         match self {
-            Self::Network(_) | Self::Service { .. } => ErrorClass::Retryable,
+            Self::Network(_) | Self::Service { .. } | Self::RateLimited { .. } => {
+                ErrorClass::Retryable
+            }
             Self::Rejected { .. } | Self::Unsupported(_) => ErrorClass::NonRetryable,
             Self::Auth(_) => ErrorClass::Auth,
         }
@@ -262,11 +299,39 @@ impl ProviderError {
         matches!(self, Self::Network(_))
     }
 
+    /// The request may have been carried out although no answer said so (no
+    /// response, or a server error): a retry must check before writing again.
+    pub fn outcome_unknown(&self) -> bool {
+        matches!(
+            self,
+            Self::Network(_)
+                | Self::Service {
+                    status: 500..=599,
+                    ..
+                }
+        )
+    }
+
+    /// How long sync waits after this rate limit (`None`: not one), between
+    /// one second and one day.
+    pub fn rate_limit_wait(&self) -> Option<SignedDuration> {
+        let (min, max) = RATE_LIMIT_WAIT_RANGE;
+        match self {
+            Self::RateLimited { retry_after, .. } => Some(
+                retry_after
+                    .unwrap_or(DEFAULT_RATE_LIMIT_WAIT)
+                    .clamp(min, max),
+            ),
+            _ => None,
+        }
+    }
+
     /// The text shown to the user.
     pub fn message(&self) -> &str {
         match self {
             Self::Network(m)
             | Self::Service { message: m, .. }
+            | Self::RateLimited { message: m, .. }
             | Self::Rejected { message: m, .. }
             | Self::Auth(m) => m,
             Self::Unsupported(what) => what,
@@ -279,6 +344,7 @@ impl fmt::Display for ProviderError {
         match self {
             Self::Network(m) => write!(f, "network error: {m}"),
             Self::Service { status, message } => write!(f, "service error ({status}): {message}"),
+            Self::RateLimited { message, .. } => write!(f, "rate limited: {message}"),
             Self::Rejected { status, message } => write!(f, "rejected ({status}): {message}"),
             Self::Auth(m) => write!(f, "credentials rejected: {m}"),
             Self::Unsupported(what) => write!(f, "not supported: {what}"),
@@ -446,6 +512,50 @@ mod tests {
         );
         assert!(ProviderError::Network("dns".into()).is_network());
         assert!(!ProviderError::from_status(503, "x").is_network());
+        assert!(matches!(
+            ProviderError::from_status(429, "x"),
+            ProviderError::RateLimited {
+                retry_after: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn rate_limit_waits_are_bounded() {
+        let wait = |secs: Option<i64>| {
+            ProviderError::RateLimited {
+                retry_after: secs.map(SignedDuration::from_secs),
+                message: "x".into(),
+            }
+            .rate_limit_wait()
+        };
+        assert_eq!(wait(None), Some(DEFAULT_RATE_LIMIT_WAIT));
+        assert_eq!(wait(Some(90)), Some(SignedDuration::from_secs(90)));
+        assert_eq!(wait(Some(0)), Some(SignedDuration::from_secs(1)));
+        assert_eq!(wait(Some(i64::MAX)), Some(SignedDuration::from_hours(24)));
+        assert_eq!(ProviderError::from_status(503, "x").rate_limit_wait(), None);
+    }
+
+    #[test]
+    fn outcome_unknown_only_without_a_definite_answer() {
+        assert!(ProviderError::Network("timeout".into()).outcome_unknown());
+        for status in [500, 502, 503] {
+            assert!(ProviderError::from_status(status, "x").outcome_unknown());
+        }
+        for status in [400, 401, 404, 408, 409, 429] {
+            assert!(
+                !ProviderError::from_status(status, "x").outcome_unknown(),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn wire_times_are_whole_utc_seconds() {
+        let t: Timestamp = "2026-01-01T09:00:00.75+01:00".parse().unwrap();
+        assert_eq!(wire_time(t), "2026-01-01T08:00:00Z");
+        assert_eq!(whole_seconds(t), "2026-01-01T08:00:00Z".parse().unwrap());
     }
 
     #[test]

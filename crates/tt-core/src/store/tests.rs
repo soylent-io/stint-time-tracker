@@ -61,6 +61,24 @@ fn every_earlier_version_migrates_to_latest() {
 }
 
 #[test]
+fn queue_rows_from_version_1_read_as_outcome_known() {
+    let conn = Connection::open_in_memory().unwrap();
+    migrate::migrate_to(&conn, 1).unwrap();
+    let (entry, acc) = (EntryId::new(), AccountId::new());
+    // A bare queue row: its entry and account do not matter here.
+    conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    conn.execute(
+        "INSERT INTO sync_queue (entry_id, account_id, op) VALUES (?1, ?2, 'create')",
+        [entry.to_string(), acc.to_string()],
+    )
+    .unwrap();
+    let store = Store::init(conn).unwrap();
+    let item = store.queue_item(1).unwrap().unwrap();
+    assert_eq!((item.entry_id, item.op), (entry, Op::Create));
+    assert!(!item.outcome_unknown);
+}
+
+#[test]
 fn reopening_file_keeps_data() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data").join("stint.db");
@@ -247,7 +265,7 @@ fn queue_keeps_order_and_states() {
     assert!(store.has_ops(entry.id, acc.id).unwrap());
 
     store
-        .defer_queue_item(start, 2, at(9, 5), "timeout")
+        .defer_queue_item(start, 2, at(9, 5), "timeout", false)
         .unwrap();
     store.fail_queue_item(stop, "rejected").unwrap();
     let queue = store.queue(acc.id).unwrap();
@@ -258,6 +276,18 @@ fn queue_keeps_order_and_states() {
     assert_eq!(store.queue(acc.id).unwrap()[0].next_attempt_at, from_ms(0));
     store.retry_entry(entry.id, acc.id).unwrap();
     assert!(!store.queue(acc.id).unwrap()[1].failed);
+
+    assert!(!store.queue(acc.id).unwrap()[0].outcome_unknown);
+    store
+        .defer_queue_item(start, 3, at(9, 6), "timeout", true)
+        .unwrap();
+    store
+        .defer_queue_item(start, 4, at(9, 7), "rate limited", false)
+        .unwrap();
+    store.retry_entry(entry.id, acc.id).unwrap();
+    let queue = store.queue(acc.id).unwrap();
+    assert!(queue[0].outcome_unknown, "kept across retries");
+    assert!(!queue[1].outcome_unknown);
 
     store.remove_queue_item(update).unwrap();
     assert_eq!(store.pending_count(acc.id).unwrap(), 2);

@@ -1,6 +1,7 @@
 //! Catalog helpers: matching entry names to a provider's catalog ids.
 
 use crate::model::{AccountId, Catalog, Project, SyncMode, SyncState, SyncTarget, TimeEntry};
+use crate::provider::{Capabilities, RequiredField};
 
 /// Catalog ids for an entry's names, plus the names with no match.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -15,6 +16,14 @@ pub struct Matched {
 /// Name key for matching: trimmed, lowercase.
 fn key(name: &str) -> String {
     name.trim().to_lowercase()
+}
+
+/// What the provider supports, given its cached catalog: activities only
+/// when the catalog has an active one or the provider requires one.
+pub fn effective_capabilities(mut caps: Capabilities, catalog: &Catalog) -> Capabilities {
+    caps.activities &= catalog.activities.iter().any(|a| !a.archived)
+        || caps.required_fields.contains(&RequiredField::Activity);
+    caps
 }
 
 /// Matches client, project and activity names to `catalog` (exact, ignoring
@@ -270,5 +279,29 @@ mod tests {
                 .as_deref(),
             Some("c-acme-old")
         );
+    }
+
+    #[test]
+    fn activities_follow_the_catalog() {
+        let with = catalog();
+        assert!(with.activities.iter().any(|a| !a.archived));
+        let caps = Capabilities::default();
+        assert!(effective_capabilities(caps.clone(), &with).activities);
+        let mut without = with.clone();
+        for a in &mut without.activities {
+            a.archived = true;
+        }
+        assert!(!effective_capabilities(caps.clone(), &without).activities);
+        assert!(!effective_capabilities(caps.clone(), &Catalog::default()).activities);
+        let required = Capabilities {
+            required_fields: vec![RequiredField::Activity],
+            ..caps
+        };
+        assert!(effective_capabilities(required, &Catalog::default()).activities);
+        let unsupported = Capabilities {
+            activities: false,
+            ..Capabilities::default()
+        };
+        assert!(!effective_capabilities(unsupported, &with).activities);
     }
 }

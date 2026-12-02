@@ -3,16 +3,14 @@
 
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tt_core::http;
 use tt_core::provider::{ProviderError, Result};
 
 use crate::wire::ErrorBody;
 
-/// Request timeout; a timeout counts as a network failure.
-const TIMEOUT: Duration = Duration::from_secs(30);
 /// Retries after a 429 before giving up. Few: on the free plan a 429 means
 /// the hourly quota is used up, and the engine retries later anyway.
 const MAX_RETRIES: u32 = 2;
@@ -20,19 +18,13 @@ const MAX_RETRIES: u32 = 2;
 const MAX_WAIT: u32 = 30;
 /// Shown when Clockify keeps answering 429.
 pub const RATE_LIMITED: &str = "Rate limited by Clockify";
+/// The service name in shared messages.
+const SERVICE: &str = "Clockify";
 /// Shown when Clockify rejects the API key.
 pub const INVALID_KEY: &str = "Invalid Clockify API key";
 
-/// No HTTP response: DNS, connect, TLS, timeout.
 fn network(e: &reqwest::Error) -> ProviderError {
-    let what = if e.is_timeout() {
-        "timed out"
-    } else if e.is_connect() {
-        "could not connect"
-    } else {
-        "request failed"
-    };
-    ProviderError::Network(format!("Clockify {what}"))
+    http::network_error(SERVICE, e)
 }
 
 /// Maps an error response for operation `op` (e.g. "listing projects").
@@ -51,10 +43,6 @@ pub fn error(op: &str, status: StatusCode, body: &str) -> ProviderError {
             status: code,
             message: format!("Clockify does not permit {op}: {message}"),
         },
-        429 => ProviderError::Service {
-            status: code,
-            message: RATE_LIMITED.into(),
-        },
         400 => ProviderError::Rejected {
             status: code,
             message,
@@ -64,15 +52,7 @@ pub fn error(op: &str, status: StatusCode, body: &str) -> ProviderError {
 }
 
 fn parse<T: DeserializeOwned>(status: StatusCode, text: &str) -> Result<T> {
-    serde_json::from_str(text).map_err(|e| ProviderError::Service {
-        status: status.as_u16(),
-        message: format!("unexpected response from Clockify: {e}"),
-    })
-}
-
-/// `Retry-After` in whole seconds (the HTTP-date form is not used by Clockify).
-fn retry_after(headers: &HeaderMap) -> Option<u32> {
-    headers.get(RETRY_AFTER)?.to_str().ok()?.trim().parse().ok()
+    http::parse_json(status, text, "unexpected response from Clockify")
 }
 
 /// Wait before retry `attempt` (0 = first) in retry units: `Retry-After` when
@@ -103,17 +83,8 @@ pub struct Client {
 
 impl Client {
     pub fn new(key: impl Into<String>) -> Self {
-        // Process-wide rustls provider (ring); a second install is a no-op error.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .user_agent(concat!("stint/", env!("CARGO_PKG_VERSION")))
-            // A redirect would turn writes into GETs.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("HTTP client");
         Self {
-            http,
+            http: http::client(),
             key: key.into(),
             retry_unit: Duration::from_secs(1),
         }
@@ -161,14 +132,24 @@ impl Client {
             }
             let resp = req.send().await.map_err(|e| network(&e))?;
             let status = resp.status();
-            if status == StatusCode::TOO_MANY_REQUESTS
-                && attempt < MAX_RETRIES
-                && let Some(units) = wait(attempt, retry_after(resp.headers()))
-            {
-                tracing::info!(op, attempt, units, "Clockify rate limit; retrying");
-                tokio::time::sleep(self.retry_unit * units).await;
-                attempt += 1;
-                continue;
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let limited = http::rate_limited(SERVICE, resp.headers());
+                let asked = match &limited {
+                    ProviderError::RateLimited { retry_after, .. } => {
+                        retry_after.map(|d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
+                    }
+                    _ => None,
+                };
+                if attempt < MAX_RETRIES
+                    && let Some(units) = wait(attempt, asked)
+                {
+                    tracing::info!(op, attempt, units, "Clockify rate limit; retrying");
+                    tokio::time::sleep(self.retry_unit * units).await;
+                    attempt += 1;
+                    continue;
+                }
+                // Sync waits for the quota to reset.
+                return Err(limited);
             }
             let last_page = resp
                 .headers()
@@ -294,8 +275,8 @@ mod tests {
         let e = client().get::<Value>("listing", url).await.unwrap_err();
         assert_eq!(
             e,
-            ProviderError::Service {
-                status: 429,
+            ProviderError::RateLimited {
+                retry_after: None,
                 message: RATE_LIMITED.into()
             }
         );
@@ -315,6 +296,11 @@ mod tests {
         let url = Client::url(&server.uri(), "x", &[]).unwrap();
         let e = client().get::<Value>("listing", url).await.unwrap_err();
         assert_eq!(e.message(), RATE_LIMITED);
+        assert_eq!(
+            e.rate_limit_wait(),
+            Some(jiff::SignedDuration::from_hours(1)),
+            "sync waits as long as Clockify asked"
+        );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 

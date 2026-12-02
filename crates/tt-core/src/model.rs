@@ -263,6 +263,12 @@ pub struct SyncTarget {
     /// idempotent ids from it (e.g. Jibble punch ids). Not stored.
     #[serde(skip)]
     pub request_key: String,
+    /// Set by the sync engine when an earlier attempt of this operation got
+    /// no definite answer (kept in the queue, so also after a restart): the
+    /// provider looks for what that attempt may have made before writing
+    /// again. Not stored with the entry.
+    #[serde(skip)]
+    pub outcome_unknown: bool,
 }
 
 impl SyncTarget {
@@ -276,6 +282,17 @@ impl SyncTarget {
             activity_id: None,
             state: SyncState::Pending,
             request_key: String::new(),
+            outcome_unknown: false,
+        }
+    }
+
+    /// This target as for an entry the provider does not have (e.g. to create
+    /// it again after it was deleted there).
+    #[must_use]
+    pub fn without_remote(&self) -> Self {
+        Self {
+            remote: None,
+            ..self.clone()
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Start, stop and edit rules shared by the forms, the menu bar and idle
 //! handling: pure validation of times and of what the provider supports.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use jiff::{SignedDuration, Timestamp};
@@ -231,11 +232,21 @@ pub fn check_edit(
         (_, Some(end)) if end <= after.start => return Err(TimeError::EndBeforeStart),
         _ => {}
     }
+    // An activity the entry already had stays allowed while the activity
+    // field is hidden (e.g. the catalog no longer has active activities).
+    let caps = if after.activity.is_some() && after.activity == before.activity {
+        Cow::Owned(Capabilities {
+            activities: true,
+            ..caps.clone()
+        })
+    } else {
+        Cow::Borrowed(caps)
+    };
     check_fields(
         after.project.as_deref(),
         after.activity.as_deref(),
         &after.description,
-        caps,
+        &caps,
     )
 }
 

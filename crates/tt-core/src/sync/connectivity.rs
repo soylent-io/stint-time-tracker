@@ -23,6 +23,12 @@ pub enum Connectivity {
         since: Timestamp,
         pending: usize,
     },
+    /// The provider's request quota is used up: nothing is sent until `until`.
+    Delayed {
+        provider: String,
+        until: Timestamp,
+        pending: usize,
+    },
     ProviderError {
         kind: ErrorKind,
         provider: String,
@@ -71,6 +77,8 @@ pub struct Tracker {
     reach: Reach,
     last_ok: Option<Timestamp>,
     error: Option<(ErrorKind, String)>,
+    /// Rate limited: no requests before this time.
+    delayed_until: Option<Timestamp>,
     /// A user-visible check is running.
     checking: bool,
 }
@@ -81,6 +89,7 @@ impl Default for Tracker {
             reach: Reach::Unknown,
             last_ok: None,
             error: None,
+            delayed_until: None,
             checking: false,
         }
     }
@@ -109,12 +118,17 @@ impl Tracker {
             other => {
                 // Any response proves the host is reachable.
                 self.last_ok = Some(now);
+                // A delay lasts until its reset: other answers may come from
+                // requests sent before the limit (or from checks).
+                if let Some(wait) = other.and_then(ProviderError::rate_limit_wait) {
+                    self.delayed_until = Some(now + wait);
+                }
                 match other {
                     Some(ProviderError::Auth(m)) => self.error = Some((ErrorKind::Auth, m.clone())),
                     Some(ProviderError::Service { message, .. }) => {
                         self.error = Some((ErrorKind::Service, message.clone()));
                     }
-                    None => self.error = None,
+                    None | Some(ProviderError::RateLimited { .. }) => self.error = None,
                     Some(_) => {}
                 }
                 let was_offline = matches!(self.reach, Reach::Offline { .. });
@@ -134,6 +148,11 @@ impl Tracker {
         self.checking = true;
     }
 
+    /// A check the user would see was not sent.
+    pub fn skip_visible_check(&mut self) {
+        self.checking = false;
+    }
+
     /// Records a check result.
     pub fn check_done(&mut self, error: Option<&ProviderError>, now: Timestamp) -> Reaction {
         self.checking = false;
@@ -145,6 +164,11 @@ impl Tracker {
             }
             r => r,
         }
+    }
+
+    /// The end of a rate limit that is still running at `now`.
+    pub fn delayed_until(&self, now: Timestamp) -> Option<Timestamp> {
+        self.delayed_until.filter(|until| *until > now)
     }
 
     pub fn is_offline(&self) -> bool {
@@ -170,7 +194,7 @@ impl Tracker {
         self.error = Some((kind, message));
     }
 
-    pub fn status(&self, provider: &str, pending: usize) -> Connectivity {
+    pub fn status(&self, provider: &str, pending: usize, now: Timestamp) -> Connectivity {
         if self.checking || (self.reach == Reach::Unknown && self.error.is_none()) {
             return Connectivity::Checking;
         }
@@ -182,6 +206,13 @@ impl Tracker {
                 kind: *kind,
                 provider: provider.to_owned(),
                 message: message.clone(),
+            };
+        }
+        if let Some(until) = self.delayed_until(now) {
+            return Connectivity::Delayed {
+                provider: provider.to_owned(),
+                until,
+                pending,
             };
         }
         if pending > 0 {
@@ -207,10 +238,13 @@ mod tests {
         t.observe(None, at(10, 0));
         assert_eq!(t.observe(Some(&net()), at(10, 42)), Reaction::Check);
         assert!(!t.is_offline());
-        assert_eq!(t.status("Jibble", 3), Connectivity::Syncing { pending: 3 });
+        assert_eq!(
+            t.status("Jibble", 3, at(12, 0)),
+            Connectivity::Syncing { pending: 3 }
+        );
         assert_eq!(t.observe(Some(&net()), at(10, 43)), Reaction::None);
         assert_eq!(
-            t.status("Jibble", 3),
+            t.status("Jibble", 3, at(12, 0)),
             Connectivity::Offline {
                 since: at(10, 42),
                 pending: 3
@@ -232,7 +266,7 @@ mod tests {
         t.observe(None, at(10, 0));
         assert_eq!(t.observe(Some(&net()), at(10, 1)), Reaction::Check);
         assert_eq!(t.check_done(None, at(10, 1)), Reaction::None);
-        assert_eq!(t.status("Jibble", 0), Connectivity::Online);
+        assert_eq!(t.status("Jibble", 0, at(12, 0)), Connectivity::Online);
     }
 
     #[test]
@@ -254,7 +288,7 @@ mod tests {
             at(10, 0),
         );
         assert_eq!(
-            t.status("Jibble", 0),
+            t.status("Jibble", 0, at(12, 0)),
             Connectivity::ProviderError {
                 kind: ErrorKind::Service,
                 provider: "Jibble".into(),
@@ -263,7 +297,7 @@ mod tests {
         );
         t.observe(Some(&ProviderError::from_status(401, "revoked")), at(10, 1));
         assert!(matches!(
-            t.status("J", 0),
+            t.status("J", 0, at(12, 0)),
             Connectivity::ProviderError {
                 kind: ErrorKind::Auth,
                 ..
@@ -273,7 +307,7 @@ mod tests {
         // A rejected entry is not an account-level error.
         let mut t = Tracker::new();
         t.observe(Some(&ProviderError::from_status(422, "bad")), at(10, 0));
-        assert_eq!(t.status("Jibble", 0), Connectivity::Online);
+        assert_eq!(t.status("Jibble", 0, at(12, 0)), Connectivity::Online);
         // An HTTP response while offline recovers.
         t.observe(Some(&net()), at(10, 1));
         t.observe(Some(&net()), at(10, 1));
@@ -284,11 +318,45 @@ mod tests {
     }
 
     #[test]
+    fn rate_limit_delays_until_the_reset() {
+        let mut t = Tracker::new();
+        t.observe(Some(&ProviderError::from_status(503, "x")), at(10, 0));
+        let limited = ProviderError::RateLimited {
+            retry_after: Some(SignedDuration::from_mins(5)),
+            message: "quota".into(),
+        };
+        assert_eq!(t.observe(Some(&limited), at(10, 1)), Reaction::None);
+        assert_eq!(t.delayed_until(at(10, 2)), Some(at(10, 6)));
+        assert_eq!(
+            t.status("Toggl", 2, at(10, 2)),
+            Connectivity::Delayed {
+                provider: "Toggl".into(),
+                until: at(10, 6),
+                pending: 2
+            },
+            "replaces the service error"
+        );
+        assert_eq!(
+            t.status("Toggl", 2, at(10, 6)),
+            Connectivity::Syncing { pending: 2 }
+        );
+        assert_eq!(t.delayed_until(at(10, 6)), None);
+        // Other outcomes before the reset keep it.
+        t.observe(Some(&net()), at(10, 3));
+        t.observe(None, at(10, 4));
+        t.check_done(None, at(10, 4));
+        assert_eq!(t.delayed_until(at(10, 4)), Some(at(10, 6)));
+        // Without a reset time: one minute.
+        t.observe(Some(&ProviderError::from_status(429, "x")), at(10, 10));
+        assert_eq!(t.delayed_until(at(10, 10)), Some(at(10, 11)));
+    }
+
+    #[test]
     fn success_clears_errors() {
         let mut t = Tracker::new();
         t.observe(Some(&ProviderError::from_status(500, "x")), at(10, 0));
         t.observe(None, at(10, 1));
-        assert_eq!(t.status("Jibble", 0), Connectivity::Online);
+        assert_eq!(t.status("Jibble", 0, at(12, 0)), Connectivity::Online);
     }
 
     #[test]
@@ -299,8 +367,8 @@ mod tests {
         assert!(!t.is_stale(at(10, 1)));
         assert!(t.is_stale(at(10, 20)));
         t.begin_visible_check();
-        assert_eq!(t.status("Jibble", 0), Connectivity::Checking);
+        assert_eq!(t.status("Jibble", 0, at(12, 0)), Connectivity::Checking);
         t.check_done(None, at(10, 20));
-        assert_eq!(t.status("Jibble", 0), Connectivity::Online);
+        assert_eq!(t.status("Jibble", 0, at(12, 0)), Connectivity::Online);
     }
 }

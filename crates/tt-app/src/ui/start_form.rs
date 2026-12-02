@@ -60,8 +60,14 @@ impl StartForm {
         self.names.refresh(core, true);
     }
 
-    fn request(&self, start: Option<Timestamp>) -> StartRequest {
-        self.names.request(&self.description, start)
+    /// The request; a hidden activity field (e.g. after a catalog refresh
+    /// archived the activities) does not count.
+    fn request(&self, start: Option<Timestamp>, core: &AppState) -> StartRequest {
+        let mut request = self.names.request(&self.description, start);
+        if !core.capabilities.activities {
+            request.activity = None;
+        }
+        request
     }
 
     /// The start to send (`None` = now), or why Start is not possible.
@@ -84,7 +90,7 @@ impl StartForm {
     ) -> Result<(), TimeError> {
         let running = core.running.as_ref().map(|r| r.start);
         timer::check_start(
-            &self.request(start),
+            &self.request(start, core),
             start.unwrap_or(now),
             now,
             running,
@@ -95,8 +101,8 @@ impl StartForm {
     }
 
     /// The start command; the form keeps client and project (now the last used).
-    fn start(&mut self, start: Option<Timestamp>) -> Command {
-        let request = self.request(start);
+    fn start(&mut self, start: Option<Timestamp>, core: &AppState) -> Command {
+        let request = self.request(start, core);
         self.description.clear();
         self.names.activity = None;
         self.custom = None;
@@ -114,7 +120,7 @@ impl StartForm {
             Msg::Time(m) => time_input::edit(&mut self.custom, m),
             Msg::Start => {
                 let start = self.check(core, now).ok()?;
-                return Some(self.start(start));
+                return Some(self.start(start, core));
             }
             Msg::StartAtPreviousEnd => {
                 // Exactly at the end: the time fields have only minutes.
@@ -122,7 +128,7 @@ impl StartForm {
                     self.check(core, now)
                 {
                     self.check_at(Some(previous_end), core, now).ok()?;
-                    return Some(self.start(Some(previous_end)));
+                    return Some(self.start(Some(previous_end), core));
                 }
             }
         }
@@ -515,5 +521,17 @@ mod tests {
                 .find("Activity")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn hidden_activity_is_left_out() {
+        let mut core = state();
+        core.capabilities.activities = false;
+        let mut form = StartForm::default();
+        form.names.activity = Some("Development".into());
+        let Some(Command::Start { request, .. }) = form.update(Msg::Start, &core, at(10, 0)) else {
+            panic!("not started");
+        };
+        assert_eq!(request.activity, None);
     }
 }

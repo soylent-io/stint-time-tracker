@@ -15,6 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tt_core::http;
 use tt_core::model::{
     Activity, Catalog, Client as CatalogClient, EntryKind, Identity, Project, RemoteRef, SyncMode,
     SyncTarget, TimeEntry,
@@ -24,7 +25,7 @@ use tt_core::provider::{
     RequiredField, Result, SetupInfo, same_entry,
 };
 
-use crate::client::{CHECK_URL, Client, PAGE, failure, is_unencrypted, parse, server_label};
+use crate::client::{CHECK_URL, Client, PAGE, failure, parse, server_label};
 use crate::time::{floor_minute, from_kimai, to_kimai};
 use crate::wire::{Customer, Me, Timesheet, WireActivity, WireProject};
 
@@ -42,9 +43,6 @@ const MINUTE_REST: SignedDuration = SignedDuration::from_secs(59);
 /// Catalog `visible` filter values.
 const VISIBLE: &str = "1";
 const ALL: &str = "3";
-
-/// Shown before saving an account on a plain `http://` server.
-pub const UNENCRYPTED_WARNING: &str = "This server uses plain http://: your API token and time data are sent unencrypted. Finish only if you trust this network; prefer https://.";
 
 /// Credentials from the setup fields.
 pub fn credentials(server: &str, token: &str) -> Credentials {
@@ -80,13 +78,6 @@ fn fields(entry: &TimeEntry, target: &SyncTarget, tz: &TimeZone) -> Result<Value
     Ok(body)
 }
 
-fn without_remote(target: &SyncTarget) -> SyncTarget {
-    SyncTarget {
-        remote: None,
-        ..target.clone()
-    }
-}
-
 /// The timesheet itself is gone (deleted in Kimai), not the whole API.
 fn is_gone(e: &ProviderError) -> bool {
     matches!(e, ProviderError::Rejected { status: 404, message } if !message.contains(CHECK_URL))
@@ -108,10 +99,13 @@ fn timezone(me: &Me) -> Result<TimeZone> {
 
 /// Warnings shown before saving; saving after seeing them confirms them.
 fn connection_warnings(base: &Url) -> Vec<String> {
-    is_unencrypted(base)
-        .then(|| UNENCRYPTED_WARNING.to_owned())
-        .into_iter()
-        .collect()
+    http::unencrypted_warnings(Some(base))
+}
+
+/// Warnings about the credentials as typed (connect dialog).
+pub fn credential_warnings(credentials: &Credentials) -> Vec<String> {
+    let server = credentials.get(SERVER).map_or("", String::as_str);
+    http::unencrypted_warnings(crate::client::api_base(server).as_ref())
 }
 
 pub struct Kimai {
@@ -182,7 +176,7 @@ impl Kimai {
             .await
         {
             Ok(_) => Ok(remote),
-            Err(e) if is_gone(&e) => self.create(entry, &without_remote(target)).await,
+            Err(e) if is_gone(&e) => self.create(entry, &target.without_remote()).await,
             Err(e) => Err(e),
         }
     }
@@ -607,11 +601,25 @@ mod tests {
     }
 
     #[test]
-    fn plain_http_on_the_network_warns() {
-        let warn = |s: &str| connection_warnings(&crate::client::api_base(s).unwrap());
-        assert_eq!(warn("http://kimai.example.com"), [UNENCRYPTED_WARNING]);
-        assert_eq!(warn("https://kimai.example.com"), Vec::<String>::new());
-        assert_eq!(warn("http://localhost:8091"), Vec::<String>::new());
+    fn plain_http_warns_while_typing() {
+        let typed = |server: &str| credential_warnings(&credentials(server, ""));
+        assert_eq!(
+            typed("http://kimai.example.com"),
+            [http::UNENCRYPTED_WARNING]
+        );
+        assert_eq!(
+            typed("http://192.168.1.5:8001/kimai"),
+            [http::UNENCRYPTED_WARNING]
+        );
+        for quiet in [
+            "",
+            "kimai.example.com",
+            "https://kimai.example.com",
+            "http://localhost:8001",
+            "http://",
+        ] {
+            assert_eq!(typed(quiet), Vec::<String>::new(), "{quiet}");
+        }
     }
 
     #[test]

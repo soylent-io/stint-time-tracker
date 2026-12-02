@@ -33,6 +33,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 10 | ✅ | [add-tray-status](../changes/archive/2026-12-01-add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 | ↗ |
 | 11 | ✅ | [add-idle-detection](../changes/archive/2026-12-02-add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
 | 20 | ✅ | [ux-main-window-rework](../changes/archive/2026-12-02-ux-main-window-rework/proposal.md) | Main window: toolbar (Start, Refresh), Start and Add-account dialogs, provider drop-down, footer status bar, app commands in the tray menu | 9, 10 |  |
+| 21 | ✅ | [harden-provider-sync](../changes/archive/2026-12-02-harden-provider-sync/proposal.md) | Provider follow-ups: durable lost-answer flag, rate-limit delay, shared provider helpers, activities from the cached catalog, credential warnings while typing | 14, 16, 17, 20 |  |
 | 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
 | 14 | ✅ | [add-clockify-provider](../changes/archive/2026-12-02-add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 4 |  |

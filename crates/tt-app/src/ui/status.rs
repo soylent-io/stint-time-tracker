@@ -38,6 +38,20 @@ pub fn label(
                 changes(*pending)
             ),
         ),
+        Connectivity::Delayed {
+            provider,
+            until,
+            pending,
+        } => {
+            let mut text = format!(
+                "Sync delayed by {provider}'s rate limit until {}",
+                fmt_time(*until)
+            );
+            if *pending > 0 {
+                text = format!("{text} · {} waiting", changes(*pending));
+            }
+            ("⏸", text)
+        }
         Connectivity::ProviderError {
             kind: ErrorKind::Auth,
             provider,
@@ -98,6 +112,20 @@ mod tests {
     fn every_state_has_text() {
         let since: Timestamp = "2026-11-02T10:42:00Z".parse().unwrap();
         assert_eq!(t(&Connectivity::Online), "Online");
+        let delayed = |pending| Connectivity::Delayed {
+            provider: "Clockify".into(),
+            until: "2026-01-01T11:05:00Z".parse().unwrap(),
+            pending,
+        };
+        assert_eq!(
+            t(&delayed(2)),
+            "Sync delayed by Clockify's rate limit until 11:05 · 2 changes waiting"
+        );
+        assert_eq!(
+            t(&delayed(0)),
+            "Sync delayed by Clockify's rate limit until 11:05"
+        );
+        assert!(on_click(&delayed(2)).is_none(), "retrying would not help");
         assert_eq!(t(&Connectivity::LocalOnly), "Local only");
         assert_eq!(t(&Connectivity::Checking), "Checking…");
         assert_eq!(
