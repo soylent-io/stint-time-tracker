@@ -163,7 +163,7 @@ impl Default for Capabilities {
             sync_modes: vec![SyncMode::Timer],
             required_fields: Vec::new(),
             reopen: true,
-            breaks: false,
+            breaks: true,
             max_description_len: None,
         }
     }

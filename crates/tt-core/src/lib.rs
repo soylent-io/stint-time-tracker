@@ -1,6 +1,7 @@
 //! Domain model, local store, sync engine, provider trait and settings.
 //! No UI or platform dependencies.
 
+pub mod breaks;
 pub mod catalog;
 pub mod clock;
 pub mod dirs;

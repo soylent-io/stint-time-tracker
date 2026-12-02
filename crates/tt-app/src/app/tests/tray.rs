@@ -567,3 +567,119 @@ fn app_commands_are_in_the_footer_only_without_a_tray() {
     let messages: Vec<_> = ui.into_messages().collect();
     assert!(matches!(messages.as_slice(), [Message::OpenSettings]));
 }
+
+#[test]
+fn break_controls_appear_only_with_use_breaks() {
+    let mut s = linux();
+    let mut rx = with_core(&mut s.app);
+    // Local only supports breaks (one generic "Break"), but the setting is off.
+    core_state(&mut s.app, running_since(jiff::Timestamp::now(), "Website"));
+    let has_break = |s: &Setup| last_menu(s).items.iter().any(|i| i.label == "Take a break");
+    assert!(!has_break(&s), "off by default");
+    let main = open_kind(&mut s.app, WindowKind::Main);
+    assert!(!find(&s.app, main, "Take a break"));
+    let settings = open_kind(&mut s.app, WindowKind::Settings);
+    assert!(find(&s.app, settings, ui::settings::USE_BREAKS));
+    assert!(!find(&s.app, settings, ui::settings::IDLE_AS_BREAK));
+
+    s.app.update(Message::UseBreaks(true));
+    assert!(s.app.settings().use_breaks);
+    assert!(has_break(&s), "tray item after turning it on");
+    assert!(find(&s.app, settings, ui::settings::IDLE_AS_BREAK));
+    commands(&mut rx); // the settings save
+    click(&mut s.app, main, "Take a break");
+    assert_eq!(
+        next_command(&mut rx),
+        Command::TakeBreak {
+            break_type: tt_core::breaks::GENERIC.into(),
+            at: None
+        }
+    );
+    let id = last_menu(&s)
+        .items
+        .iter()
+        .find(|i| i.label == "Take a break")
+        .unwrap()
+        .id
+        .clone();
+    pick(&mut s.app, &id);
+    assert_eq!(
+        next_command(&mut rx),
+        Command::TakeBreak {
+            break_type: tt_core::breaks::GENERIC.into(),
+            at: None
+        }
+    );
+    // On break: End break in the window and the tray.
+    core_state(
+        &mut s.app,
+        AppState {
+            running: Some(tt_core::breaks::entry(
+                tt_core::breaks::GENERIC,
+                jiff::Timestamp::now(),
+                jiff::Timestamp::now(),
+            )),
+            ..AppState::default()
+        },
+    );
+    click(&mut s.app, main, "End break");
+    assert_eq!(next_command(&mut rx), Command::EndBreak { at: None });
+    pick(&mut s.app, "end-break");
+    assert_eq!(next_command(&mut rx), Command::EndBreak { at: None });
+}
+
+#[test]
+fn provider_without_breaks_shows_no_break_controls() {
+    let mut s = linux();
+    let mut state = running_since(jiff::Timestamp::now(), "Website");
+    state.capabilities.breaks = false;
+    s.app.update(Message::UseBreaks(true));
+    core_state(&mut s.app, state);
+    assert!(
+        !last_menu(&s)
+            .items
+            .iter()
+            .any(|i| i.label == "Take a break")
+    );
+    let settings = open_kind(&mut s.app, WindowKind::Settings);
+    assert!(!find(&s.app, settings, ui::settings::USE_BREAKS));
+}
+
+#[test]
+fn break_overrun_notifies_once() {
+    let mut s = linux();
+    let lunch = tt_core::model::BreakType {
+        id: "b".into(),
+        name: "Coffee break".into(),
+        planned_minutes: Some(15),
+        paid: true,
+    };
+    let state = AppState {
+        running: Some(tt_core::breaks::entry(
+            "Coffee break",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_mins(16),
+            jiff::Timestamp::now(),
+        )),
+        catalog: Arc::new(tt_core::model::Catalog {
+            break_types: vec![lunch],
+            ..Default::default()
+        }),
+        ..AppState::default()
+    };
+    // Only with "Use breaks" on.
+    let off = core_state(&mut s.app, state.clone());
+    assert!(
+        !off.iter().any(|e| matches!(e, Effect::Notify { .. })),
+        "{off:?}"
+    );
+    s.app.update(Message::UseBreaks(true));
+    let effects = core_state(&mut s.app, state.clone());
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::Notify { title, .. } if title == "Coffee break is over")),
+        "{effects:?}"
+    );
+    assert_eq!(core_state(&mut s.app, state), []);
+    assert_eq!(s.app.update(Message::BreakDue), []);
+}

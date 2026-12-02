@@ -151,3 +151,30 @@ entry must record the previous `In` at once (deleting it before the next pull ar
 its `Out` and left the previous entry running), and the punch order rules above.
 A neighbour's remote ids are only refreshed by the next pull: deleting an entry right
 after deleting the entry that followed it may be refused until then.
+
+## Breaks (partly checked, change `add-breaks`)
+
+Not documented by Jibble. Implemented behind `BREAK_PUNCHES = false` (`provider.rs`);
+while off, Jibble reports `breaks: false` and breaks made in Jibble's apps are still
+read as (untyped) breaks. With it on, `breaks` is reported only once break types are
+loaded: Jibble has no untyped break.
+
+**Spike** (`tests/break_spike.rs`, two runs on the test organization, punches archived):
+
+- `type: "Break"` is rejected: 400 "Requested value 'Break' was not found". Punch types
+  are `In` and `Out` only.
+- Every listed punch has a `breakId` field (null on plain punches).
+- `People({id})?$select=id,scheduleId` works (`workScheduleId` does not exist); the
+  test person has no schedule.
+- `Schedules?$expand=breaks` is 400 (`breaks` is not a navigation property); plain
+  `Schedules` works. The test organization has no schedules, so no break ids exist.
+- An `Out` with `breakId: null` is a plain `Out`.
+
+Still unconfirmed, needing a schedule with breaks (set up in the Jibble web app):
+
+| # | Assumption | Where |
+|---|---|---|
+| B1 | A break starts with `POST TimeEntries` `type: "Out"` plus the schedule break's `breakId`; the next `In` ends it. Open: Stop during a break sends a plain `Out` after the break `Out`, which Jibble may refuse like any Out after Out (`error_out_out.json`) | `Jibble::start`, `breaks::punch_fields` |
+| B2 | `Schedules` lists `breaks` (`id`, `name`, ISO `duration`, optional `from`/`to`) and `breaksType` (`Paid`/`Unpaid`) per schedule | `Jibble::fetch_break_types`, `breaks::types` |
+| B3 | Listed break punches are `Out` with `breakId` set; such an `Out` starts a break segment | `wire::Punch::break_id`, `timeline::entries_with_breaks` |
+| B4 | `PATCH TimeEntries({id})` accepts `breakId` and `time` on a break punch; break-rule rejections are 400 with `error.message` | `Jibble::update` |

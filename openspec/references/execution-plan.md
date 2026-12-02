@@ -34,7 +34,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 11 | ✅ | [add-idle-detection](../changes/archive/2026-12-02-add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
 | 20 | ✅ | [ux-main-window-rework](../changes/archive/2026-12-02-ux-main-window-rework/proposal.md) | Main window: toolbar (Start, Refresh), Start and Add-account dialogs, provider drop-down, footer status bar, app commands in the tray menu | 9, 10 |  |
 | 21 | ✅ | [harden-provider-sync](../changes/archive/2026-12-02-harden-provider-sync/proposal.md) | Provider follow-ups: durable lost-answer flag, rate-limit delay, shared provider helpers, activities from the cached catalog, credential warnings while typing | 14, 16, 17, 20 |  |
-| 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
+| 12 | ✅ | [add-breaks](../changes/archive/2026-12-02-add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
 | 14 | ✅ | [add-clockify-provider](../changes/archive/2026-12-02-add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 4 |  |
 | 15 | ⬜ | [add-pomodoro](../changes/add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |  |

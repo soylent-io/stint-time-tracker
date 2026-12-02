@@ -463,6 +463,10 @@ impl TimeEntry {
         }
     }
 
+    pub fn is_break(&self) -> bool {
+        matches!(self.kind, EntryKind::Break { .. })
+    }
+
     pub fn is_running(&self) -> bool {
         self.end.is_none() && !self.deleted
     }

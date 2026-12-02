@@ -23,11 +23,19 @@ fn punch_entry(
     end: Option<Timestamp>,
     remote: RemoteRef,
     deleted: bool,
+    break_name: &dyn Fn(&str) -> Option<String>,
 ) -> RemoteEntry {
+    let kind = if is_break(punch) {
+        EntryKind::Break {
+            break_type: punch.break_id.as_deref().and_then(break_name),
+        }
+    } else {
+        EntryKind::Work
+    };
     RemoteEntry {
         remote,
         sync_mode: SyncMode::ClockInOut,
-        kind: EntryKind::Work,
+        kind,
         start: punch.time,
         end,
         client_id: None,
@@ -60,13 +68,28 @@ pub fn hour_entry(h: &HourEntry, start: Timestamp, duration: SignedDuration) -> 
 
 /// Entries from punches (any order; archived ones included).
 pub fn entries(punches: &[Punch]) -> Vec<RemoteEntry> {
+    entries_with_breaks(punches, &|_| None)
+}
+
+/// An `Out` with a `breakId` starts a break (assumed, `API_NOTES.md` B1).
+fn is_break(p: &Punch) -> bool {
+    p.kind == PunchType::Out && p.break_id.is_some()
+}
+
+/// [`entries`], naming breaks by their `breakId` with `break_name`. A break
+/// `Out` ends the open entry and starts a break segment, like an `In`.
+pub fn entries_with_breaks(
+    punches: &[Punch],
+    break_name: &dyn Fn(&str) -> Option<String>,
+) -> Vec<RemoteEntry> {
+    let starts = |p: &Punch| p.kind == PunchType::In || is_break(p);
     let archived = |p: &Punch| is_archived(p.status.as_deref());
     let mut active: Vec<&Punch> = punches
         .iter()
         .filter(|p| !archived(p) && p.kind != PunchType::Other)
         .collect();
     // At the same instant an `Out` comes first (the Out + In switch fallback).
-    active.sort_by_key(|p| (p.time, p.kind == PunchType::In));
+    active.sort_by_key(|p| (p.time, starts(p)));
     let start_ref = |p: &Punch, from: Option<&Punch>| {
         let r = RemoteRef::new(&p.id);
         match from {
@@ -79,14 +102,14 @@ pub fn entries(punches: &[Punch]) -> Vec<RemoteEntry> {
     let mut open: Option<(&Punch, Option<&Punch>)> = None;
     for p in active {
         let Some((prev, from)) = open else {
-            if p.kind == PunchType::In {
+            if starts(p) {
                 open = Some((p, None));
             } else {
                 tracing::warn!(punch = %p.id, time = %p.time, "Jibble clock-out without a clock-in ignored");
             }
             continue;
         };
-        let (key, next) = if p.kind == PunchType::In {
+        let (key, next) = if starts(p) {
             (NEXT_IN, Some((p, Some(prev))))
         } else {
             (OUT, None)
@@ -96,17 +119,27 @@ pub fn entries(punches: &[Punch]) -> Vec<RemoteEntry> {
             Some(p.time),
             start_ref(prev, from).with(key, &p.id),
             false,
+            break_name,
         ));
         open = next;
     }
     if let Some((prev, from)) = open {
-        out.push(punch_entry(prev, None, start_ref(prev, from), false));
+        out.push(punch_entry(
+            prev,
+            None,
+            start_ref(prev, from),
+            false,
+            break_name,
+        ));
     }
-    for p in punches
-        .iter()
-        .filter(|p| archived(p) && p.kind == PunchType::In)
-    {
-        out.push(punch_entry(p, None, RemoteRef::new(&p.id), true));
+    for p in punches.iter().filter(|p| archived(p) && starts(p)) {
+        out.push(punch_entry(
+            p,
+            None,
+            RemoteRef::new(&p.id),
+            true,
+            break_name,
+        ));
     }
     out
 }
@@ -136,6 +169,7 @@ mod tests {
             activity_id: None,
             note: None,
             status: Some("Active".into()),
+            break_id: None,
             is_locked: false,
         }
     }

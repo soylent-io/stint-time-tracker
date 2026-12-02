@@ -8,12 +8,12 @@ Jibble tracks breaks separately from work: organizations define break types per 
 
 - Entries get a kind: work or break (domain model in `openspec/references/architecture.md`). Providers report their break types; Jibble reads them from the person's work schedule.
 - A "Use breaks" setting (default off) turns the feature on; breaks made in the provider's own apps are shown either way.
-- "Take a break" / "End break" in the main window and the tray menu; a submenu when several break types exist.
-- Ending a break resumes the task that was running before it.
+- "Take a break" / "End break" in the running-entry panel of the main window (next to Stop) and in the tray menu directly after Stop; a submenu when several break types exist.
+- Ending a break resumes the task of the latest work entry that ended at or before the break's start (also for breaks pulled from Jibble).
 - On break: tray shows the break icon and break time (`HH:MM:SS`); a notification when the planned break duration is over.
 - History shows break rows with their name, separate from work totals; breaks are editable and deletable like entries.
 - Idle detection: optional "Record idle time as break" for `ask` and `pause`, when the provider supports breaks.
-- Jibble implementation of breaks. Clockify: no breaks in this change (capability empty).
+- Jibble implementation of breaks, behind a constant until the break punch format is confirmed live. Local-only mode supports breaks with one generic "Break". Clockify: no breaks in this change (capability empty; its breaks are still shown).
 
 ## Capabilities
 
@@ -21,6 +21,7 @@ Jibble tracks breaks separately from work: organizations define break types per 
 - `breaks`: taking, ending, showing and editing breaks, and recording idle time as a break, for providers that support breaks.
 
 ### Modified Capabilities
+- `tray-menu`: the menu gains "Take a break" / "End break" after Stop.
 
 ## Impact
 

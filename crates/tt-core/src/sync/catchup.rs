@@ -54,11 +54,13 @@ fn is_new(entry: &TimeEntry, account: AccountId, queued: bool) -> bool {
     }
 }
 
-/// Plans the catch-up for `account` against its (refreshed) catalog.
+/// Plans the catch-up for `account` against its (refreshed) catalog. Breaks
+/// stay local unless the provider records `breaks`.
 pub fn plan(
     store: &Store,
     account: AccountId,
     catalog: &Catalog,
+    breaks: bool,
 ) -> Result<CatchUpPlan, StoreError> {
     let mut plan = CatchUpPlan {
         account,
@@ -76,7 +78,7 @@ pub fn plan(
             }
             continue;
         }
-        if is_new(&entry, account, queued) {
+        if is_new(&entry, account, queued) && (breaks || !entry.is_break()) {
             plan.new.push(entry.id);
             let names = catalog::match_entry(catalog, &entry).unmatched;
             if !names.is_empty() {
@@ -222,7 +224,7 @@ mod tests {
         for h in 0..40 {
             local::record_new(&env.store, None, finished(h % 20, None), None).unwrap();
         }
-        let plan = plan(&env.store, env.jibble, &env.catalog).unwrap();
+        let plan = plan(&env.store, env.jibble, &env.catalog, true).unwrap();
         assert_eq!(plan.total(), 40);
         assert_eq!(
             apply(&env.store, &plan, &env.catalog, SyncMode::HourEntry, true).unwrap(),
@@ -241,7 +243,7 @@ mod tests {
         assert_eq!(e.target(env.jibble).unwrap().sync_mode, SyncMode::HourEntry);
         // Nothing more to offer afterwards.
         assert!(
-            super::plan(&env.store, env.jibble, &env.catalog)
+            super::plan(&env.store, env.jibble, &env.catalog, true)
                 .unwrap()
                 .is_empty()
         );
@@ -264,10 +266,10 @@ mod tests {
             ids.push(e.id);
         }
         mark_synced(&env.store, env.jibble);
-        let plan0 = plan(&env.store, env.clockify, c).unwrap();
+        let plan0 = plan(&env.store, env.clockify, c, true).unwrap();
         apply(&env.store, &plan0, c, SyncMode::Timer, true).unwrap();
         mark_synced(&env.store, env.clockify);
-        assert!(plan(&env.store, env.clockify, c).unwrap().is_empty());
+        assert!(plan(&env.store, env.clockify, c, true).unwrap().is_empty());
 
         // While Jibble is current: 2 edited, 1 deleted, 3 created.
         for id in &ids[..2] {
@@ -286,7 +288,7 @@ mod tests {
             .unwrap();
         }
 
-        let plan = plan(&env.store, env.clockify, c).unwrap();
+        let plan = plan(&env.store, env.clockify, c, true).unwrap();
         assert_eq!(
             (
                 plan.new.len(),
@@ -327,7 +329,7 @@ mod tests {
         for h in 3..5 {
             local::record_new(&env.store, None, finished(h, Some("website")), None).unwrap();
         }
-        let plan = plan(&env.store, env.jibble, &env.catalog).unwrap();
+        let plan = plan(&env.store, env.jibble, &env.catalog, true).unwrap();
         assert_eq!(plan.total(), 5);
         assert_eq!(plan.unmatched.len(), 3);
         assert_eq!(plan.unmatched[0].names, ["Project \"Unknown project\""]);
@@ -343,7 +345,7 @@ mod tests {
         );
         // The excluded 3 stay unsynced and are offered again later.
         assert_eq!(
-            super::plan(&env.store, env.jibble, &env.catalog)
+            super::plan(&env.store, env.jibble, &env.catalog, true)
                 .unwrap()
                 .new
                 .len(),
@@ -355,11 +357,34 @@ mod tests {
     fn included_unmatched_entries_sync_without_those_fields() {
         let env = env();
         local::record_new(&env.store, None, finished(1, Some("Unknown")), None).unwrap();
-        let plan = plan(&env.store, env.jibble, &env.catalog).unwrap();
+        let plan = plan(&env.store, env.jibble, &env.catalog, true).unwrap();
         apply(&env.store, &plan, &env.catalog, SyncMode::Timer, true).unwrap();
         let e = &env.store.all_entries().unwrap()[0];
         assert_eq!(e.target(env.jibble).unwrap().project_id, None);
         assert_eq!(e.project.as_deref(), Some("Unknown"));
+    }
+
+    #[test]
+    fn breaks_stay_local_for_providers_without_breaks() {
+        let env = env();
+        let mut lunch = crate::breaks::entry("Lunch", at(12, 0), at(12, 0));
+        lunch.end = Some(at(12, 30));
+        local::record_new(&env.store, None, lunch, None).unwrap();
+        local::record_new(&env.store, None, finished(9, None), None).unwrap();
+        assert_eq!(
+            plan(&env.store, env.jibble, &env.catalog, false)
+                .unwrap()
+                .new
+                .len(),
+            1
+        );
+        assert_eq!(
+            plan(&env.store, env.jibble, &env.catalog, true)
+                .unwrap()
+                .new
+                .len(),
+            2
+        );
     }
 
     #[test]
@@ -374,13 +399,13 @@ mod tests {
         .unwrap();
         // Queued for the current provider already: not new.
         assert!(
-            plan(&env.store, env.jibble, &env.catalog)
+            plan(&env.store, env.jibble, &env.catalog, true)
                 .unwrap()
                 .is_empty()
         );
         mark_synced(&env.store, env.jibble);
         assert!(
-            plan(&env.store, env.jibble, &env.catalog)
+            plan(&env.store, env.jibble, &env.catalog, true)
                 .unwrap()
                 .is_empty()
         );
@@ -399,7 +424,7 @@ mod tests {
         // The start was handled locally (e.g. Jibble hour entry mode): no remote, nothing queued.
         env.store.drop_ops(e.id, env.jibble).unwrap();
         assert!(
-            plan(&env.store, env.jibble, &env.catalog)
+            plan(&env.store, env.jibble, &env.catalog, true)
                 .unwrap()
                 .is_empty()
         );
@@ -409,7 +434,7 @@ mod tests {
     fn running_entry_is_started_not_created() {
         let env = env();
         local::record_new(&env.store, None, TimeEntry::started(at(9, 0)), None).unwrap();
-        let plan = plan(&env.store, env.jibble, &env.catalog).unwrap();
+        let plan = plan(&env.store, env.jibble, &env.catalog, true).unwrap();
         apply(&env.store, &plan, &env.catalog, SyncMode::Timer, true).unwrap();
         assert_eq!(env.store.queue(env.jibble).unwrap()[0].op, Op::Start);
     }

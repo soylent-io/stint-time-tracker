@@ -1,0 +1,7 @@
+{"@odata.context": "https://workspace.test.jibble.io/v1/$metadata#Schedules", "value": [
+  {"id": "s-1", "name": "Office hours", "breaksType": "Unpaid", "breaks": [
+    {"id": "b-lunch", "name": "Lunch", "duration": "PT30M", "from": "12:00", "to": "14:00"},
+    {"id": "b-coffee", "name": "Coffee break", "duration": "PT15M"}
+  ]},
+  {"id": "s-2", "name": "Flexible", "breaksType": "Paid", "breaks": []}
+]}

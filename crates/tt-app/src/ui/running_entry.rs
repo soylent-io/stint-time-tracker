@@ -1,10 +1,11 @@
-//! The running entry: its names, description and elapsed time, and Stop (now
-//! or at a chosen end time).
+//! The running entry: its names, description and elapsed time, Stop (now
+//! or at a chosen end time), and Take a break / End break.
 
-use iced::widget::{button, column, row, text};
+use iced::widget::{button, column, pick_list, row, text};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
-use tt_core::model::TimeEntry;
+use tt_core::breaks;
+use tt_core::model::{BreakType, TimeEntry};
 use tt_core::timer;
 use tt_core::worker::Command;
 
@@ -20,6 +21,9 @@ pub enum Msg {
     Time(time_input::Msg),
     /// Open the edit dialog (handled by the app).
     Edit,
+    /// Take a break of this type now.
+    TakeBreak(String),
+    EndBreak,
 }
 
 /// "Stop at" input while the user picks an earlier end.
@@ -28,8 +32,11 @@ pub struct RunningView {
     pub stop_at: Option<TimeInput>,
 }
 
-/// "Project · Client · Activity", or "No project".
+/// "Project · Client · Activity", "No project", or the break's name.
 pub fn title(entry: &TimeEntry) -> String {
+    if entry.is_break() {
+        return breaks::name(entry).to_owned();
+    }
     let names = tt_core::edit::entry_names(entry, true);
     if names.is_empty() {
         "No project".to_owned()
@@ -64,6 +71,17 @@ impl RunningView {
             Msg::StopAt(on) => time_input::toggle(&mut self.stop_at, on, now),
             Msg::Time(m) => time_input::edit(&mut self.stop_at, m),
             Msg::Edit => {}
+            Msg::TakeBreak(break_type) => {
+                entry.filter(|e| !e.is_break())?;
+                return Some(Command::TakeBreak {
+                    break_type,
+                    at: None,
+                });
+            }
+            Msg::EndBreak => {
+                entry.filter(|e| e.is_break())?;
+                return Some(Command::EndBreak { at: None });
+            }
             Msg::Stop => {
                 let end = self.end(entry?, now).ok()?;
                 self.reset();
@@ -74,11 +92,42 @@ impl RunningView {
     }
 }
 
+/// "End break" on a break (even with breaks off), else "Take a break" (a
+/// pick list when there are several types); nothing without break types.
+fn break_control<'a, M: Clone + 'static>(
+    entry: &TimeEntry,
+    types: &[BreakType],
+    wrap: impl Fn(Msg) -> M + Copy + 'static,
+) -> Option<Element<'a, M>> {
+    if entry.is_break() {
+        return Some(
+            button(body("End break"))
+                .on_press(wrap(Msg::EndBreak))
+                .into(),
+        );
+    }
+    if types.is_empty() {
+        return None;
+    }
+    Some(match types {
+        [only] => button(small("Take a break"))
+            .on_press(wrap(Msg::TakeBreak(only.name.clone())))
+            .into(),
+        several => pick_list(several.to_vec(), None::<BreakType>, move |t| {
+            wrap(Msg::TakeBreak(t.name))
+        })
+        .placeholder("Take a break…")
+        .text_size(STYLE.small_text_size)
+        .into(),
+    })
+}
+
 pub fn view<'a, M: Clone + 'static>(
     state: &'a RunningView,
     entry: &'a TimeEntry,
     now: Timestamp,
     edit_blocked: Option<&str>,
+    break_types: &[BreakType],
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let mut col = column![
@@ -100,8 +149,13 @@ pub fn view<'a, M: Clone + 'static>(
                 row![
                     button(body("Stop")).on_press(wrap(Msg::Stop)),
                     button(small("Stop at…")).on_press(wrap(Msg::StopAt(true))),
-                    super::history::action("Edit", edit_blocked, wrap(Msg::Edit)),
                 ]
+                .push(break_control(entry, break_types, wrap))
+                .push(super::history::action(
+                    "Edit",
+                    edit_blocked,
+                    wrap(Msg::Edit),
+                ))
                 .spacing(STYLE.spacing)
                 .align_y(Alignment::Center),
             )
@@ -145,7 +199,7 @@ mod tests {
         let e = running();
         let state = RunningView::default();
         let now = at(10, 5) + SignedDuration::from_secs(3);
-        let mut ui = iced_test::simulator(view(&state, &e, now, None, |m| m));
+        let mut ui = iced_test::simulator(view(&state, &e, now, None, &[], |m| m));
         assert!(ui.find("Website · Acme").is_ok());
         assert!(ui.find("1:05:03").is_ok());
         assert!(ui.find("homepage").is_ok());
@@ -156,7 +210,7 @@ mod tests {
     fn stop_now() {
         let e = running();
         let mut state = RunningView::default();
-        let mut ui = iced_test::simulator(view(&state, &e, at(17, 0), None, |m| m));
+        let mut ui = iced_test::simulator(view(&state, &e, at(17, 0), None, &[], |m| m));
         ui.click("Stop").unwrap();
         let msgs: Vec<Msg> = ui.into_messages().collect();
         assert_eq!(msgs, [Msg::Stop]);
@@ -194,10 +248,65 @@ mod tests {
         state.stop_at = Some(TimeInput::local(at(8, 0)));
         assert_eq!(state.update(Msg::Stop, Some(&e), now), None);
         {
-            let mut ui = iced_test::simulator(view(&state, &e, now, None, |m| m));
+            let mut ui = iced_test::simulator(view(&state, &e, now, None, &[], |m| m));
             assert!(ui.find("The end must be after the start.").is_ok());
         }
         state.update(Msg::StopAt(false), Some(&e), now);
         assert_eq!(state.stop_at, None, "Cancel");
+    }
+
+    use crate::tray::break_type;
+
+    #[test]
+    fn break_controls_for_zero_one_and_two_types() {
+        let e = running();
+        let mut state = RunningView::default();
+        let now = at(12, 30);
+        {
+            let mut ui = iced_test::simulator(view(&state, &e, now, None, &[], |m| m));
+            assert!(ui.find("Take a break").is_err(), "no types: no control");
+        }
+        let lunch = break_type("Lunch", 30);
+        {
+            let one = [lunch.clone()];
+            let mut ui = iced_test::simulator(view(&state, &e, now, None, &one, |m| m));
+            ui.click("Take a break").unwrap();
+            let msgs: Vec<Msg> = ui.into_messages().collect();
+            assert_eq!(msgs, [Msg::TakeBreak("Lunch".into())]);
+        }
+        {
+            let two = [lunch, break_type("Coffee break", 15)];
+            let mut ui = iced_test::simulator(view(&state, &e, now, None, &two, |m| m));
+            // A pick list (its placeholder is not searchable), not a button.
+            assert!(ui.click("Take a break").is_err());
+            assert!(ui.find("Stop").is_ok());
+        }
+        assert_eq!(
+            state.update(Msg::TakeBreak("Lunch".into()), Some(&e), now),
+            Some(Command::TakeBreak {
+                break_type: "Lunch".into(),
+                at: None
+            })
+        );
+        assert_eq!(state.update(Msg::EndBreak, Some(&e), now), None);
+        // On break: the name, End break.
+        let lunch_entry = breaks::entry("Lunch", at(12, 30), at(12, 30));
+        let mut ui = iced_test::simulator(view(
+            &state,
+            &lunch_entry,
+            at(12, 45),
+            None,
+            &[break_type("Lunch", 30)],
+            |m| m,
+        ));
+        assert!(ui.find("Lunch").is_ok());
+        assert!(ui.find("0:15:00").is_ok());
+        ui.click("End break").unwrap();
+        let msgs: Vec<Msg> = ui.into_messages().collect();
+        assert_eq!(msgs, [Msg::EndBreak]);
+        assert_eq!(
+            state.update(Msg::EndBreak, Some(&lunch_entry), at(12, 45)),
+            Some(Command::EndBreak { at: None })
+        );
     }
 }

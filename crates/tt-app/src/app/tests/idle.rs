@@ -326,3 +326,68 @@ fn quitting_while_tracking_records_the_tick() {
             .any(|e| matches!(e, Effect::RecordTick(file, _) if file.ends_with("idle-tick")))
     );
 }
+
+/// Idle settings with "Record idle time as break" on; breaks in use.
+fn break_app(action: IdleAction) -> Idle {
+    let mut i = idle_app(IdleSettings {
+        record_as_break: true,
+        ..actions(action)
+    });
+    i.app.update(Message::UseBreaks(true));
+    commands(&mut i.rx);
+    i
+}
+
+fn on_break() -> AppState {
+    AppState {
+        running: Some(tt_core::breaks::entry(
+            tt_core::breaks::GENERIC,
+            ts("10:12"),
+            ts("10:20"),
+        )),
+        ..AppState::default()
+    }
+}
+
+#[test]
+fn pause_with_breaks_takes_and_ends_a_break() {
+    let mut i = break_app(IdleAction::Pause);
+    read(&mut i.app, "10:20", "10:12");
+    assert_eq!(
+        commands(&mut i.rx),
+        [Command::TakeBreak {
+            break_type: tt_core::breaks::GENERIC.into(),
+            at: Some(ts("10:12"))
+        }]
+    );
+    core_state(&mut i.app, on_break());
+    assert_eq!(
+        i.app.tray_status.as_ref().unwrap().icon,
+        status::icon(Os::Linux, status::TrackState::Break, false),
+        "the tray shows the break"
+    );
+    read(&mut i.app, "10:59", "10:59");
+    assert_eq!(
+        commands(&mut i.rx),
+        [Command::EndBreak {
+            at: Some(ts("10:59"))
+        }]
+    );
+}
+
+#[test]
+fn ask_with_breaks_keep_idle_time_deletes_the_break() {
+    let mut i = break_app(IdleAction::Ask);
+    read(&mut i.app, "10:20", "10:12");
+    commands(&mut i.rx);
+    let lunch = on_break();
+    let id = lunch.running.as_ref().unwrap().id;
+    core_state(&mut i.app, lunch);
+    let effects = read(&mut i.app, "10:59", "10:59");
+    assert!(effects.contains(&Effect::OpenWindow(WindowKind::Idle)));
+    i.app.answer_idle(tt_core::idle::Answer::KeepIdleTime);
+    assert_eq!(
+        commands(&mut i.rx),
+        [Command::Change(Change::Delete(id)), copy(Some(ts("10:12")))]
+    );
+}

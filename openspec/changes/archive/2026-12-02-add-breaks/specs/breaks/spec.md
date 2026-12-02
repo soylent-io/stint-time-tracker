@@ -7,7 +7,7 @@ Lets users take and end breaks that the provider records as breaks rather than a
 ## ADDED Requirements
 
 ### Requirement: Breaks are optional
-Settings SHALL offer "Use breaks" (default off), available only when the current provider supports breaks. While it is off, the app SHALL show no break controls and SHALL NOT offer idle time or Pomodoro breaks as provider breaks. Breaks recorded in the provider's own apps SHALL still be shown in the history.
+Settings SHALL offer "Use breaks" (default off), available only when the current provider supports breaks. While it is off, the app SHALL show no break controls other than "End break" for a running break, SHALL NOT notify about break overruns, and SHALL NOT offer idle time or Pomodoro breaks as provider breaks. Breaks recorded in the provider's own apps SHALL still be shown in the history.
 
 #### Scenario: Off by default
 - **WHEN** a Jibble account is connected for the first time
@@ -15,14 +15,14 @@ Settings SHALL offer "Use breaks" (default off), available only when the current
 
 #### Scenario: Turned on
 - **WHEN** the user turns "Use breaks" on
-- **THEN** "Take a break" appears in the main window and the tray menu
+- **THEN** "Take a break" appears next to Stop in the main window's running-entry panel and after Stop in the tray menu
 
 #### Scenario: Break from Jibble's app while off
 - **WHEN** "Use breaks" is off and the user took a break in the Jibble mobile app
 - **THEN** after the next sync the break appears in the history
 
 ### Requirement: Break availability
-Break controls SHALL be shown only when "Use breaks" is on and the current account's provider supports breaks. The available break types SHALL come from the provider; for Jibble, from the break types of the person's work schedule, or a single generic "Break" when the schedule defines none.
+Break controls SHALL be shown only when "Use breaks" is on and the current account's provider supports breaks. The available break types SHALL come from the provider; for Jibble, from the break types of the person's work schedule, with no break controls when the schedule defines none. Local-only mode SHALL offer a single generic "Break". Breaks SHALL NOT be sent to a provider that does not support breaks (they stay local when catching up).
 
 #### Scenario: Provider without breaks
 - **WHEN** the current account is a Clockify account
@@ -44,7 +44,7 @@ While a work entry runs, the user SHALL be able to take a break from the main wi
 - **THEN** "Take a break" is disabled
 
 ### Requirement: End break
-Ending a break SHALL end the break at that time and start a work entry with the client, project, activity and description of the entry that ran before the break. Stopping while on break SHALL end the break and leave nothing running.
+Ending a break SHALL end the break at that time and start a work entry with the client, project, activity and description of the latest work entry that ended at or before the break's start (with none, ending a break only ends it). Stopping while on break SHALL end the break and leave nothing running.
 
 #### Scenario: Back from lunch
 - **WHEN** "Lunch" runs since 12:30 after project A and the user ends the break at 13:05

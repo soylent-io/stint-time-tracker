@@ -16,8 +16,8 @@ use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use tt_core::history::{local_date, start_of_day};
 use tt_core::model::{
-    Activity, Catalog, Client as CatalogClient, Identity, Project, RemoteRef, SyncMode, SyncTarget,
-    TimeEntry,
+    Activity, BreakType, Catalog, Client as CatalogClient, Identity, Project, RemoteRef, SyncMode,
+    SyncTarget, TimeEntry,
 };
 use tt_core::provider::{
     Capabilities, CredentialField, Credentials, DateRange, EntryChange, Provider, ProviderError,
@@ -25,6 +25,7 @@ use tt_core::provider::{
 };
 use uuid::Uuid;
 
+use crate::breaks;
 use crate::client::Client;
 use crate::duration;
 use crate::hosts::Hosts;
@@ -49,6 +50,12 @@ pub enum Switch {
 
 /// An `In` while clocked in is accepted (checked live, `API_NOTES.md`).
 pub const SWITCH: Switch = Switch::SingleIn;
+
+/// Records breaks as `Out` punches with the schedule's `breakId` and loads
+/// break types from the person's schedule. The shape is not confirmed live
+/// (`API_NOTES.md` B1–B4); until it is, breaks are off (breaks made in
+/// Jibble's apps are still read).
+pub const BREAK_PUNCHES: bool = false;
 
 /// How long pay periods are reused (they change about weekly).
 const PAY_PERIODS_TTL: std::time::Duration = std::time::Duration::from_hours(1);
@@ -101,6 +108,9 @@ struct PayPeriodCache {
 pub struct Jibble {
     client: Client,
     switch: Switch,
+    breaks: bool,
+    /// Break types of the person's schedule, from the last catalog.
+    break_types: Mutex<Vec<BreakType>>,
     policy: Mutex<Option<Policy>>,
     pay_periods: tokio::sync::Mutex<PayPeriodCache>,
 }
@@ -115,6 +125,8 @@ impl Jibble {
         Self {
             client: Client::new(hosts, get(CLIENT_ID), get(CLIENT_SECRET)),
             switch: SWITCH,
+            breaks: BREAK_PUNCHES,
+            break_types: Mutex::default(),
             policy: Mutex::default(),
             pay_periods: tokio::sync::Mutex::default(),
         }
@@ -124,6 +136,42 @@ impl Jibble {
     pub fn with_switch(mut self, switch: Switch) -> Self {
         self.switch = switch;
         self
+    }
+
+    /// Records breaks (once the break punch shape is confirmed).
+    #[must_use]
+    pub fn with_breaks(mut self, enabled: bool) -> Self {
+        self.breaks = enabled;
+        self
+    }
+
+    /// Break types of the person's schedule (B2). Best effort: without them
+    /// Jibble offers no breaks (an `Out` without `breakId` is a clock-out).
+    async fn fetch_break_types(&self) -> Vec<BreakType> {
+        let load = async {
+            let id = self.client.person().await?;
+            let ws = &self.client.hosts.workspace;
+            let person: breaks::PersonSchedule = self
+                .client
+                .get(
+                    Query::new(ws, &format!("People({id})"))
+                        .select(&["id", "scheduleId"])
+                        .url(),
+                )
+                .await?;
+            let Some(schedule) = person.schedule_id else {
+                return Ok(Vec::new());
+            };
+            let schedules = self
+                .client
+                .get_all::<breaks::Schedule>(Query::new(ws, "Schedules"))
+                .await?;
+            Ok::<_, ProviderError>(breaks::types(&schedules, &schedule))
+        };
+        load.await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "Jibble break types unavailable; no breaks offered");
+            Vec::new()
+        })
     }
 
     async fn fetch_policy(&self) -> Result<Policy> {
@@ -176,12 +224,27 @@ impl Jibble {
         body["clientType"] = json!("Web");
         body["time"] = json!(wire_time(at));
         if let Some(e) = entry {
-            merge(&mut body, fields(e, target));
+            merge(&mut body, self.fields(e, target));
         }
         self.client
             .create(self.tracking("TimeEntries").url(), body)
             .await
             .map(drop)
+    }
+
+    /// A punch's entry fields: project, activity and note, or a break's `breakId`.
+    fn fields(&self, entry: &TimeEntry, target: &SyncTarget) -> Value {
+        if entry.is_break() {
+            breaks::punch_fields(self.break_id(entry).as_deref())
+        } else {
+            fields(entry, target)
+        }
+    }
+
+    /// The `breakId` of a break entry's type, from the loaded break types.
+    fn break_id(&self, entry: &TimeEntry) -> Option<String> {
+        let types = self.break_types.lock().unwrap();
+        breaks::id_of(&types, tt_core::breaks::name(entry)).map(str::to_owned)
     }
 
     async fn patch(&self, set: &str, id: &str, body: Value) -> Result<()> {
@@ -262,7 +325,12 @@ impl Jibble {
 #[async_trait]
 impl Provider for Jibble {
     fn capabilities(&self) -> Capabilities {
-        capabilities(&self.policy.lock().unwrap().clone().unwrap_or_default())
+        Capabilities {
+            // A break needs a schedule break: Jibble has no untyped break.
+            // (Types are only loaded while breaks are on.)
+            breaks: !self.break_types.lock().unwrap().is_empty(),
+            ..capabilities(&self.policy.lock().unwrap().clone().unwrap_or_default())
+        }
     }
 
     fn setup_info(&self) -> SetupInfo {
@@ -332,7 +400,7 @@ impl Provider for Jibble {
         let ws = &self.client.hosts.workspace;
         let named = ["id", "name", "status"];
         // The policy (warnings, time zone) is refreshed with the catalog.
-        let (_, clients, projects, activities) = tokio::try_join!(
+        let (_, clients, projects, activities, break_types) = tokio::try_join!(
             self.fetch_policy(),
             self.client
                 .get_all::<Named>(Query::new(ws, "Clients").select(&named)),
@@ -341,7 +409,15 @@ impl Provider for Jibble {
             ),
             self.client
                 .get_all::<Named>(Query::new(ws, "Activities").select(&named)),
+            async {
+                Ok(if self.breaks {
+                    self.fetch_break_types().await
+                } else {
+                    Vec::new()
+                })
+            },
         )?;
+        self.break_types.lock().unwrap().clone_from(&break_types);
         Ok(Catalog {
             clients: clients
                 .into_iter()
@@ -369,13 +445,23 @@ impl Provider for Jibble {
                     project_id: None,
                 })
                 .collect(),
-            break_types: Vec::new(),
+            break_types,
         })
     }
 
     async fn start(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
         let id = Self::record_id(target, "in");
-        self.punch("In", &id, entry.start, Some(entry), target)
+        let kind = if entry.is_break() {
+            if self.break_id(entry).is_none() {
+                return Err(ProviderError::Unsupported(
+                    "breaks without a schedule break",
+                ));
+            }
+            "Out"
+        } else {
+            "In"
+        };
+        self.punch(kind, &id, entry.start, Some(entry), target)
             .await?;
         Ok(RemoteRef::new(id))
     }
@@ -500,7 +586,7 @@ impl Provider for Jibble {
         if end_first && let Some((punch, end)) = &moved_end {
             self.move_punch(punch, *end).await?;
         }
-        let mut body = fields(after, target);
+        let mut body = self.fields(after, target);
         body["time"] = json!(wire_time(after.start));
         self.patch("TimeEntries", &remote.key, body).await?;
         if !end_first && let Some((punch, end)) = &moved_end {
@@ -572,7 +658,11 @@ impl Provider for Jibble {
             ),
             self.frozen_periods(&person, from, to),
         );
-        let mut entries = timeline::entries(&punches?);
+        let punches = punches?;
+        let mut entries = {
+            let types = self.break_types.lock().unwrap();
+            timeline::entries_with_breaks(&punches, &|id| breaks::name_of(&types, id))
+        };
         for h in hours? {
             match duration::parse(&h.duration) {
                 Some(d) => entries.push(timeline::hour_entry(&h, start_of_day(h.date, &tz), d)),

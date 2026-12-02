@@ -90,6 +90,8 @@ pub struct MainView<'a> {
     pub notice: Option<&'a str>,
     pub start_form: &'a start_form::StartForm,
     pub running_view: &'a running_entry::RunningView,
+    /// Break types to offer (empty unless breaks are in use).
+    pub break_types: Vec<tt_core::model::BreakType>,
     pub history: &'a history::HistoryView,
     pub edit: Option<&'a edit_entry::EditDialog>,
     /// Label of the entry the delete question is about.
@@ -197,6 +199,7 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
                 entry,
                 view.now,
                 view.history.edit_blocked(),
+                &view.break_types,
                 Message::Running,
             ))
             .push(rule::horizontal(1));

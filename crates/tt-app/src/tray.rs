@@ -1,6 +1,7 @@
 //! Tray / menu bar menu: built from core state, actions parsed back from item ids.
 
-use tt_core::model::TimeEntry;
+use tt_core::breaks;
+use tt_core::model::{BreakType, TimeEntry};
 use tt_core::timer::RecentProject;
 use tt_core::worker::AppState;
 use tt_platform::tray::{MenuItem, TrayMenu, Unavailable};
@@ -15,6 +16,9 @@ pub enum MenuAction {
     StartRecent(u64),
     /// "Start…": the main window with the Start dialog.
     StartForm,
+    /// The break type with this [`break_key`].
+    TakeBreak(u64),
+    EndBreak,
     OpenWindow,
     Settings,
     About,
@@ -26,6 +30,9 @@ const STOP: &str = "stop";
 const START: &str = "start";
 const RECENT: &str = "recent:";
 const START_FORM: &str = "start-form";
+const BREAK: &str = "break:";
+const TAKE_BREAK: &str = "take-break";
+const END_BREAK: &str = "end-break";
 const OPEN: &str = "open";
 const SETTINGS: &str = "settings";
 const ABOUT: &str = "about";
@@ -42,6 +49,10 @@ impl MenuAction {
             SETTINGS => Self::Settings,
             ABOUT => Self::About,
             QUIT => Self::Quit,
+            END_BREAK => Self::EndBreak,
+            _ if id.starts_with(BREAK) => {
+                Self::TakeBreak(u64::from_str_radix(id.strip_prefix(BREAK)?, 16).ok()?)
+            }
             _ => Self::StartRecent(u64::from_str_radix(id.strip_prefix(RECENT)?, 16).ok()?),
         })
     }
@@ -50,10 +61,49 @@ impl MenuAction {
 /// Identifies a recent project by its names, so a pick from a menu shown
 /// before the list changed still starts what it said.
 pub fn recent_key(recent: &RecentProject) -> u64 {
-    use std::hash::{Hash, Hasher};
+    key(recent)
+}
+
+/// Identifies a break type by name (see [`recent_key`]).
+pub fn break_key(name: &str) -> u64 {
+    key(name)
+}
+
+fn key(v: &(impl std::hash::Hash + ?Sized)) -> u64 {
+    use std::hash::Hasher;
     let mut hasher = std::hash::DefaultHasher::new();
-    recent.hash(&mut hasher);
+    v.hash(&mut hasher);
     hasher.finish()
+}
+
+fn break_id(t: &BreakType) -> String {
+    format!("{BREAK}{:016x}", break_key(&t.name))
+}
+
+/// "End break" while a break runs (even with breaks off), else "Take a
+/// break" (a submenu when there are several types); `None` without break
+/// types.
+fn break_item(state: &AppState, types: &[BreakType], writable: bool) -> Option<MenuItem> {
+    let running = state.running.as_ref();
+    if running.is_some_and(TimeEntry::is_break) {
+        return Some(MenuItem::action(END_BREAK, "End break", writable));
+    }
+    if types.is_empty() {
+        return None;
+    }
+    let enabled = writable && running.is_some();
+    Some(match types {
+        [only] => MenuItem::action(break_id(only), "Take a break", enabled),
+        several => MenuItem::submenu(
+            TAKE_BREAK,
+            "Take a break",
+            enabled,
+            several
+                .iter()
+                .map(|t| MenuItem::action(break_id(t), t.to_string(), true))
+                .collect(),
+        ),
+    })
 }
 
 pub fn recent_id(recent: &RecentProject) -> String {
@@ -72,8 +122,12 @@ pub fn recent_label(recent: &RecentProject) -> String {
 
 pub const NOT_TRACKING: &str = "Not tracking";
 
-/// A work entry's project, else activity, else description; `None` if all empty.
+/// A break's type name; a work entry's project, else activity, else
+/// description; `None` if all empty.
 pub fn entry_name(entry: &TimeEntry) -> Option<&str> {
+    if entry.is_break() {
+        return Some(breaks::name(entry));
+    }
     [&entry.project, &entry.activity]
         .into_iter()
         .flatten()
@@ -91,10 +145,10 @@ pub fn summary(state: &AppState, time: ui::TimeFormat) -> String {
     format!("{name} — since {}", time.clock(entry.start))
 }
 
-/// The tray menu: summary, Start…, Start recent ▸, Stop, Open window,
-/// Settings, About, Quit. Pomodoro and Check for updates stay hidden until their
-/// features exist.
-pub fn menu(state: &AppState, time: ui::TimeFormat) -> TrayMenu {
+/// The tray menu: summary, Start…, Start recent ▸, Stop, the break item
+/// (with `breaks`), Open window, Settings, About, Quit. Pomodoro and Check for
+/// updates stay hidden until their features exist.
+pub fn menu(state: &AppState, time: ui::TimeFormat, breaks: &[BreakType]) -> TrayMenu {
     // The running combination is left out: picking it would only split the entry.
     let running = state.running.as_ref().map(|e| RecentProject {
         client: e.client.clone(),
@@ -112,22 +166,24 @@ pub fn menu(state: &AppState, time: ui::TimeFormat) -> TrayMenu {
         start_items.push(MenuItem::action("", "No recent projects", false));
     }
     let writable = state.store_error.is_none();
-    TrayMenu {
-        items: vec![
-            MenuItem::action(SUMMARY, summary(state, time), false),
-            MenuItem::action(START_FORM, "Start…", true),
-            MenuItem::submenu(START, "Start recent", writable, start_items),
-            MenuItem::action(STOP, "Stop", writable && state.running.is_some()),
-            MenuItem::action(POMODORO, "Pomodoro", false).hidden(),
-            MenuItem::separator(),
-            MenuItem::action(OPEN, "Open window", true),
-            MenuItem::action(SETTINGS, "Settings…", true),
-            MenuItem::action(ABOUT, "About Stint…", true),
-            MenuItem::action(CHECK_UPDATES, "Check for updates…", false).hidden(),
-            MenuItem::separator(),
-            MenuItem::action(QUIT, "Quit", true),
-        ],
-    }
+    let mut items = vec![
+        MenuItem::action(SUMMARY, summary(state, time), false),
+        MenuItem::action(START_FORM, "Start…", true),
+        MenuItem::submenu(START, "Start recent", writable, start_items),
+        MenuItem::action(STOP, "Stop", writable && state.running.is_some()),
+    ];
+    items.extend(break_item(state, breaks, writable));
+    items.extend([
+        MenuItem::action(POMODORO, "Pomodoro", false).hidden(),
+        MenuItem::separator(),
+        MenuItem::action(OPEN, "Open window", true),
+        MenuItem::action(SETTINGS, "Settings…", true),
+        MenuItem::action(ABOUT, "About Stint…", true),
+        MenuItem::action(CHECK_UPDATES, "Check for updates…", false).hidden(),
+        MenuItem::separator(),
+        MenuItem::action(QUIT, "Quit", true),
+    ]);
+    TrayMenu { items }
 }
 
 /// macOS activation policy: a Dock icon unless "Menu bar only" is on and no
@@ -149,6 +205,17 @@ pub fn no_tray_hint(reason: &Unavailable) -> String {
                 "The tray icon could not be shown ({e}), so Stint quits when its window is closed."
             )
         }
+    }
+}
+
+/// A test break type (also used by the running-entry tests).
+#[cfg(test)]
+pub(crate) fn break_type(name: &str, minutes: u32) -> BreakType {
+    BreakType {
+        id: name.to_lowercase(),
+        name: name.into(),
+        planned_minutes: Some(minutes),
+        paid: false,
     }
 }
 
@@ -180,7 +247,7 @@ mod tests {
 
     #[test]
     fn idle_menu_order_and_flags() {
-        let menu = menu(&AppState::default(), ui::TimeFormat::default());
+        let menu = menu(&AppState::default(), ui::TimeFormat::default(), &[]);
         assert_eq!(
             labels(&menu),
             [
@@ -220,7 +287,7 @@ mod tests {
             },
             ..AppState::default()
         };
-        let menu = menu(&state, ui::TimeFormat::default());
+        let menu = menu(&state, ui::TimeFormat::default(), &[]);
         let time = ui::TimeFormat::default().clock(start);
         assert_eq!(menu.items[0].label, format!("Website — since {time}"));
         assert!(!menu.items[0].enabled);
@@ -250,7 +317,7 @@ mod tests {
             running: Some(TimeEntry::started(jiff::Timestamp::UNIX_EPOCH)),
             ..AppState::default()
         };
-        let menu = menu(&state, ui::TimeFormat::default());
+        let menu = menu(&state, ui::TimeFormat::default(), &[]);
         assert!(!menu.items[STOP_INDEX].enabled);
         assert!(!menu.items[START_INDEX].enabled);
     }
@@ -288,6 +355,7 @@ mod tests {
                 ..AppState::default()
             },
             ui::TimeFormat::default(),
+            &[],
         );
         let ids: Vec<_> = menu
             .items
@@ -313,6 +381,53 @@ mod tests {
         assert_eq!(MenuAction::parse(STOP), Some(MenuAction::Stop));
         assert_eq!(MenuAction::parse("recent:x"), None);
         assert_eq!(MenuAction::parse(SUMMARY), None);
+    }
+
+    #[test]
+    fn break_item_follows_stop_by_types_and_state() {
+        let time = ui::TimeFormat::default();
+        let mut state = AppState::default();
+        // No break types: no item.
+        assert_eq!(labels(&menu(&state, time, &[]))[3].0, "Stop");
+        assert_eq!(labels(&menu(&state, time, &[]))[4].0, "Pomodoro");
+        // One type: an action, disabled while nothing runs.
+        let lunch = break_type("Lunch", 30);
+        let one = menu(&state, time, std::slice::from_ref(&lunch));
+        assert_eq!(labels(&one)[4], ("Take a break", false, true));
+        state.running = Some(TimeEntry::started(jiff::Timestamp::UNIX_EPOCH));
+        let one = menu(&state, time, std::slice::from_ref(&lunch));
+        assert_eq!(labels(&one)[4], ("Take a break", true, true));
+        assert_eq!(
+            MenuAction::parse(&one.items[4].id),
+            Some(MenuAction::TakeBreak(break_key("Lunch")))
+        );
+        // Two types: a submenu with names and planned durations.
+        let two = menu(
+            &state,
+            time,
+            &[lunch.clone(), break_type("Coffee break", 15)],
+        );
+        let ItemKind::Submenu(children) = &two.items[4].kind else {
+            panic!("a submenu of break types")
+        };
+        let names: Vec<_> = children.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(names, ["Lunch — 30 min", "Coffee break — 15 min"]);
+        assert_eq!(
+            MenuAction::parse(&children[1].id),
+            Some(MenuAction::TakeBreak(break_key("Coffee break")))
+        );
+        // On break: "End break" and the summary names the break.
+        state.running = Some(tt_core::breaks::entry(
+            "Lunch",
+            jiff::Timestamp::UNIX_EPOCH,
+            jiff::Timestamp::UNIX_EPOCH,
+        ));
+        let on_break = menu(&state, time, &[lunch]);
+        assert_eq!(labels(&on_break)[4], ("End break", true, true));
+        // Breaks off (no types) while a break runs: still "End break".
+        assert_eq!(labels(&menu(&state, time, &[]))[4].0, "End break");
+        assert_eq!(MenuAction::parse(END_BREAK), Some(MenuAction::EndBreak));
+        assert!(on_break.items[0].label.starts_with("Lunch — since"));
     }
 
     #[test]

@@ -1488,6 +1488,146 @@ async fn overlap_is_refused_where_the_mode_cannot_overlap() {
     assert_eq!(store_of(&h).entry(b.id).unwrap().unwrap().start, b.start);
 }
 
+#[tokio::test(start_paused = true)]
+async fn take_and_end_break_switch_and_resume_the_task() {
+    let mut h = Harness::new().await;
+    start_cmd(
+        &h,
+        StartRequest {
+            client: Some("Acme".into()),
+            project: Some("A".into()),
+            description: "spec".into(),
+            ..StartRequest::default()
+        },
+    );
+    h.wait(|s| s.running.is_some()).await;
+    h.idle(3600).await;
+    let break_at = h.clock.now();
+    h.send(Command::TakeBreak {
+        break_type: "Lunch".into(),
+        at: None,
+    });
+    let state = h
+        .wait(|s| s.running.as_ref().is_some_and(TimeEntry::is_break))
+        .await;
+    let lunch = state.running.clone().unwrap();
+    assert_eq!(lunch.start, break_at);
+    assert_eq!(crate::breaks::name(&lunch), "Lunch");
+    assert_eq!(state.last_end, Some(break_at));
+    h.idle(35 * 60).await;
+    let back = h.clock.now();
+    h.send(Command::EndBreak { at: None });
+    let state = h
+        .wait(|s| s.running.as_ref().is_some_and(|r| !r.is_break()))
+        .await;
+    let resumed = state.running.clone().unwrap();
+    assert_eq!(resumed.start, back);
+    assert_eq!(
+        (
+            resumed.client.as_deref(),
+            resumed.project.as_deref(),
+            resumed.description.as_str()
+        ),
+        (Some("Acme"), Some("A"), "spec")
+    );
+    let ended = store_of(&h).entry(lunch.id).unwrap().unwrap();
+    assert_eq!(ended.end, Some(back));
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_during_break_leaves_nothing_running() {
+    let mut h = Harness::new().await;
+    start_cmd(
+        &h,
+        StartRequest {
+            project: Some("A".into()),
+            ..StartRequest::default()
+        },
+    );
+    h.wait(|s| s.running.is_some()).await;
+    h.idle(60).await;
+    h.send(Command::TakeBreak {
+        break_type: "Lunch".into(),
+        at: None,
+    });
+    h.wait(|s| s.running.as_ref().is_some_and(TimeEntry::is_break))
+        .await;
+    h.idle(60).await;
+    let stop_at = h.clock.now();
+    h.send(Command::Stop { end: None });
+    let state = h.wait(|s| s.running.is_none()).await;
+    assert_eq!(state.last_end, Some(stop_at));
+}
+
+#[tokio::test(start_paused = true)]
+async fn breaks_are_refused_without_work_or_support() {
+    let fake = FakeProvider::new();
+    fake.state.lock().unwrap().capabilities = Capabilities {
+        breaks: false,
+        ..Capabilities::default()
+    };
+    let mut h = Harness::start(tempfile::tempdir().unwrap(), fake, Arc::default()).await;
+    // Local only: breaks supported, but nothing runs.
+    h.send(Command::TakeBreak {
+        break_type: "Break".into(),
+        at: None,
+    });
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert_eq!(message, "Nothing is running.");
+    h.send(Command::EndBreak { at: None });
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert_eq!(message, "No break is running.");
+    h.add_account().await;
+    start_cmd(&h, StartRequest::default());
+    h.wait(|s| s.running.is_some()).await;
+    h.send(Command::TakeBreak {
+        break_type: "Break".into(),
+        at: None,
+    });
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert!(message.contains("does not record breaks"), "{message}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn ending_a_break_without_earlier_work_just_stops_it() {
+    let mut h = Harness::new().await;
+    // A break pulled from the provider with no work before it.
+    let lunch = crate::breaks::entry("Lunch", h.clock.now(), h.clock.now());
+    h.send(Command::Change(Change::New {
+        entry: lunch,
+        mode: None,
+    }));
+    h.wait(|s| s.running.is_some()).await;
+    h.idle(60).await;
+    h.send(Command::EndBreak { at: None });
+    h.wait(|s| s.running.is_none()).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_again_refuses_a_break() {
+    let mut h = Harness::new().await;
+    let mut lunch = crate::breaks::entry("Lunch", h.clock.now(), h.clock.now());
+    h.idle(60).await;
+    lunch.end = Some(h.clock.now());
+    let id = lunch.id;
+    h.send(Command::Change(Change::New {
+        entry: lunch,
+        mode: None,
+    }));
+    h.wait(|s| s.last_end.is_some()).await;
+    h.send(Command::StartAgain(id));
+    let Event::Notice(message) = h.event().await else {
+        panic!()
+    };
+    assert_eq!(message, "Use Take a break to start a break.");
+}
+
 // ---- harden-provider-sync ----
 
 #[tokio::test(start_paused = true)]

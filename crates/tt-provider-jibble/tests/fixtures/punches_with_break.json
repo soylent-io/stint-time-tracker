@@ -1,0 +1,6 @@
+{"value": [
+  {"id": "in-a", "type": "In", "time": "2026-11-02T09:00:00Z", "belongsToDate": "2026-11-02", "projectId": "p-1", "activityId": "a-1", "note": "spec", "status": "Active"},
+  {"id": "brk-1", "type": "Out", "time": "2026-11-02T12:30:00Z", "belongsToDate": "2026-11-02", "breakId": "b-lunch", "status": "Active"},
+  {"id": "in-b", "type": "In", "time": "2026-11-02T13:05:00Z", "belongsToDate": "2026-11-02", "projectId": "p-1", "activityId": "a-1", "note": "spec", "status": "Active"},
+  {"id": "out-b", "type": "Out", "time": "2026-11-02T17:00:00Z", "belongsToDate": "2026-11-02", "status": "Active"}
+]}

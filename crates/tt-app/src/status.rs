@@ -79,10 +79,9 @@ pub fn derive(
                     TrackState::Running,
                     tray::entry_name(entry).unwrap_or("No project").to_owned(),
                 ),
-                EntryKind::Break { break_type } => (
-                    TrackState::Break,
-                    break_type.clone().unwrap_or_else(|| "Break".to_owned()),
-                ),
+                EntryKind::Break { .. } => {
+                    (TrackState::Break, tt_core::breaks::name(entry).to_owned())
+                }
             };
             let project = entry.project.as_deref().map(str::trim);
             (state, project, label, now.duration_since(entry.start))
