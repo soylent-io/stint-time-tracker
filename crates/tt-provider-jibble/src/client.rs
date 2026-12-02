@@ -83,7 +83,7 @@ async fn read(resp: reqwest::Response) -> Result<(StatusCode, String)> {
 }
 
 fn parse<T: DeserializeOwned>(status: StatusCode, text: &str) -> Result<T> {
-    http::parse_json(status, text, "unexpected response")
+    http::parse_json(status, text, "unexpected response from Jibble")
 }
 
 impl Client {
@@ -172,7 +172,11 @@ impl Client {
         if let Some(b) = body {
             req = req.json(b);
         }
-        read(req.send().await.map_err(|e| network(&e))?).await
+        let resp = req.send().await.map_err(|e| network(&e))?;
+        if resp.status() == StatusCode::TOO_MANY_REQUESTS {
+            return Err(http::rate_limited("Jibble", resp.headers()));
+        }
+        read(resp).await
     }
 
     /// Sends a request; on 401 gets a new token once and retries. Non-2xx

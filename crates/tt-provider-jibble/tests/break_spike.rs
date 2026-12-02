@@ -9,6 +9,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
+use tt_core::provider::wire_time;
 use tt_core::require_env;
 use tt_provider_jibble::Hosts;
 
@@ -48,10 +49,6 @@ fn show(label: &str, (status, body): &(u16, Value)) {
         let text = body.to_string();
         println!("{label}: {status} {}", &text[..text.len().min(600)]);
     }
-}
-
-fn iso(t: Timestamp) -> String {
-    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 #[tokio::test]
@@ -136,7 +133,7 @@ async fn break_spike() {
 
     // B1: In, Out with breakId (break), In (ends the break), Out.
     let now = Timestamp::now();
-    let at = |mins: i64| iso(now - SignedDuration::from_mins(mins));
+    let at = |mins: i64| wire_time(now - SignedDuration::from_mins(mins));
     let platform = json!({"clientVersion": "stint spike", "os": std::env::consts::OS, "deviceModel": "desktop", "deviceName": "Stint"});
     let mut created = Vec::new();
     let mut punch = async |kind: &str, mins: i64, extra: Value| {

@@ -300,9 +300,6 @@ impl Toggl {
 impl Provider for Toggl {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            sync_modes: vec![SyncMode::Timer],
-            // Shown only when the cached catalog has project tasks.
-            activities: true,
             // Not confirmed that Toggl restarts a stopped entry.
             reopen: false,
             breaks: false,

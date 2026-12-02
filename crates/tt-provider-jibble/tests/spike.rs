@@ -8,6 +8,7 @@
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
+use tt_core::provider::wire_time;
 use tt_core::require_env;
 
 use tt_provider_jibble::Hosts;
@@ -56,10 +57,6 @@ fn show(label: &str, (status, body): &(u16, Value)) {
         let text = body.to_string();
         println!("{label}: {status} {}", &text[..text.len().min(600)]);
     }
-}
-
-fn iso(t: Timestamp) -> String {
-    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 #[tokio::test]
@@ -274,7 +271,7 @@ async fn spike() {
             "type": kind,
             "clientType": "Web",
             "platform": {"clientVersion": "stint spike", "os": "macOS", "deviceModel": "Mac", "deviceName": "spike"},
-            "time": iso(at),
+            "time": wire_time(at),
             "note": note,
         });
         if kind == "In" {
@@ -352,7 +349,7 @@ async fn spike() {
             .send(
                 reqwest::Method::PATCH,
                 &format!("{TRACKING}/TimeEntries/{first_id}"),
-                Some(json!({"time": iso(base - SignedDuration::from_mins(15))})),
+                Some(json!({"time": wire_time(base - SignedDuration::from_mins(15))})),
             )
             .await;
         show("PATCH time", &r);
@@ -664,7 +661,7 @@ async fn spike_details() {
             "type": kind,
             "clientType": client_type,
             "platform": platform,
-            "time": iso(at),
+            "time": wire_time(at),
             "note": note,
         });
         if kind == "In" {
@@ -772,7 +769,7 @@ async fn spike_details() {
     show("PATCH unknown id", &r);
     let r = patch(
         format!("{tr}/TimeEntries({})", created[0]),
-        json!({"time": iso(now + SignedDuration::from_hours(3))}),
+        json!({"time": wire_time(now + SignedDuration::from_hours(3))}),
     )
     .await;
     show("PATCH time into the future", &r);
@@ -946,7 +943,7 @@ async fn spike_errors() {
     let punch = |kind: &str, at: Timestamp| {
         json!({
             "id": uuid::Uuid::new_v4().to_string(), "personId": person, "type": kind,
-            "clientType": "Web", "time": iso(at), "note": "spike errors",
+            "clientType": "Web", "time": wire_time(at), "note": "spike errors",
             "platform": {"clientVersion": "stint spike", "os": "macos", "deviceModel": "desktop", "deviceName": "Stint"},
         })
     };
@@ -1039,7 +1036,7 @@ async fn archive_recent(id: &str, secret: &str, env: &str) {
         return;
     }
     let hosts = Hosts::for_env(env);
-    let http = reqwest::Client::new();
+    let http = tt_core::http::client();
     let token: Value = http
         .post(hosts.token_url())
         .form(&[

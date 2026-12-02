@@ -422,8 +422,6 @@ async fn only_project_tasks_are_activities() {
     mount_catalog(&server, "tasks_none.json").await;
     let catalog = p.catalog().await.unwrap();
     assert_eq!(catalog.activities, []);
-    // The activity field follows the cached catalog.
-    assert!(p.capabilities().activities);
 
     // Only tasks without a project: still none.
     server.reset().await;
@@ -439,7 +437,7 @@ async fn only_project_tasks_are_activities() {
     .await;
     assert_eq!(p.catalog().await.unwrap().activities, []);
 
-    // Only archived project tasks: shown, so entries keep their task editable.
+    // Only archived project tasks: kept in the catalog, so entries still name their task.
     server.reset().await;
     mock(&server, "GET", &clients_path(), no_items()).await;
     mock(
@@ -612,10 +610,9 @@ async fn start_retry_after_a_lost_answer_adopts_the_running_entry() {
     assert_eq!(err.class(), ErrorClass::Retryable);
     assert!(err.outcome_unknown());
     // The engine retries with the lost answer flagged.
-    let retry = || {
-        let mut t = target(None);
-        t.outcome_unknown = true;
-        t
+    let retry = || SyncTarget {
+        outcome_unknown: true,
+        ..target(None)
     };
     // The first attempt did start it.
     mock(
@@ -805,8 +802,10 @@ async fn create_retry_after_a_lost_answer_finds_the_entry() {
         respond(200, "time_entries.json"),
     )
     .await;
-    let mut retry = target(None);
-    retry.outcome_unknown = true;
+    let retry = SyncTarget {
+        outcome_unknown: true,
+        ..target(None)
+    };
     assert_eq!(p.create(&e, &retry).await.unwrap().key, STOPPED);
     assert_eq!(
         requests(&server, "GET", &ws("time-entries")).await[0].1,

@@ -398,6 +398,24 @@ async fn validation_rejection_is_not_retried() {
 }
 
 #[tokio::test]
+async fn rate_limit_waits_for_retry_after() {
+    let (server, jibble) = setup().await;
+    Mock::given(method("PATCH"))
+        .and(path_regex(r"^/v1/TimeEntries\(.*\)$"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "42"))
+        .mount(&server)
+        .await;
+    let mut t = target(SyncMode::ClockInOut, "op");
+    t.remote = Some(RemoteRef::new("in-1").with(OUT, "out-1"));
+    let e = entry(at(2, 9, 0), Some(at(2, 10, 0)));
+    let err = jibble.update(&e, &e, &t).await.unwrap_err();
+    assert_eq!(
+        err.rate_limit_wait(),
+        Some(jiff::SignedDuration::from_secs(42))
+    );
+}
+
+#[tokio::test]
 async fn hour_entry_mode_creates_on_stop_dated_on_start_day() {
     let (server, jibble) = setup().await;
     accept_writes(&server).await;

@@ -30,7 +30,7 @@ fn network(e: &reqwest::Error) -> ProviderError {
 }
 
 /// Syncing waits `wait` for the quota; changes stay queued (retryable).
-pub fn delayed(wait: SignedDuration) -> ProviderError {
+pub(crate) fn delayed(wait: SignedDuration) -> ProviderError {
     let mins = (wait.as_secs().max(1) + 59) / 60;
     ProviderError::RateLimited {
         retry_after: Some(wait),
@@ -80,7 +80,12 @@ fn failure(op: &str, status: StatusCode, body: &str) -> ProviderError {
 }
 
 /// A 402 or 429 about request volume, with the wait Toggl asks for.
-fn quota_wait(status: StatusCode, headers: &HeaderMap, body: &str) -> Option<SignedDuration> {
+fn quota_wait(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &str,
+    now: Timestamp,
+) -> Option<SignedDuration> {
     let resets_in = header::<i64>(headers, QUOTA_RESETS_IN).map(SignedDuration::from_secs);
     match status.as_u16() {
         402 => {
@@ -90,8 +95,7 @@ fn quota_wait(status: StatusCode, headers: &HeaderMap, body: &str) -> Option<Sig
             quota.then(|| resets_in.unwrap_or(WINDOW))
         }
         429 => Some(
-            header::<i64>(headers, reqwest::header::RETRY_AFTER.as_str())
-                .map(SignedDuration::from_secs)
+            http::retry_after(headers, now)
                 .or(resets_in)
                 .unwrap_or(RATE_LIMITED_WAIT),
         ),
@@ -227,7 +231,7 @@ impl Client {
             return Ok((status, text));
         }
         let budget = &mut usage.budget;
-        if let Some(wait) = quota_wait(status, &headers, &text) {
+        if let Some(wait) = quota_wait(status, &headers, &text, now) {
             budget.block(now, wait);
             tracing::warn!(
                 status = status.as_u16(),
@@ -283,31 +287,57 @@ mod tests {
         let s = StatusCode::PAYMENT_REQUIRED;
         let quota = headers(&[(QUOTA_REMAINING, "0"), (QUOTA_RESETS_IN, "754")]);
         assert_eq!(
-            quota_wait(s, &quota, ""),
+            quota_wait(s, &quota, "", Timestamp::UNIX_EPOCH),
             Some(SignedDuration::from_secs(754))
         );
         let feature = headers(&[(QUOTA_REMAINING, "17"), (QUOTA_RESETS_IN, "754")]);
-        assert_eq!(quota_wait(s, &feature, "\"Upgrade needed\""), None);
         assert_eq!(
-            quota_wait(s, &HeaderMap::new(), "\"You have hit your hourly quota\""),
+            quota_wait(s, &feature, "\"Upgrade needed\"", Timestamp::UNIX_EPOCH),
+            None
+        );
+        assert_eq!(
+            quota_wait(
+                s,
+                &HeaderMap::new(),
+                "\"You have hit your hourly quota\"",
+                Timestamp::UNIX_EPOCH
+            ),
             Some(crate::budget::WINDOW)
         );
-        assert_eq!(quota_wait(s, &HeaderMap::new(), "\"Upgrade needed\""), None);
+        assert_eq!(
+            quota_wait(
+                s,
+                &HeaderMap::new(),
+                "\"Upgrade needed\"",
+                Timestamp::UNIX_EPOCH
+            ),
+            None
+        );
     }
 
     #[test]
     fn rate_limit_waits_for_retry_after_or_two_minutes() {
         let s = StatusCode::TOO_MANY_REQUESTS;
         assert_eq!(
-            quota_wait(s, &headers(&[("retry-after", "30")]), ""),
+            quota_wait(
+                s,
+                &headers(&[("retry-after", "30")]),
+                "",
+                Timestamp::UNIX_EPOCH
+            ),
             Some(SignedDuration::from_secs(30))
         );
         assert_eq!(
-            quota_wait(s, &HeaderMap::new(), ""),
+            quota_wait(s, &HeaderMap::new(), "", Timestamp::UNIX_EPOCH),
             Some(RATE_LIMITED_WAIT)
         );
         assert_eq!(
-            quota_wait(StatusCode::BAD_REQUEST, &HeaderMap::new(), ""),
+            quota_wait(
+                StatusCode::BAD_REQUEST,
+                &HeaderMap::new(),
+                "",
+                Timestamp::UNIX_EPOCH
+            ),
             None
         );
     }
