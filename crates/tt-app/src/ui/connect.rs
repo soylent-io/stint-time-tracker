@@ -265,19 +265,54 @@ fn all_filled(providers: &[ProviderInfo], kind: &ProviderKind, values: &Credenti
     })
 }
 
-/// One "Connect <provider>" button per provider.
-pub fn choices<'a, M: Clone + 'a>(
-    providers: &'a [ProviderInfo],
-    wrap: impl Fn(Msg) -> M + 'a,
-) -> Vec<Element<'a, M>> {
-    providers
+/// Label and placeholder of the provider drop-down.
+pub const PROVIDER_LABEL: &str = "Provider";
+const CHOOSE_PROVIDER: &str = "Choose a provider";
+
+/// A provider in the drop-down, shown by its display name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProviderChoice {
+    kind: ProviderKind,
+    name: String,
+}
+
+impl fmt::Display for ProviderChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// The drop-down entries, sorted by display name (ignoring case).
+fn provider_choices(providers: &[ProviderInfo]) -> Vec<ProviderChoice> {
+    let mut choices: Vec<_> = providers
         .iter()
-        .map(|p| {
-            button(body(format!("Connect {}", p.setup.display_name)))
-                .on_press(wrap(Msg::Choose(p.kind.clone())))
-                .into()
+        .map(|p| ProviderChoice {
+            kind: p.kind.clone(),
+            name: p.setup.display_name.clone(),
         })
-        .collect()
+        .collect();
+    choices.sort_by_cached_key(|c| c.name.to_lowercase());
+    choices
+}
+
+/// "Provider" with a drop-down of the providers; picking one chooses it.
+pub fn picker<'a, M: Clone + 'a>(
+    providers: &[ProviderInfo],
+    wrap: impl Fn(Msg) -> M + 'a,
+) -> Element<'a, M> {
+    row![
+        body(PROVIDER_LABEL),
+        pick_list(
+            provider_choices(providers),
+            None::<ProviderChoice>,
+            move |c| { wrap(Msg::Choose(c.kind)) }
+        )
+        .placeholder(CHOOSE_PROVIDER)
+        .text_size(STYLE.text_size),
+    ]
+    .spacing(STYLE.spacing)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 fn failure_text(name: &str, failure: &VerifyFailure) -> String {
@@ -469,6 +504,29 @@ mod tests {
 
     fn kind() -> ProviderKind {
         ProviderKind::new("fake")
+    }
+
+    #[test]
+    fn provider_choices_are_sorted_by_name_ignoring_case() {
+        let named = |kind: &str, name: &str| {
+            let mut p = providers(vec![]).remove(0);
+            p.kind = ProviderKind::new(kind);
+            p.setup.display_name = name.into();
+            p
+        };
+        let choices = provider_choices(&[
+            named("toggl", "Toggl Track"),
+            named("jibble", "Jibble"),
+            named("solidtime", "solidtime"),
+            named("clockify", "Clockify"),
+            named("kimai", "Kimai"),
+        ]);
+        let labels: Vec<_> = choices.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            labels,
+            ["Clockify", "Jibble", "Kimai", "solidtime", "Toggl Track"]
+        );
+        assert_eq!(choices[0].kind, ProviderKind::new("clockify"));
     }
 
     #[test]

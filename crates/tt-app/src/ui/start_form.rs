@@ -191,7 +191,7 @@ pub fn view<'a, M: Clone + 'a>(
             .push(
                 row![
                     button(body(format!("Start at {at}"))).on_press(wrap(Msg::StartAtPreviousEnd)),
-                    button(body("Cancel")).on_press(wrap(Msg::CustomTime(false))),
+                    button(body("Use now")).on_press(wrap(Msg::CustomTime(false))),
                 ]
                 .spacing(STYLE.spacing),
             )

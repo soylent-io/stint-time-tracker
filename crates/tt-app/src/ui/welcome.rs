@@ -1,6 +1,6 @@
 //! First-run welcome dialog: connect a provider or continue without an account.
 
-use iced::widget::{Column, button, column, container, scrollable};
+use iced::widget::{button, column, container, scrollable};
 use iced::{Element, Length};
 use tt_core::registry::ProviderInfo;
 
@@ -19,7 +19,7 @@ pub fn window<'a>(flow: &'a Flow, providers: &'a [ProviderInfo]) -> Element<'a, 
         column![
             title("Welcome to Stint"),
             body("Connect the service you track time with, or keep your entries on this computer. You can change this later in Settings."),
-            Column::with_children(connect::choices(providers, wrap)).spacing(STYLE.spacing),
+            connect::picker(providers, wrap),
             button(body(CONTINUE_LOCAL)).on_press(Message::ContinueLocal),
         ]
         .spacing(STYLE.spacing)

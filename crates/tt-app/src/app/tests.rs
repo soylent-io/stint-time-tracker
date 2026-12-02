@@ -422,20 +422,60 @@ async fn ping_round_trips_through_core() {
 }
 
 #[test]
-fn about_dialog_shows_version() {
+fn about_from_the_tray_menu_shows_version() {
     let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
     let (mut app, _dir) = app();
     let id = open(&mut app);
+    assert!(!find(&app, id, &version));
+    app.update(Message::Tray(TrayEvent::Menu("about".into())));
+    assert!(find(&app, id, &version), "About shows {version}");
+    click(&mut app, id, "Close");
+    assert!(!find(&app, id, &version));
+}
 
-    let mut ui = iced_test::simulator(app.view(id));
-    assert!(ui.find(version.as_str()).is_err());
-    ui.click("About").unwrap();
-    for message in ui.into_messages() {
-        app.update(message);
+#[test]
+fn main_window_has_toolbar_and_footer_without_app_commands() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let id = open(&mut app);
+    let (icon, status) = ui::status::label(&app.core_state().connectivity, |t| t.to_string());
+    for label in [ui::START_BUTTON, "Refresh", &format!("{icon} {status}")] {
+        assert!(find(&app, id, label), "{label}");
     }
+    for label in ["History", "Settings", "About", "Quit"] {
+        assert!(!find(&app, id, label), "no {label}");
+    }
+    click(&mut app, id, "Refresh");
+    assert_eq!(next_command(&mut rx), Command::Refresh);
+}
 
-    let mut ui = iced_test::simulator(app.view(id));
-    assert!(ui.find(version.as_str()).is_ok(), "About shows {version}");
+#[test]
+fn start_dialog_opens_cancels_and_closes_on_start() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let id = open(&mut app);
+    assert!(!find(&app, id, "Cancel"));
+    click(&mut app, id, ui::START_BUTTON);
+    assert!(find(&app, id, "Description"), "start form shown");
+    click(&mut app, id, "Cancel");
+    assert!(!find(&app, id, "Description"), "cancelled");
+    assert!(
+        commands(&mut rx)
+            .iter()
+            .all(|c| !matches!(c, Command::Start { .. })),
+        "nothing started"
+    );
+
+    click(&mut app, id, ui::START_BUTTON);
+    click(&mut app, id, "Start");
+    assert!(matches!(next_command(&mut rx), Command::Start { .. }));
+    assert!(!find(&app, id, "Description"), "closed after Start");
+
+    // Closing the window closes the dialog.
+    click(&mut app, id, ui::START_BUTTON);
+    app.update(Message::WindowClosed(id));
+    let id = open(&mut app);
+    assert!(!find(&app, id, "Description"));
 }
 
 // ---- accounts, onboarding, status ----
@@ -506,6 +546,28 @@ fn click(app: &mut App, id: window::Id, label: &str) -> Vec<Effect> {
     messages.into_iter().flat_map(|m| app.update(m)).collect()
 }
 
+/// Picks a provider from the connect drop-down (the simulator cannot open a
+/// pick list, so the pick is sent as its message).
+fn pick_provider(app: &mut App, id: window::Id, name: &str) {
+    assert!(
+        find(app, id, ui::connect::PROVIDER_LABEL),
+        "drop-down shown"
+    );
+    let kind = app
+        .core_state()
+        .providers
+        .iter()
+        .find(|p| p.setup.display_name == name)
+        .unwrap_or_else(|| panic!("no {name}"))
+        .kind
+        .clone();
+    let owner = match app.windows.kind_of(id) {
+        Some(WindowKind::Settings) => Owner::Settings,
+        _ => Owner::Welcome,
+    };
+    app.update(Message::Connect(owner, connect::Msg::Choose(kind)));
+}
+
 fn find(app: &App, id: window::Id, label: &str) -> bool {
     iced_test::simulator(app.view(id)).find(label).is_ok()
 }
@@ -547,7 +609,7 @@ fn continue_without_account_finishes_onboarding() {
     let mut rx = with_core(&mut app);
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Welcome);
-    assert!(find(&app, id, "Connect Fake"));
+    assert!(find(&app, id, ui::connect::PROVIDER_LABEL));
     let effects = click(&mut app, id, ui::welcome::CONTINUE_LOCAL);
     assert!(effects.contains(&Effect::CloseWindow(id)));
     assert!(app.settings().onboarding_done);
@@ -575,7 +637,7 @@ fn connect_from_welcome_verifies_saves_and_opens_main() {
     core_state(&mut app, state(vec![]));
     let main = open(&mut app);
     let id = open_kind(&mut app, WindowKind::Welcome);
-    click(&mut app, id, "Connect Fake");
+    pick_provider(&mut app, id, "Fake");
     assert!(find(&app, id, "1. Open the admin page"));
     assert!(find(&app, id, "https://fake.example/keys"));
     app.update(Message::Connect(
@@ -612,7 +674,23 @@ fn connect_from_welcome_verifies_saves_and_opens_main() {
         effects.contains(&Effect::FocusWindow(main)),
         "finishing opens the main window"
     );
+    assert!(find(&app, main, "Description"), "with the Start dialog");
     assert!(app.settings().onboarding_done);
+}
+
+#[test]
+fn start_is_off_while_the_store_is_unreadable() {
+    let (mut app, _dir) = app();
+    let id = open(&mut app);
+    core_state(
+        &mut app,
+        AppState {
+            store_error: Some("newer version".into()),
+            ..AppState::default()
+        },
+    );
+    click(&mut app, id, ui::START_BUTTON);
+    assert!(!find(&app, id, "Description"), "no Start dialog");
 }
 
 #[test]
@@ -621,7 +699,7 @@ fn failed_verification_shows_error_and_back_returns_to_choices() {
     let _rx = with_core(&mut app);
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Welcome);
-    click(&mut app, id, "Connect Fake");
+    pick_provider(&mut app, id, "Fake");
     app.update(Message::Connect(
         Owner::Welcome,
         connect::Msg::Field("api_key".into(), "bad".into()),
@@ -647,7 +725,8 @@ fn settings_add_account_flow() {
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Settings);
     click(&mut app, id, "Add account");
-    click(&mut app, id, "Connect Fake");
+    assert!(find(&app, id, ui::connect::PROVIDER_LABEL), "dialog open");
+    pick_provider(&mut app, id, "Fake");
     app.update(Message::Connect(
         Owner::Settings,
         connect::Msg::Field("api_key".into(), "k".into()),
@@ -667,7 +746,22 @@ fn settings_add_account_flow() {
         Command::AddAccount { replace: None, .. }
     ));
     app.update(Message::Core(CoreEvent::AccountSaved(AccountId::new())));
-    assert!(find(&app, id, "Add account"), "flow closed");
+    assert!(find(&app, id, "Add account"));
+    assert!(!find(&app, id, "Cancel"), "dialog closed");
+}
+
+#[test]
+fn settings_add_account_dialog_cancels() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    core_state(&mut app, state(vec![]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    assert!(!find(&app, id, ui::connect::PROVIDER_LABEL));
+    click(&mut app, id, "Add account");
+    assert!(find(&app, id, ui::connect::PROVIDER_LABEL));
+    click(&mut app, id, "Cancel");
+    assert!(!find(&app, id, ui::connect::PROVIDER_LABEL), "closed");
 }
 
 #[test]
@@ -829,7 +923,7 @@ fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
-    click(&mut app, id, "Connect Jibble");
+    pick_provider(&mut app, id, "Jibble");
     assert!(find(&app, id, "Client ID"));
     assert!(find(&app, id, "Client secret"));
     // Only the client ID: Verify does nothing.
@@ -878,7 +972,7 @@ fn solidtime_connect_asks_for_the_organization_before_saving() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
-    click(&mut app, id, "Connect solidtime");
+    pick_provider(&mut app, id, "solidtime");
     assert!(find(&app, id, "Server URL"));
     assert!(find(&app, id, "API token"));
     assert!(find(
@@ -940,6 +1034,7 @@ fn start_and_stop_from_the_main_window_reach_core() {
     app.settings.onboarding_done = true;
     let id = open(&mut app);
     core_state(&mut app, state(vec![]));
+    click(&mut app, id, ui::START_BUTTON);
     click(&mut app, id, "Start");
     assert!(matches!(
         next_command(&mut rx),

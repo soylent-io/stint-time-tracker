@@ -1,6 +1,6 @@
 # History
 
-Below the start form, the main window lists your finished entries. A running entry is shown above the start form, so it always comes first.
+Below the toolbar, the main window lists your finished entries. A running entry is shown above the list, so it always comes first.
 
 ## Order and days
 
@@ -35,6 +35,6 @@ After you scroll back to the top, the app drops the oldest periods beyond about 
 
 ## Refresh and Start again
 
-**Refresh** fetches every loaded period from the provider again, e.g. after you changed something in the provider's web app. The list also refreshes when the window opens and every 5 minutes while it is open.
+**Refresh** (top right of the main window) fetches every loaded period from the provider again, e.g. after you changed something in the provider's web app. The list also refreshes when the window opens and every 5 minutes while it is open.
 
 **Start again** on a row starts a new entry now, with that row's client, project, activity and description.

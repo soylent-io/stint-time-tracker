@@ -1,4 +1,4 @@
-//! Connection status bar at the top of the main window: icon + text for each
+//! Connection status bar at the bottom of the main window: icon + text for each
 //! state (never color alone). Clicking it while Offline or on a provider error
 //! retries at once; rejected credentials open the account settings.
 

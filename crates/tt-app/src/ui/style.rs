@@ -67,6 +67,35 @@ pub fn dialog<'a, M: 'a>(
         .style(iced::widget::container::bordered_box)
 }
 
+/// Width limit of dialogs holding a form.
+pub const FORM_DIALOG_WIDTH: f32 = 460.0;
+
+/// [`dialog`] that fills the window up to [`FORM_DIALOG_WIDTH`].
+pub fn form_dialog<'a, M: 'a>(
+    content: impl Into<iced::Element<'a, M>>,
+) -> iced::widget::Container<'a, M> {
+    dialog(content)
+        .width(iced::Length::Fill)
+        .max_width(FORM_DIALOG_WIDTH)
+}
+
+/// `content` with `dialog`, if any, centered over it; the content cannot be
+/// used while the dialog shows.
+pub fn modal<'a, M: 'a>(
+    content: impl Into<iced::Element<'a, M>>,
+    dialog: Option<iced::Element<'a, M>>,
+) -> iced::Element<'a, M> {
+    use iced::widget::{center, opaque, stack};
+    match dialog {
+        Some(dialog) => stack![
+            content.into(),
+            opaque(center(dialog).padding(STYLE.padding))
+        ]
+        .into(),
+        None => content.into(),
+    }
+}
+
 /// "1 change", "3 changes".
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {

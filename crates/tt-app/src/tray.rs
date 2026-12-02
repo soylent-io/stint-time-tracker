@@ -13,10 +13,11 @@ pub enum MenuAction {
     Stop,
     /// The recent project with this [`recent_key`].
     StartRecent(u64),
-    /// "Start…": the main window with the start form.
+    /// "Start…": the main window with the Start dialog.
     StartForm,
     OpenWindow,
     Settings,
+    About,
     Quit,
 }
 
@@ -27,6 +28,7 @@ const RECENT: &str = "recent:";
 const START_FORM: &str = "start-form";
 const OPEN: &str = "open";
 const SETTINGS: &str = "settings";
+const ABOUT: &str = "about";
 const POMODORO: &str = "pomodoro";
 const CHECK_UPDATES: &str = "check-updates";
 const QUIT: &str = "quit";
@@ -38,6 +40,7 @@ impl MenuAction {
             START_FORM => Self::StartForm,
             OPEN => Self::OpenWindow,
             SETTINGS => Self::Settings,
+            ABOUT => Self::About,
             QUIT => Self::Quit,
             _ => Self::StartRecent(u64::from_str_radix(id.strip_prefix(RECENT)?, 16).ok()?),
         })
@@ -88,8 +91,8 @@ pub fn summary(state: &AppState, time: ui::TimeFormat) -> String {
     format!("{name} — since {}", time.clock(entry.start))
 }
 
-/// The tray menu: summary, Stop, Start ▸ recent projects, Start…, Open window,
-/// Settings, Quit. Pomodoro and Check for updates stay hidden until their
+/// The tray menu: summary, Start…, Start recent ▸, Stop, Open window,
+/// Settings, About, Quit. Pomodoro and Check for updates stay hidden until their
 /// features exist.
 pub fn menu(state: &AppState, time: ui::TimeFormat) -> TrayMenu {
     // The running combination is left out: picking it would only split the entry.
@@ -112,13 +115,14 @@ pub fn menu(state: &AppState, time: ui::TimeFormat) -> TrayMenu {
     TrayMenu {
         items: vec![
             MenuItem::action(SUMMARY, summary(state, time), false),
-            MenuItem::action(STOP, "Stop", writable && state.running.is_some()),
-            MenuItem::submenu(START, "Start", writable, start_items),
             MenuItem::action(START_FORM, "Start…", true),
+            MenuItem::submenu(START, "Start recent", writable, start_items),
+            MenuItem::action(STOP, "Stop", writable && state.running.is_some()),
             MenuItem::action(POMODORO, "Pomodoro", false).hidden(),
             MenuItem::separator(),
             MenuItem::action(OPEN, "Open window", true),
             MenuItem::action(SETTINGS, "Settings…", true),
+            MenuItem::action(ABOUT, "About Stint…", true),
             MenuItem::action(CHECK_UPDATES, "Check for updates…", false).hidden(),
             MenuItem::separator(),
             MenuItem::action(QUIT, "Quit", true),
@@ -155,6 +159,9 @@ mod tests {
 
     use super::*;
 
+    const START_INDEX: usize = 2;
+    const STOP_INDEX: usize = 3;
+
     fn labels(menu: &TrayMenu) -> Vec<(&str, bool, bool)> {
         menu.items
             .iter()
@@ -178,18 +185,19 @@ mod tests {
             labels(&menu),
             [
                 ("Not tracking", false, true),
-                ("Stop", false, true),
-                ("Start", true, true),
                 ("Start…", true, true),
+                ("Start recent", true, true),
+                ("Stop", false, true),
                 ("Pomodoro", false, false),
                 ("Open window", true, true),
                 ("Settings…", true, true),
+                ("About Stint…", true, true),
                 ("Check for updates…", false, false),
                 ("Quit", true, true),
             ]
         );
-        let ItemKind::Submenu(start) = &menu.items[2].kind else {
-            panic!("Start is a submenu")
+        let ItemKind::Submenu(start) = &menu.items[START_INDEX].kind else {
+            panic!("Start recent is a submenu")
         };
         assert_eq!(start.len(), 1);
         assert!(!start[0].enabled, "placeholder only");
@@ -216,9 +224,9 @@ mod tests {
         let time = ui::TimeFormat::default().clock(start);
         assert_eq!(menu.items[0].label, format!("Website — since {time}"));
         assert!(!menu.items[0].enabled);
-        assert!(menu.items[1].enabled, "Stop");
-        let ItemKind::Submenu(start) = &menu.items[2].kind else {
-            panic!("Start is a submenu")
+        assert!(menu.items[STOP_INDEX].enabled, "Stop");
+        let ItemKind::Submenu(start) = &menu.items[START_INDEX].kind else {
+            panic!("Start recent is a submenu")
         };
         let recent: Vec<_> = start
             .iter()
@@ -243,8 +251,8 @@ mod tests {
             ..AppState::default()
         };
         let menu = menu(&state, ui::TimeFormat::default());
-        assert!(!menu.items[1].enabled);
-        assert!(!menu.items[2].enabled);
+        assert!(!menu.items[STOP_INDEX].enabled);
+        assert!(!menu.items[START_INDEX].enabled);
     }
 
     #[test]
@@ -294,10 +302,11 @@ mod tests {
         assert_eq!(
             ids,
             [
-                Some(MenuAction::StartRecent(recent_key(&a))),
                 Some(MenuAction::StartForm),
+                Some(MenuAction::StartRecent(recent_key(&a))),
                 Some(MenuAction::OpenWindow),
                 Some(MenuAction::Settings),
+                Some(MenuAction::About),
                 Some(MenuAction::Quit),
             ]
         );

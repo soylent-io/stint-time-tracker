@@ -8,7 +8,7 @@ also recorded there. Without an account, Stint runs in **local-only** mode.
 
 On the first launch with no account, a welcome dialog offers:
 
-- **Connect <provider>** — one button per available provider (see below).
+- **Provider** — a drop-down of the available providers, sorted by name (see below).
 - **Continue without an account** — use local-only mode.
 
 The dialog appears only once: choosing either option, or closing the dialog,
@@ -17,10 +17,10 @@ counts as an answer. Everything it offers stays available under
 
 ## Connecting a provider
 
-The same steps run in the welcome dialog and under **Settings → Accounts → Add
-account**:
+The same steps run in the welcome dialog and in the dialog that **Settings →
+Accounts → Add account** opens (**Cancel** closes it):
 
-1. **Choose the provider** ("Connect Jibble").
+1. **Choose the provider** in the **Provider** drop-down (e.g. "Jibble").
 2. **Create credentials.** The dialog lists the provider's steps and a link to
    the page where credentials (e.g. an API client ID and secret) are created.
 3. **Enter the credentials** and press **Verify**. Stint asks the provider who
@@ -32,7 +32,7 @@ account**:
    mode** when the provider offers more than one, and read any policy warnings
    (e.g. organization rules that block API time entries).
 5. **Finish** saves the account and makes it current. From the welcome dialog,
-   finishing opens the main window.
+   finishing opens the main window with the Start dialog.
 
 Secrets (API keys, client secrets, tokens) are stored only in the operating
 system's credential store: macOS Keychain, Windows Credential Manager, or the
@@ -95,7 +95,7 @@ No question appears when the provider already has everything.
 
 ## Connection status
 
-The top of the main window shows the current account's connection, always as
+The status bar at the bottom of the main window shows the current account's connection, always as
 an icon and text:
 
 | Status | Meaning |
