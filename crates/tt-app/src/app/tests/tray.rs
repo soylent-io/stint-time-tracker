@@ -235,7 +235,7 @@ fn without_tray_the_window_opens_and_closing_it_quits() {
 
     // macOS menu-bar-only opens no window at launch; without a tray it must.
     let mut s = tray_app(Os::MacOs, no_host(), Settings::default());
-    assert_eq!(s.boot, [Effect::CreateTray]);
+    assert_eq!(s.boot, [Effect::CreateTray, PROBE]);
     assert_eq!(
         s.app.update(Message::CreateTray),
         [shown_dock(true), Effect::OpenWindow(WindowKind::Main)]
@@ -270,7 +270,7 @@ const MENU_BAR_ONLY: &str = "Menu bar only (no Dock icon while windows are close
 #[test]
 fn macos_menu_bar_only_launch_has_no_window_and_no_dock_icon() {
     let mut s = tray_app(Os::MacOs, Ok(()), Settings::default());
-    assert_eq!(s.boot, [Effect::CreateTray]);
+    assert_eq!(s.boot, [Effect::CreateTray, PROBE]);
     assert_eq!(s.app.update(Message::CreateTray), [hidden_dock()]);
 
     // Opening a window shows the Dock icon first; closing the last hides it.
@@ -320,7 +320,11 @@ fn macos_menu_bar_only_off_keeps_the_dock_icon() {
     );
     assert_eq!(
         s.boot,
-        [Effect::CreateTray, Effect::OpenWindow(WindowKind::Main)]
+        [
+            Effect::CreateTray,
+            PROBE,
+            Effect::OpenWindow(WindowKind::Main)
+        ]
     );
     assert_eq!(s.app.update(Message::CreateTray), [shown_dock(true)]);
 }
@@ -428,15 +432,6 @@ fn titled() -> Setup {
     let mut s = tray_app_with(recorder, Os::MacOs, Ok(()), Settings::default());
     s.app.update(Message::CreateTray);
     s
-}
-
-fn running_since(start: jiff::Timestamp, project: &str) -> AppState {
-    let mut entry = tt_core::model::TimeEntry::started(start);
-    entry.project = Some(project.into());
-    AppState {
-        running: Some(entry),
-        ..AppState::default()
-    }
 }
 
 fn shown(app: &App) -> &Status {

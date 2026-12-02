@@ -62,6 +62,8 @@ pub fn run() -> ExitCode {
     }
 
     let store = SettingsStore::new(dirs.settings_file());
+    let idle_tick_file = dirs.data_dir.join("idle-tick");
+    tt_platform::notify::set_app_id(APP_ID);
     let settings = store.load();
     let secrets = match tt_platform::keychain::platform_store() {
         Ok(store) => KeyringSecrets::new(store),
@@ -114,6 +116,8 @@ pub fn run() -> ExitCode {
                 core: core.clone(),
                 tray: tray_factory(tx.clone()),
                 os: tt_core::os::Os::current(),
+                idle_tick_file: Some(idle_tick_file.clone()),
+                session_watch: watch_session(tx.clone()),
             });
             let events = os_events.lock().ok().and_then(|mut rx| rx.take());
             let task = Task::batch(
@@ -171,6 +175,17 @@ pub(crate) fn reconcile_start_at_login(enabled: bool) -> std::io::Result<autosta
         tracing::info!(?change, "login item reconciled with settings");
     }
     Ok(change)
+}
+
+/// Sleep, wake, lock and unlock, sent into the OS event channel.
+fn watch_session(
+    tx: futures::channel::mpsc::UnboundedSender<Message>,
+) -> Option<tt_platform::idle::SessionWatch> {
+    tt_platform::idle::watch_session(move |event| {
+        let _ = tx.unbounded_send(Message::Session(event, jiff::Timestamp::now()));
+    })
+    .inspect_err(|e| tracing::warn!(error = %e, "sleep and lock events unavailable"))
+    .ok()
 }
 
 /// The platform tray, with its events sent into the OS event channel.

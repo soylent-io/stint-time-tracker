@@ -8,6 +8,7 @@ use std::sync::Arc;
 use iced::widget::{column, combo_box, row};
 use iced::{Element, Length};
 use tt_core::model::{Catalog, same_name};
+use tt_core::timer::StartRequest;
 use tt_core::worker::{AppState, Recent};
 
 use super::style::{STYLE, small};
@@ -186,6 +187,17 @@ impl Names {
                 self.rebuild_projects(core);
             }
             Msg::Activity(Pick(a)) => self.activity = a,
+        }
+    }
+
+    /// A start request with these names, `description` trimmed.
+    pub fn request(&self, description: &str, start: Option<jiff::Timestamp>) -> StartRequest {
+        StartRequest {
+            client: self.client.clone(),
+            project: self.project.clone(),
+            activity: self.activity.clone(),
+            description: description.trim().to_owned(),
+            start,
         }
     }
 

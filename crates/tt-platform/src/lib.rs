@@ -2,9 +2,11 @@
 
 pub mod autostart;
 pub mod clock_format;
+pub mod idle;
 pub mod keychain;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod notify;
 pub mod single_instance;
 pub mod tray;
 #[cfg(windows)]

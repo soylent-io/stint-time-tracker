@@ -41,6 +41,12 @@ pub enum WindowKind {
     Settings,
     /// First-run welcome dialog.
     Welcome,
+    /// "You were away" prompt.
+    Idle,
+}
+
+impl WindowKind {
+    pub const ALL: [Self; 4] = [Self::Main, Self::Settings, Self::Welcome, Self::Idle];
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +84,15 @@ pub enum Message {
     RunningTick(jiff::Timestamp),
     /// Create the tray icon; sent once, right after boot (the event loop runs).
     CreateTray,
+    /// Input idle time read at a time.
+    IdleRead(jiff::Timestamp, Result<std::time::Duration, String>),
+    /// The idle source opened for the threshold, or why there is none.
+    IdleSource(Result<idle::SharedSource, String>),
+    /// Sleep, wake, lock or unlock, with when it happened.
+    Session(tt_platform::idle::SessionEvent, jiff::Timestamp),
+    IdlePrompt(ui::idle_prompt::Msg),
+    IdleThreshold(u32),
+    IdleAction(tt_core::idle::Trigger, tt_core::idle::IdleAction),
     Tray(TrayEvent),
     StartAtLoginApplied(Result<(), String>),
     OpenSettings,
@@ -127,6 +142,14 @@ pub enum Effect {
     OpenUrl(String),
     /// Deliver [`Message::CreateTray`] once the event loop runs.
     CreateTray,
+    /// Open the input idle source for this threshold.
+    OpenIdleSource(std::time::Duration),
+    /// Remember when idle time was last read, for gaps across restarts.
+    RecordTick(std::path::PathBuf, jiff::Timestamp),
+    Notify {
+        title: String,
+        body: String,
+    },
     /// macOS: show or hide the Dock icon; `activate` brings the app to front.
     SetDockIcon {
         visible: bool,
@@ -154,6 +177,7 @@ struct Windows {
     main: WindowState,
     settings: WindowState,
     welcome: WindowState,
+    idle: WindowState,
 }
 
 impl Windows {
@@ -162,6 +186,7 @@ impl Windows {
             WindowKind::Main => self.main,
             WindowKind::Settings => self.settings,
             WindowKind::Welcome => self.welcome,
+            WindowKind::Idle => self.idle,
         }
     }
 
@@ -170,26 +195,27 @@ impl Windows {
             WindowKind::Main => self.main = state,
             WindowKind::Settings => self.settings = state,
             WindowKind::Welcome => self.welcome = state,
+            WindowKind::Idle => self.idle = state,
         }
     }
 
     fn kind_of(&self, id: window::Id) -> Option<WindowKind> {
-        [WindowKind::Main, WindowKind::Settings, WindowKind::Welcome]
+        WindowKind::ALL
             .into_iter()
             .find(|k| self.get(*k) == WindowState::Open(id))
     }
 
     /// A window is open or opening.
     fn any(&self) -> bool {
-        [self.main, self.settings, self.welcome]
+        WindowKind::ALL
             .iter()
-            .any(|w| *w != WindowState::Closed)
+            .any(|k| self.get(*k) != WindowState::Closed)
     }
 
     fn open_ids(&self) -> Vec<window::Id> {
-        [self.main, self.settings, self.welcome]
+        WindowKind::ALL
             .into_iter()
-            .filter_map(|w| match w {
+            .filter_map(|k| match self.get(k) {
                 WindowState::Open(id) => Some(id),
                 _ => None,
             })
@@ -240,6 +266,10 @@ pub struct Deps {
     pub tray: TrayFactory,
     /// Whose platform rules to follow (tests pick one).
     pub os: Os,
+    /// Where the last idle reading is kept across restarts.
+    pub idle_tick_file: Option<std::path::PathBuf>,
+    /// Keeps sleep/lock events coming.
+    pub session_watch: Option<tt_platform::idle::SessionWatch>,
 }
 
 impl Deps {
@@ -261,6 +291,8 @@ impl Deps {
             core,
             tray: Box::new(|| Ok(Box::new(Recorder::default()))),
             os: Os::current(),
+            idle_tick_file: None,
+            session_watch: None,
         }
     }
 }
@@ -316,6 +348,14 @@ pub struct App {
     /// macOS: Dock icon state last applied; `None` before the first change.
     dock_icon: Option<bool>,
     os: Os,
+    idle: tt_core::idle::Machine,
+    idle_prompt: Option<ui::idle_prompt::Prompt>,
+    /// `None` until opened.
+    idle_source: Option<Result<idle::SharedSource, String>>,
+    /// When the tick file was last written.
+    tick_written: Option<jiff::Timestamp>,
+    idle_tick_file: Option<std::path::PathBuf>,
+    _session_watch: Option<tt_platform::idle::SessionWatch>,
 }
 
 impl App {
@@ -325,6 +365,7 @@ impl App {
                 main: WindowState::Closed,
                 settings: WindowState::Closed,
                 welcome: WindowState::Closed,
+                idle: WindowState::Closed,
             },
             lifecycle: Lifecycle::Running,
             terminate_pending: false,
@@ -361,6 +402,14 @@ impl App {
             snapshots: 0,
             dock_icon: None,
             os: deps.os,
+            idle: tt_core::idle::Machine::new(
+                deps.idle_tick_file.as_deref().and_then(idle::read_tick),
+            ),
+            idle_prompt: None,
+            idle_source: None,
+            tick_written: None,
+            idle_tick_file: deps.idle_tick_file,
+            _session_watch: deps.session_watch,
         }
     }
 
@@ -369,7 +418,10 @@ impl App {
     /// and reconcile the login item with the settings.
     pub fn boot(deps: Deps) -> (Self, Vec<Effect>) {
         let mut app = Self::new(deps);
-        let mut effects = vec![Effect::CreateTray];
+        let mut effects = vec![
+            Effect::CreateTray,
+            Effect::OpenIdleSource(app.idle_threshold()),
+        ];
         if !app.menu_bar_only() {
             effects.extend(app.show(WindowKind::Main));
         }
@@ -539,6 +591,21 @@ impl App {
                 vec![]
             }
             Message::CreateTray => self.create_tray(),
+            Message::IdleRead(at, read) => self.on_idle_read(at, read),
+            Message::IdleSource(opened) => self.on_idle_source(opened),
+            Message::Session(event, at) => self.on_session(event, at),
+            Message::IdlePrompt(msg) => self.on_idle_prompt(msg),
+            Message::IdleThreshold(minutes) => {
+                self.settings.idle.threshold_minutes = minutes;
+                self.save_settings();
+                // Wayland's source is created for a threshold.
+                vec![Effect::OpenIdleSource(self.idle_threshold())]
+            }
+            Message::IdleAction(trigger, action) => {
+                self.settings.idle.set_action(trigger, action);
+                self.save_settings();
+                vec![]
+            }
             Message::Tray(event) => self.on_tray(&event),
             Message::StartAtLoginApplied(result) => {
                 if let Err(e) = &result {
@@ -783,6 +850,7 @@ impl App {
                 self.snapshots += 1;
                 self.now = jiff::Timestamp::now();
                 self.start_form.refresh(&self.core_state);
+                let mut effects = self.idle_on_snapshot();
                 self.refresh_tray();
                 self.history
                     .refresh(&self.core_state, self.now, self.options.time_format);
@@ -799,10 +867,10 @@ impl App {
                         self.settings.onboarding_done,
                         !self.core_state.accounts.is_empty(),
                     ) {
-                        return self.show(WindowKind::Welcome);
+                        effects.extend(self.show(WindowKind::Welcome));
                     }
                 }
-                vec![]
+                effects
             }
             worker::Event::SaveFailed(error) => {
                 self.save_error = Some(error);
@@ -891,11 +959,12 @@ impl App {
 
     /// Gives the tray what changed in its status (the menu has no clock).
     fn refresh_status(&mut self) {
+        let paused = self.idle_paused();
         let TrayState::Present(tray) = &mut self.tray else {
             return;
         };
-        let status =
-            status::derive(&self.core_state, None, self.now, &self.settings).into_status(self.os);
+        let status = status::derive(&self.core_state, paused.as_ref(), self.now, &self.settings)
+            .into_status(self.os);
         let change = StatusChange::between(self.tray_status.as_ref(), &status);
         if !change.is_empty() {
             tray.set_status(&change);
@@ -1018,6 +1087,13 @@ impl App {
                 self.windows.welcome = WindowState::Closed;
                 self.welcome_flow = Flow::new();
             }
+            // Closing the prompt without an answer leaves the entry ended.
+            Some(WindowKind::Idle) => {
+                self.windows.idle = WindowState::Closed;
+                if self.idle_prompt.is_some() {
+                    return self.answer_idle(tt_core::idle::Answer::StayStopped);
+                }
+            }
             None => {}
         }
         vec![]
@@ -1043,6 +1119,12 @@ impl App {
             instance.release();
         }
         let mut effects = Vec::new();
+        // An exact last tick: a relaunch counts the time Stint was closed.
+        if self.core_state.running.is_some()
+            && let Some(file) = &self.idle_tick_file
+        {
+            effects.push(Effect::RecordTick(file.clone(), jiff::Timestamp::now()));
+        }
         for id in self.windows.open_ids() {
             effects.extend(self.close_window(id));
         }
@@ -1083,54 +1165,61 @@ impl App {
 
     /// Turns effects into iced tasks.
     pub fn perform(effects: Vec<Effect>) -> Task<Message> {
-        Task::batch(effects.into_iter().map(|effect| match effect {
-            Effect::OpenWindow(kind) => {
-                let (_, open) = window::open(window_settings(kind));
-                open.map(move |id| Message::WindowOpened(kind, id))
-            }
-            Effect::FocusWindow(id) => window::gain_focus(id),
-            Effect::CloseWindow(id) => window::close(id),
-            Effect::DetectTheme => Task::perform(
-                async {
-                    tokio::task::spawn_blocking(theme::detect)
-                        .await
-                        .unwrap_or(Theme::Light)
-                },
-                Message::OsThemeDetected,
-            ),
-            Effect::ReturnFocus => {
-                #[cfg(target_os = "macos")]
-                tt_platform::macos::restore_frontmost_app();
-                Task::none()
-            }
-            Effect::StartQuitTimer => {
-                Task::perform(tokio::time::sleep(QUIT_TIMEOUT), |()| Message::QuitTimedOut)
-            }
-            Effect::Exit => iced::exit(),
-            Effect::ReplyTerminate => {
-                // AppKit exits the process inside this call; `run` never returns.
-                tracing::info!("exiting");
-                crate::logging::flush();
-                #[cfg(target_os = "macos")]
-                tt_platform::macos::reply_to_terminate();
-                Task::none()
-            }
-            Effect::ApplyStartAtLogin(enabled) => {
-                Task::perform(apply_start_at_login(enabled), Message::StartAtLoginApplied)
-            }
-            Effect::CreateTray => Task::done(Message::CreateTray),
-            Effect::SetDockIcon { visible, activate } => {
-                #[cfg(target_os = "macos")]
-                tt_platform::macos::set_dock_icon(visible, activate);
-                #[cfg(not(target_os = "macos"))]
-                let _ = (visible, activate);
-                Task::none()
-            }
-            Effect::OpenUrl(url) => {
-                if let Err(e) = open::that_detached(&url) {
-                    tracing::warn!(%url, error = %e, "opening link failed");
+        Task::batch(effects.into_iter().map(|effect| {
+            match effect {
+                Effect::OpenWindow(kind) => {
+                    let (_, open) = window::open(window_settings(kind));
+                    open.map(move |id| Message::WindowOpened(kind, id))
                 }
-                Task::none()
+                Effect::FocusWindow(id) => window::gain_focus(id),
+                Effect::CloseWindow(id) => window::close(id),
+                Effect::DetectTheme => Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(theme::detect)
+                            .await
+                            .unwrap_or(Theme::Light)
+                    },
+                    Message::OsThemeDetected,
+                ),
+                Effect::ReturnFocus => {
+                    #[cfg(target_os = "macos")]
+                    tt_platform::macos::restore_frontmost_app();
+                    Task::none()
+                }
+                Effect::StartQuitTimer => {
+                    Task::perform(tokio::time::sleep(QUIT_TIMEOUT), |()| Message::QuitTimedOut)
+                }
+                Effect::Exit => iced::exit(),
+                Effect::ReplyTerminate => {
+                    // AppKit exits the process inside this call; `run` never returns.
+                    tracing::info!("exiting");
+                    crate::logging::flush();
+                    #[cfg(target_os = "macos")]
+                    tt_platform::macos::reply_to_terminate();
+                    Task::none()
+                }
+                Effect::ApplyStartAtLogin(enabled) => {
+                    Task::perform(apply_start_at_login(enabled), Message::StartAtLoginApplied)
+                }
+                Effect::CreateTray => Task::done(Message::CreateTray),
+                Effect::OpenIdleSource(threshold) => {
+                    Task::perform(idle::open_source(threshold), Message::IdleSource)
+                }
+                Effect::RecordTick(file, at) => Task::future(idle::record_tick(file, at)).discard(),
+                Effect::Notify { title, body } => Task::future(idle::notify(title, body)).discard(),
+                Effect::SetDockIcon { visible, activate } => {
+                    #[cfg(target_os = "macos")]
+                    tt_platform::macos::set_dock_icon(visible, activate);
+                    #[cfg(not(target_os = "macos"))]
+                    let _ = (visible, activate);
+                    Task::none()
+                }
+                Effect::OpenUrl(url) => {
+                    if let Err(e) = open::that_detached(&url) {
+                        tracing::warn!(%url, error = %e, "opening link failed");
+                    }
+                    Task::none()
+                }
             }
         }))
     }
@@ -1164,6 +1253,14 @@ impl App {
                 })
                 .map(Message::RunningTick)
             });
+        let idle_poll = self
+            .idle_poll_interval()
+            .zip(self.idle_source.as_ref().and_then(|s| s.as_ref().ok()))
+            .map(|(every, source)| {
+                Subscription::run_with((source.clone(), every), |(source, every)| {
+                    idle::polls(source.clone(), *every)
+                })
+            });
         let tick = (main_open && self.core_state.running.is_none())
             .then(|| iced::time::every(status::MINUTE).map(|_| Message::Tick));
         Subscription::batch(
@@ -1172,6 +1269,7 @@ impl App {
                 .chain(windows)
                 .chain(keys)
                 .chain(running_tick)
+                .chain(idle_poll)
                 .chain(tick),
         )
     }
@@ -1182,6 +1280,7 @@ impl App {
                 settings: &self.settings,
                 menu_bar_only_setting: self.os == Os::MacOs,
                 status_settings: self.tray_shows_title(),
+                idle_unavailable: self.idle_unavailable(),
                 tray_hint: match &self.tray {
                     TrayState::Absent(reason) => Some(tray::no_tray_hint(reason)),
                     _ => None,
@@ -1198,6 +1297,12 @@ impl App {
             Some(WindowKind::Welcome) => {
                 ui::welcome::window(&self.welcome_flow, &self.core_state.providers)
             }
+            Some(WindowKind::Idle) => match &self.idle_prompt {
+                Some(prompt) => {
+                    ui::idle_prompt::window(prompt, &self.core_state, self.options.time_format)
+                }
+                None => iced::widget::space().into(),
+            },
             Some(WindowKind::Main) | None => ui::main_window(&ui::MainView {
                 core: &self.core_state,
                 show_about: self.show_about,
@@ -1222,6 +1327,7 @@ impl App {
         match self.windows.kind_of(window) {
             Some(WindowKind::Settings) => format!("Settings — {}", ui::APP_NAME),
             Some(WindowKind::Welcome) => format!("Welcome — {}", ui::APP_NAME),
+            Some(WindowKind::Idle) => format!("Away — {}", ui::APP_NAME),
             _ => ui::APP_NAME.to_owned(),
         }
     }
@@ -1232,6 +1338,7 @@ fn window_settings(kind: WindowKind) -> window::Settings {
         WindowKind::Main => (Size::new(520.0, 560.0), Size::new(400.0, 420.0)),
         WindowKind::Settings => (Size::new(560.0, 600.0), Size::new(420.0, 360.0)),
         WindowKind::Welcome => (Size::new(520.0, 480.0), Size::new(400.0, 320.0)),
+        WindowKind::Idle => (Size::new(520.0, 300.0), Size::new(420.0, 200.0)),
     };
     window::Settings {
         size,
@@ -1274,5 +1381,6 @@ pub fn is_quit_shortcut(
             .is_some_and(|c| c.eq_ignore_ascii_case(&'q'))
 }
 
+mod idle;
 #[cfg(test)]
 mod tests;

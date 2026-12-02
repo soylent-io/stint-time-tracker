@@ -31,7 +31,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 19 | ⬜ | [add-toggl-provider](../changes/add-toggl-provider/proposal.md) | Toggl Track (API on all plans, free plan 5 users): token auth, workspace, catalog, time entries, request budget | 4 |  |
 | 9 | ✅ | [add-menu-bar](../changes/archive/2026-12-01-add-menu-bar/proposal.md) | Tray / menu bar icon and menu; menu-bar-only mode on macOS; Linux SNI | 6 | ↗ |
 | 10 | ✅ | [add-tray-status](../changes/archive/2026-12-01-add-tray-status/proposal.md) | Running/idle state and elapsed time in the menu bar | 9 | ↗ |
-| 11 | ⬜ | [add-idle-detection](../changes/add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
+| 11 | ✅ | [add-idle-detection](../changes/archive/2026-12-02-add-idle-detection/proposal.md) | Inactivity/sleep/lock detection; per-trigger ask, notify, pause, stop or none | 6, 10 | ↗ |
 | 12 | ⬜ | [add-breaks](../changes/add-breaks/proposal.md) | Jibble breaks: take/end break, break types, history, idle time as break | 8, 10, 11 |  |
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
 | 14 | ⬜ | [add-clockify-provider](../changes/add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 4 |  |
