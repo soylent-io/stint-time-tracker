@@ -15,6 +15,22 @@ fn deps(dir: &tempfile::TempDir) -> Deps {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn every_window_uses_the_desktop_entry_id() {
+    for kind in [
+        WindowKind::Main,
+        WindowKind::Settings,
+        WindowKind::Welcome,
+        WindowKind::Idle,
+    ] {
+        assert_eq!(
+            window_settings(kind).platform_specific.application_id,
+            tt_core::dirs::APP_ID
+        );
+    }
+}
+
 fn app() -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     (App::new(deps(&dir)), dir)
