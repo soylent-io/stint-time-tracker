@@ -65,8 +65,7 @@ async fn break_spike() {
         return;
     }
     let hosts = Hosts::for_env(&env);
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = reqwest::Client::new();
+    let http = tt_core::http::client();
     let token: Value = http
         .post(hosts.token_url())
         .form(&[
