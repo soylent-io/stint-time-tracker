@@ -1,8 +1,15 @@
 name: Contract tests
 
-# Live provider APIs with repository secrets; manual runs only.
+# Live provider APIs with repository secrets; manual runs only. A provider
+# whose secrets are missing skips its test with a message.
 on:
   workflow_dispatch:
+    inputs:
+      provider:
+        description: Provider to test
+        type: choice
+        default: all
+        options: [all, jibble, clockify, kimai, solidtime, toggl]
 
 permissions:
   contents: read
@@ -12,14 +19,77 @@ env:
 
 jobs:
   jibble:
+    if: inputs.provider == 'all' || inputs.provider == 'jibble'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain
         run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Jibble read-only contract test
         run: cargo test -p tt-provider-jibble --test contract -- --ignored --nocapture
         env:
           JIBBLE_CLIENT_ID: ${{ secrets.JIBBLE_CLIENT_ID }}
           JIBBLE_CLIENT_SECRET: ${{ secrets.JIBBLE_CLIENT_SECRET }}
           JIBBLE_ENV: ${{ secrets.JIBBLE_ENV }}
+
+  clockify:
+    if: inputs.provider == 'all' || inputs.provider == 'clockify'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Writes one entry dated 2001 and deletes it; about 22 of 30 requests/hour.
+      - name: Clockify contract tests
+        run: cargo test -p tt-provider-clockify --test contract -- --ignored --nocapture --test-threads=1
+        env:
+          CLOCKIFY_API_KEY: ${{ secrets.CLOCKIFY_API_KEY }}
+          CLOCKIFY_WORKSPACE_ID: ${{ secrets.CLOCKIFY_WORKSPACE_ID }}
+
+  kimai:
+    if: inputs.provider == 'all' || inputs.provider == 'kimai'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Writes one entry dated 2001 and deletes it.
+      - name: Kimai contract test
+        run: cargo test -p tt-provider-kimai --test contract -- --ignored --nocapture
+        env:
+          KIMAI_URL: ${{ secrets.KIMAI_URL }}
+          KIMAI_API_TOKEN: ${{ secrets.KIMAI_API_TOKEN }}
+
+  solidtime:
+    if: inputs.provider == 'all' || inputs.provider == 'solidtime'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Writes one entry dated 2001 per token and deletes it.
+      - name: solidtime contract tests
+        run: cargo test -p tt-provider-solidtime --test contract -- --ignored --nocapture --test-threads=1
+        env:
+          SOLIDTIME_URL: ${{ secrets.SOLIDTIME_URL }}
+          SOLIDTIME_API_TOKEN: ${{ secrets.SOLIDTIME_API_TOKEN }}
+          SOLIDTIME_EMPLOYEE_API_TOKEN: ${{ secrets.SOLIDTIME_EMPLOYEE_API_TOKEN }}
+
+  toggl:
+    if: inputs.provider == 'all' || inputs.provider == 'toggl'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The round trip (one entry dated 2001) runs only with TOGGL_WORKSPACE_ID.
+      - name: Toggl contract tests
+        run: cargo test -p tt-provider-toggl --test contract -- --ignored --nocapture --test-threads=1
+        env:
+          TOGGL_API_TOKEN: ${{ secrets.TOGGL_API_TOKEN }}
+          TOGGL_WORKSPACE_ID: ${{ secrets.TOGGL_WORKSPACE_ID }}

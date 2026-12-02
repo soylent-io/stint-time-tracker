@@ -4,9 +4,9 @@
 //! `cargo test -p tt-provider-solidtime --test contract -- --ignored --nocapture --test-threads=1`
 //!
 //! Needs `SOLIDTIME_URL` and `SOLIDTIME_API_TOKEN`; `SOLIDTIME_EMPLOYEE_API_TOKEN`
-//! (optional) checks an Employee token too. Writes (start, stop, edit, delete
-//! of one entry dated 2001) only against `localhost`. Prints counts only,
-//! never data or secrets.
+//! (optional) checks an Employee token too. Writes one entry dated 2001
+//! (start, stop, edit, delete) on any server. Prints counts only, never data
+//! or secrets.
 
 use jiff::{SignedDuration, Timestamp};
 use tt_core::model::{AccountId, ORGANIZATION_KEY, SyncMode, SyncTarget, TimeEntry};
@@ -112,20 +112,10 @@ async fn round_trip(p: &Solidtime, catalog: &tt_core::model::Catalog) {
     println!("round trip: ok");
 }
 
-fn is_local(url: &str) -> bool {
-    tt_provider_solidtime::client::api_base(url)
-        .and_then(|u| u.host_str().map(str::to_owned))
-        .is_some_and(|h| h == "localhost" || h == "127.0.0.1")
-}
-
 async fn run(url: &str, token: &str) {
     let p = connect(url, token).await;
     let catalog = read_only(&p).await;
-    if is_local(url) {
-        round_trip(&p, &catalog).await;
-    } else {
-        println!("round trip: skipped (not localhost)");
-    }
+    round_trip(&p, &catalog).await;
 }
 
 #[tokio::test]
