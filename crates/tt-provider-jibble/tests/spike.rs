@@ -86,8 +86,7 @@ async fn spike() {
         tracking.as_str(),
         attendance.as_str(),
     );
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = reqwest::Client::new();
+    let http = tt_core::http::client();
 
     // 1. Token.
     let resp = http
@@ -552,8 +551,7 @@ async fn spike_details() {
         hosts.tracking.clone(),
         hosts.attendance.clone(),
     );
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = reqwest::Client::new();
+    let http = tt_core::http::client();
     let token: Value = http
         .post(hosts.token_url())
         .form(&[
@@ -925,8 +923,7 @@ async fn spike_errors() {
     }
     let hosts = Hosts::for_env(&env);
     let tr = hosts.tracking.clone();
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = reqwest::Client::new();
+    let http = tt_core::http::client();
     let token: Value = http
         .post(hosts.token_url())
         .form(&[

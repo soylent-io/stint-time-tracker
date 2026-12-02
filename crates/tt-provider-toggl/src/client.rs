@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use reqwest::header::HeaderMap;
@@ -11,6 +10,7 @@ use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tt_core::clock::SharedClock;
+use tt_core::http;
 use tt_core::provider::{ProviderError, Result};
 
 pub use crate::budget::Priority;
@@ -18,8 +18,6 @@ use crate::budget::{Budget, WINDOW};
 
 /// Toggl 2.0 API.
 pub const API_BASE: &str = "https://focus.toggl.com/api/";
-/// Request timeout; a timeout counts as a network failure.
-const TIMEOUT: Duration = Duration::from_secs(30);
 /// Wait after a 429 without `Retry-After` (Toggl: back off for a few minutes).
 const RATE_LIMITED_WAIT: SignedDuration = SignedDuration::from_mins(2);
 /// A response this recent proves Toggl is reachable without a ping request.
@@ -27,23 +25,15 @@ const FRESH: SignedDuration = SignedDuration::from_mins(1);
 const QUOTA_REMAINING: &str = "x-toggl-quota-remaining";
 const QUOTA_RESETS_IN: &str = "x-toggl-quota-resets-in";
 
-/// No HTTP response: DNS, connect, TLS, timeout.
 fn network(e: &reqwest::Error) -> ProviderError {
-    let what = if e.is_timeout() {
-        "timed out"
-    } else if e.is_connect() {
-        "could not connect"
-    } else {
-        "request failed"
-    };
-    ProviderError::Network(format!("Toggl {what}"))
+    http::network_error("Toggl", e)
 }
 
 /// Syncing waits `wait` for the quota; changes stay queued (retryable).
-pub fn delayed(status: u16, wait: SignedDuration) -> ProviderError {
+pub fn delayed(wait: SignedDuration) -> ProviderError {
     let mins = (wait.as_secs().max(1) + 59) / 60;
-    ProviderError::Service {
-        status,
+    ProviderError::RateLimited {
+        retry_after: Some(wait),
         message: format!(
             "Syncing delayed: Toggl's hourly API request limit is reached; Stint tries again in about {mins} min"
         ),
@@ -112,10 +102,7 @@ fn quota_wait(status: StatusCode, headers: &HeaderMap, body: &str) -> Option<Sig
 /// Parses an answer; an empty body (204) reads as `null`.
 fn parse<T: DeserializeOwned>(status: StatusCode, text: &str) -> Result<T> {
     let text = if text.trim().is_empty() { "null" } else { text };
-    serde_json::from_str(text).map_err(|e| ProviderError::Service {
-        status: status.as_u16(),
-        message: format!("unexpected response from Toggl: {e}"),
-    })
+    http::parse_json(status, text, "unexpected response from Toggl")
 }
 
 /// What one key has spent, shared by every client for it (setup checks
@@ -150,20 +137,13 @@ pub struct Client {
 
 impl Client {
     pub fn new(base: &str, token: impl Into<String>, clock: SharedClock) -> Self {
-        // Process-wide rustls provider (ring); a second install is a no-op error.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .user_agent(concat!("stint/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("HTTP client");
         let mut base = Url::parse(base).expect("Toggl API base URL");
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
         let token = token.into();
         Self {
-            http,
+            http: http::client(),
             usage: usage(&base, &token),
             base,
             token,
@@ -204,7 +184,7 @@ impl Client {
             .unwrap()
             .budget
             .take(now, priority)
-            .map_err(|until| delayed(429, until - now))?;
+            .map_err(|until| delayed(until - now))?;
         let mut url = self
             .base
             .join(path)
@@ -254,7 +234,7 @@ impl Client {
                 wait_secs = wait.as_secs(),
                 "Toggl request limit reached"
             );
-            return Err(delayed(status.as_u16(), wait));
+            return Err(delayed(wait));
         }
         Err(failure(op, status, &text))
     }
@@ -334,12 +314,17 @@ mod tests {
 
     #[test]
     fn delayed_is_retryable_and_rounds_up_to_minutes() {
-        let e = delayed(402, SignedDuration::from_secs(61));
+        let e = delayed(SignedDuration::from_secs(61));
         assert_eq!(e.class(), tt_core::provider::ErrorClass::Retryable);
+        assert_eq!(
+            e.rate_limit_wait(),
+            Some(SignedDuration::from_secs(61)),
+            "sync waits as long as Toggl asked"
+        );
         assert!(e.message().starts_with("Syncing delayed"), "{e}");
         assert!(e.message().ends_with("about 2 min"), "{e}");
         assert!(
-            delayed(429, SignedDuration::ZERO)
+            delayed(SignedDuration::ZERO)
                 .message()
                 .ends_with("about 1 min")
         );

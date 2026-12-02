@@ -3,8 +3,6 @@
 //! setting its `duration`. The remote key is the time entry id.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
@@ -17,7 +15,7 @@ use tt_core::model::{
 };
 use tt_core::provider::{
     Capabilities, CredentialField, Credentials, DateRange, Provider, ProviderError, RemoteEntry,
-    Result, SetupInfo, same_entry,
+    Result, SetupInfo, same_entry, whole_seconds, wire_time,
 };
 
 use crate::client::{API_BASE, Client, Priority};
@@ -41,16 +39,6 @@ const PER_PAGE: usize = 100;
 /// Entries that started this long before a range are fetched too, so ones
 /// overlapping its start are found.
 const LOOKBACK: SignedDuration = SignedDuration::from_hours(24);
-
-/// Time entry times: whole seconds, UTC.
-fn wire_time(t: Timestamp) -> String {
-    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-/// `t` as Toggl stores it (whole seconds).
-fn whole_seconds(t: Timestamp) -> Timestamp {
-    Timestamp::from_second(t.as_second()).unwrap_or(t)
-}
 
 /// Credentials from the setup field.
 pub fn credentials(token: &str) -> Credentials {
@@ -100,36 +88,11 @@ fn is_gone(e: &ProviderError) -> bool {
     matches!(e, ProviderError::Rejected { status: 404, .. })
 }
 
-/// The answer may have been lost: a retry must check before writing again.
-fn outcome_unknown(e: &ProviderError) -> bool {
-    matches!(
-        e,
-        ProviderError::Network(_)
-            | ProviderError::Service {
-                status: 500..=599,
-                ..
-            }
-    )
-}
-
-fn without_remote(target: &SyncTarget) -> SyncTarget {
-    SyncTarget {
-        remote: None,
-        ..target.clone()
-    }
-}
-
 pub struct Toggl {
     client: Client,
     /// Organization and workspace ids picked at setup (stored as `org:ws`),
     /// else why there are none.
     workspace: std::result::Result<(u64, u64), &'static str>,
-    /// The workspace may have project tasks: unknown counts as yes, so
-    /// entries with a task stay editable until [`Provider::catalog`] knows
-    /// better.
-    tasks: AtomicBool,
-    /// Request keys of writes whose answer was lost.
-    uncertain: Mutex<HashSet<String>>,
 }
 
 impl Toggl {
@@ -152,8 +115,6 @@ impl Toggl {
                 Some(c) => parse_choice(&c)
                     .ok_or("the chosen Toggl workspace is not valid; enter the credentials again"),
             },
-            tasks: AtomicBool::new(true),
-            uncertain: Mutex::default(),
         }
     }
 
@@ -175,27 +136,6 @@ impl Toggl {
 
     fn entry_path(&self, remote: &RemoteRef) -> Result<String> {
         self.ws_path(&format!("time-entries/{}", remote.key))
-    }
-
-    /// Whether an earlier attempt of this write lost its answer.
-    fn was_uncertain(&self, target: &SyncTarget) -> bool {
-        !target.request_key.is_empty()
-            && self.uncertain.lock().unwrap().contains(&target.request_key)
-    }
-
-    fn record(&self, target: &SyncTarget, result: &Result<RemoteRef>) {
-        if target.request_key.is_empty() {
-            return;
-        }
-        let mut uncertain = self.uncertain.lock().unwrap();
-        match result {
-            Err(e) if outcome_unknown(e) => {
-                uncertain.insert(target.request_key.clone());
-            }
-            _ => {
-                uncertain.remove(&target.request_key);
-            }
-        }
     }
 
     /// Project and task ids as Toggl numbers; a task only with a project.
@@ -303,16 +243,6 @@ impl Toggl {
             .map(|r| r.remote))
     }
 
-    /// Creates the entry, checking first when an earlier attempt's answer was lost.
-    async fn create_once(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
-        if self.was_uncertain(target)
-            && let Some(found) = self.existing(entry, target).await?
-        {
-            return Ok(found);
-        }
-        self.post(entry, target).await
-    }
-
     /// Changes the entry's fields in `body`; one deleted in Toggl meanwhile
     /// is created again (local data wins).
     async fn patch(
@@ -335,7 +265,7 @@ impl Toggl {
             )
             .await
         {
-            Err(e) if is_gone(&e) => self.create(entry, &without_remote(target)).await,
+            Err(e) if is_gone(&e) => self.create(entry, &target.without_remote()).await,
             sent => sent.map(|_| remote),
         }
     }
@@ -371,7 +301,8 @@ impl Provider for Toggl {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             sync_modes: vec![SyncMode::Timer],
-            activities: self.tasks.load(Ordering::Relaxed),
+            // Shown only when the cached catalog has project tasks.
+            activities: true,
             // Not confirmed that Toggl restarts a stopped entry.
             reopen: false,
             breaks: false,
@@ -546,8 +477,6 @@ impl Provider for Toggl {
                 })
             })
             .collect();
-        // Any project task, also a closed one: entries keep their task editable.
-        self.tasks.store(!activities.is_empty(), Ordering::Relaxed);
         Ok(Catalog {
             clients: clients
                 .into_iter()
@@ -591,9 +520,13 @@ impl Provider for Toggl {
     }
 
     async fn create(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
-        let result = self.create_once(entry, target).await;
-        self.record(target, &result);
-        result
+        // An earlier attempt may have created it without the answer arriving.
+        if target.outcome_unknown
+            && let Some(found) = self.existing(entry, target).await?
+        {
+            return Ok(found);
+        }
+        self.post(entry, target).await
     }
 
     async fn update(

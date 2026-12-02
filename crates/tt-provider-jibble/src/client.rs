@@ -6,14 +6,13 @@ use std::time::{Duration, Instant};
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tt_core::http;
 use tt_core::provider::{ProviderError, Result};
 
 use crate::hosts::Hosts;
 use crate::odata::{PAGE, Query};
 use crate::wire::{Page, Token};
 
-/// Request timeout; a timeout counts as a network failure.
-const TIMEOUT: Duration = Duration::from_secs(30);
 /// A token is renewed this long before it expires (Jibble: after 1 hour).
 const RENEW_BEFORE: Duration = Duration::from_secs(60);
 
@@ -39,16 +38,8 @@ pub struct Client {
     person_id: std::sync::Mutex<Option<String>>,
 }
 
-/// No HTTP response: DNS, connect, TLS, timeout.
 fn network(e: &reqwest::Error) -> ProviderError {
-    let what = if e.is_timeout() {
-        "timed out"
-    } else if e.is_connect() {
-        "could not connect"
-    } else {
-        "request failed"
-    };
-    ProviderError::Network(format!("Jibble {what}"))
+    http::network_error("Jibble", e)
 }
 
 /// The error for a non-2xx response. Jibble answers 400 for everything;
@@ -92,23 +83,13 @@ async fn read(resp: reqwest::Response) -> Result<(StatusCode, String)> {
 }
 
 fn parse<T: DeserializeOwned>(status: StatusCode, text: &str) -> Result<T> {
-    serde_json::from_str(text).map_err(|e| ProviderError::Service {
-        status: status.as_u16(),
-        message: format!("unexpected response: {e}"),
-    })
+    http::parse_json(status, text, "unexpected response")
 }
 
 impl Client {
     pub fn new(hosts: Hosts, id: impl Into<String>, secret: impl Into<String>) -> Self {
-        // Process-wide rustls provider (ring); a second install is a no-op error.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .user_agent(concat!("stint/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("HTTP client");
         Self {
-            http,
+            http: http::client(),
             hosts,
             id: id.into(),
             secret: secret.into(),

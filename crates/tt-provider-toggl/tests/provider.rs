@@ -417,12 +417,13 @@ async fn catalog_has_clients_projects_and_project_tasks() {
 }
 
 #[tokio::test]
-async fn workspace_without_project_tasks_hides_activities() {
+async fn only_project_tasks_are_activities() {
     let (server, p) = setup().await;
     mount_catalog(&server, "tasks_none.json").await;
     let catalog = p.catalog().await.unwrap();
     assert_eq!(catalog.activities, []);
-    assert!(!p.capabilities().activities);
+    // The activity field follows the cached catalog.
+    assert!(p.capabilities().activities);
 
     // Only tasks without a project: still none.
     server.reset().await;
@@ -437,7 +438,6 @@ async fn workspace_without_project_tasks_hides_activities() {
     )
     .await;
     assert_eq!(p.catalog().await.unwrap().activities, []);
-    assert!(!p.capabilities().activities);
 
     // Only archived project tasks: shown, so entries keep their task editable.
     server.reset().await;
@@ -458,7 +458,6 @@ async fn workspace_without_project_tasks_hides_activities() {
     )
     .await;
     assert_eq!(p.catalog().await.unwrap().activities.len(), 1);
-    assert!(p.capabilities().activities);
 }
 
 #[tokio::test]
@@ -609,10 +608,15 @@ async fn start_retry_after_a_lost_answer_adopts_the_running_entry() {
     )
     .await;
     let e = entry(at(1, 8, 0), None);
-    assert_eq!(
-        p.start(&e, &target(None)).await.unwrap_err().class(),
-        ErrorClass::Retryable
-    );
+    let err = p.start(&e, &target(None)).await.unwrap_err();
+    assert_eq!(err.class(), ErrorClass::Retryable);
+    assert!(err.outcome_unknown());
+    // The engine retries with the lost answer flagged.
+    let retry = || {
+        let mut t = target(None);
+        t.outcome_unknown = true;
+        t
+    };
     // The first attempt did start it.
     mock(
         &server,
@@ -621,7 +625,7 @@ async fn start_retry_after_a_lost_answer_adopts_the_running_entry() {
         respond(200, "entry_running.json"),
     )
     .await;
-    assert_eq!(p.start(&e, &target(None)).await.unwrap().key, RUNNING);
+    assert_eq!(p.start(&e, &retry()).await.unwrap().key, RUNNING);
     assert_eq!(
         requests(&server, "POST", &ws("tracking/start")).await.len(),
         1
@@ -629,7 +633,6 @@ async fn start_retry_after_a_lost_answer_adopts_the_running_entry() {
 
     // Nothing running (204): start it again.
     let other = entry(at(1, 9, 0), None);
-    p.start(&other, &target(None)).await.unwrap_err();
     server.reset().await;
     mock(
         &server,
@@ -647,7 +650,7 @@ async fn start_retry_after_a_lost_answer_adopts_the_running_entry() {
         ResponseTemplate::new(200).set_body_json(created),
     )
     .await;
-    assert_eq!(p.start(&other, &target(None)).await.unwrap().key, "809");
+    assert_eq!(p.start(&other, &retry()).await.unwrap().key, "809");
 }
 
 #[tokio::test]
@@ -789,7 +792,12 @@ async fn create_retry_after_a_lost_answer_finds_the_entry() {
     let task_path = ws(&format!("tasks/{DESIGN}/time-entries"));
     mock(&server, "POST", &task_path, ResponseTemplate::new(504)).await;
     let e = entry(at(1, 8, 0), Some(at(1, 9, 30)));
-    p.create(&e, &target(None)).await.unwrap_err();
+    assert!(
+        p.create(&e, &target(None))
+            .await
+            .unwrap_err()
+            .outcome_unknown()
+    );
     mock(
         &server,
         "GET",
@@ -797,7 +805,9 @@ async fn create_retry_after_a_lost_answer_finds_the_entry() {
         respond(200, "time_entries.json"),
     )
     .await;
-    assert_eq!(p.create(&e, &target(None)).await.unwrap().key, STOPPED);
+    let mut retry = target(None);
+    retry.outcome_unknown = true;
+    assert_eq!(p.create(&e, &retry).await.unwrap().key, STOPPED);
     assert_eq!(
         requests(&server, "GET", &ws("time-entries")).await[0].1,
         "date_from=2026-12-01T08%3A00%3A00Z&date_to=2026-12-01T08%3A00%3A01Z&include_taskless=true&per_page=100&page=1"

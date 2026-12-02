@@ -9,18 +9,17 @@ license.workspace = true
 description = "Toggl provider for Stint (Toggl 2.0 API)"
 
 [dependencies]
-tt-core.workspace = true
+tt-core = { workspace = true, features = ["http"] }
 async-trait.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-tt-core = { workspace = true, features = ["test-support"] }
+tt-core = { workspace = true, features = ["http", "test-support"] }
 tokio = { workspace = true, features = ["test-util", "rt-multi-thread"] }
 wiremock.workspace = true
 
