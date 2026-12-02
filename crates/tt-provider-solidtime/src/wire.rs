@@ -69,6 +69,9 @@ pub struct WireProject {
     pub is_archived: bool,
     #[serde(default)]
     pub is_billable: bool,
+    /// `#RRGGBB`; absent or null without a color.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

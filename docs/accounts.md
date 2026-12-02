@@ -8,8 +8,9 @@ also recorded there. Without an account, Stint runs in **local-only** mode.
 
 On the first launch with no account, a welcome dialog offers:
 
-- **Provider** — a drop-down of the available providers, sorted by name (see below).
-- **Continue without an account** — use local-only mode.
+- **Account** — a drop-down with **Local** (use local-only mode) and **Add
+  new…**, which shows the **Provider** drop-down of the available providers,
+  sorted by name (see below).
 
 The dialog appears only once: choosing either option, or closing the dialog,
 counts as an answer. Everything it offers stays available under
@@ -18,7 +19,7 @@ counts as an answer. Everything it offers stays available under
 ## Connecting a provider
 
 The same steps run in the welcome dialog and in the dialog that **Settings →
-Accounts → Add account** opens (**Cancel** closes it):
+Accounts → Account → Add new…** opens (**Cancel** closes it):
 
 1. **Choose the provider** in the **Provider** drop-down (e.g. "Jibble").
 2. **Create credentials.** The dialog lists the provider's steps and a link to
@@ -42,15 +43,18 @@ account cannot be added and Stint names the missing service.
 
 ## Settings → Accounts
 
-- **Local only** — make local-only mode current. While it is current you can
-  add your own clients, projects and activities.
-- One row per account with its person and organization:
-  - **Make current** — sync with this account from now on. Refused while an
-    entry runs: stop it first.
+- **Account** — a drop-down with **Local**, your accounts (provider, person
+  and organization; ⚠ when one needs attention) and **Add new…**. Choosing an
+  account makes it current: Stint syncs with it from now on. Refused while an
+  entry runs: stop it first. **Add new…** connects another account, which
+  becomes current.
+- With **Local** selected you can add your own clients, projects and
+  activities.
+- With an account selected:
   - **Default sync mode** — when the provider offers several.
   - **Refresh catalog** — reload clients, projects and activities now (also
-    done at startup and every hour; archived items are not offered).
-  - **Sync entries…** — ask the catch-up question again (see below).
+    done when the account becomes current, with **Refresh** in the main
+    window and every hour; archived items are not offered).
   - **Remove** — asks first and says how many unsynced changes would be lost.
     Removing deletes the account's secret, cached catalog, sync status and
     queued changes. Your entries stay on this computer.
@@ -83,8 +87,9 @@ once:
 > Sync 40 entries to Jibble?
 
 - **Sync** sends them: new entries oldest first, then updates and deletes.
-- **Not now** sends nothing; the question returns on the next switch or from
-  **Settings → Accounts → Sync entries…**.
+- **Not now** sends nothing; the footer of the main window then shows
+  "40 entries not in Jibble" until they are sent. Click it to get the question
+  again; it also returns on the next switch.
 - **Details** shows how many are new, updated and deleted, and lists new entries
   whose client, project or activity name the provider does not have (matched by
   name, ignoring case). They are sent without those fields unless you untick

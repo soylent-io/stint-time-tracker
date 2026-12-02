@@ -6,7 +6,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tt_core::model::{
-    AccountId, EntryKind, ORGANIZATION_KEY, RemoteRef, SyncMode, SyncTarget, TimeEntry,
+    AccountId, EntryKind, ORGANIZATION_KEY, RemoteRef, Rgb, SyncMode, SyncTarget, TimeEntry,
 };
 use tt_core::provider::{DateRange, Provider, ProviderError, RequiredField};
 use tt_provider_clockify::client::{INVALID_KEY, RATE_LIMITED};
@@ -295,6 +295,11 @@ async fn catalog_maps_tasks_to_project_activities() {
         Some("44a687e29ae1f428e7ebe305")
     );
     assert_eq!(c.project_by_name("Internal").unwrap().client_id, None);
+    assert_eq!(website.color, Rgb::parse("#8BC34A"));
+    assert!(
+        c.clients.iter().all(|c| c.color.is_none()),
+        "no client colors"
+    );
     let acts: Vec<(&str, Option<&str>, bool)> = c
         .activities
         .iter()
@@ -333,6 +338,9 @@ async fn hydrated_tasks_without_project_id_belong_to_their_project() {
             t.as_object_mut().unwrap().remove("projectId");
         }
     }
+    // Unreadable and missing colors: no color, the catalog still loads.
+    projects[0]["color"] = "green".into();
+    projects[1].as_object_mut().unwrap().remove("color");
     mock(
         &server,
         "GET",
@@ -343,6 +351,8 @@ async fn hydrated_tasks_without_project_id_belong_to_their_project() {
     let c = p.catalog().await.unwrap();
     let design = c.activities.iter().find(|a| a.id == DESIGN).unwrap();
     assert_eq!(design.project_id.as_deref(), Some(WEBSITE));
+    assert_eq!(c.project(WEBSITE).unwrap().color, None);
+    assert_eq!(c.project_by_name("Internal").unwrap().color, None);
 }
 
 #[tokio::test]

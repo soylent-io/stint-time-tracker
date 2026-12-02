@@ -117,6 +117,13 @@ The main window SHALL show the current account's connection status in a status b
 - **WHEN** no account is current (local-only mode)
 - **THEN** the status shows "Local only" and never "Offline"
 
+### Requirement: Entries waiting for catch-up
+While entries wait for a dismissed catch-up question (see `provider-accounts`), the status bar SHALL show "N entries not in <provider>"; clicking it SHALL ask the catch-up question again.
+
+#### Scenario: Entries waiting for catch-up
+- **WHEN** the user answered Not now to "Sync 3 entries to Clockify?"
+- **THEN** the status bar shows "3 entries not in Clockify", and clicking it asks the question again
+
 ### Requirement: Offline and recovery detection
 The app SHALL mark the account Offline when provider requests fail at the network level (DNS, connect, TLS, timeout) twice in a row, or once followed by a failed connectivity check. While Offline, it SHALL check connectivity at least every 30 seconds and immediately after a network change, wake or unlock, and SHALL return to Online on the first successful response.
 

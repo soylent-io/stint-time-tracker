@@ -1,6 +1,6 @@
 //! Catalog helpers: matching entry names to a provider's catalog ids.
 
-use crate::model::{AccountId, Catalog, Project, SyncMode, SyncState, SyncTarget, TimeEntry};
+use crate::model::{AccountId, Catalog, Project, Rgb, SyncMode, SyncState, SyncTarget, TimeEntry};
 use crate::provider::{Capabilities, RequiredField};
 
 /// Catalog ids for an entry's names, plus the names with no match.
@@ -120,6 +120,39 @@ pub fn retarget(entry: &mut TimeEntry, account: AccountId, catalog: &Catalog) ->
     true
 }
 
+/// The color to show an entry's names on: its project's, else that
+/// project's client's, else its client's. Ids come from the entry's target at
+/// `current`, else from its names, matched like [`match_entry`].
+pub fn entry_color(
+    catalog: &Catalog,
+    entry: &TimeEntry,
+    current: Option<AccountId>,
+) -> Option<Rgb> {
+    let ids = current
+        .and_then(|a| entry.target(a))
+        .filter(|t| t.project_id.is_some() || t.client_id.is_some());
+    // Names are matched as sync matches them.
+    let matched;
+    let (client_id, project_id) = if let Some(t) = ids {
+        (t.client_id.as_deref(), t.project_id.as_deref())
+    } else {
+        matched = match_entry(catalog, entry);
+        (matched.client_id.as_deref(), matched.project_id.as_deref())
+    };
+    let client = client_id.and_then(|id| catalog.client(id));
+    let project = project_id.and_then(|id| catalog.project(id));
+    project
+        .and_then(|p| {
+            p.color.or_else(|| {
+                p.client_id
+                    .as_deref()
+                    .and_then(|id| catalog.client(id))
+                    .and_then(|c| c.color)
+            })
+        })
+        .or_else(|| client.and_then(|c| c.color))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,16 +165,19 @@ mod tests {
                     id: "c-acme".into(),
                     name: "Acme".into(),
                     archived: false,
+                    color: None,
                 },
                 Client {
                     id: "c-acme-old".into(),
                     name: "ACME".into(),
                     archived: true,
+                    color: None,
                 },
                 Client {
                     id: "c-globex".into(),
                     name: "Globex".into(),
                     archived: false,
+                    color: None,
                 },
             ],
             projects: vec![
@@ -150,18 +186,21 @@ mod tests {
                     name: "Website".into(),
                     client_id: Some("c-globex".into()),
                     archived: false,
+                    color: None,
                 },
                 Project {
                     id: "p-web-a".into(),
                     name: "Website".into(),
                     client_id: Some("c-acme".into()),
                     archived: false,
+                    color: None,
                 },
                 Project {
                     id: "p-int".into(),
                     name: "Internal".into(),
                     client_id: None,
                     archived: false,
+                    color: None,
                 },
             ],
             activities: vec![
@@ -303,5 +342,37 @@ mod tests {
             ..Capabilities::default()
         };
         assert!(!effective_capabilities(unsupported, &with).activities);
+    }
+
+    #[test]
+    fn entry_color_falls_back_from_project_to_client() {
+        let green = Rgb::parse("#2da608");
+        let red = Rgb::parse("#EF5350");
+        let mut cat = catalog();
+        let mut e = TimeEntry::started(jiff::Timestamp::UNIX_EPOCH);
+        e.project = Some("Website".into());
+        e.client = Some("Acme".into());
+        assert_eq!(entry_color(&cat, &e, None), None, "no colors");
+
+        cat.clients[0].color = red; // Acme
+        assert_eq!(entry_color(&cat, &e, None), red, "project's client");
+        cat.projects[1].color = green; // Website of Acme
+        assert_eq!(entry_color(&cat, &e, None), green, "project");
+
+        // The target's ids win over the names: Website of Globex has no
+        // color, nor has Globex; the entry's own client Acme has.
+        let account = AccountId::new();
+        let mut t = SyncTarget::new(account, SyncMode::Timer);
+        t.project_id = Some("p-web-g".into());
+        t.client_id = Some("c-globex".into());
+        e.targets.push(t);
+        assert_eq!(entry_color(&cat, &e, Some(account)), None);
+        cat.clients[2].color = green;
+        assert_eq!(entry_color(&cat, &e, Some(account)), green);
+
+        // Client only.
+        let mut c = TimeEntry::started(jiff::Timestamp::UNIX_EPOCH);
+        c.client = Some("acme".into());
+        assert_eq!(entry_color(&cat, &c, Some(account)), red);
     }
 }

@@ -449,6 +449,7 @@ mod tests {
             name: name.into(),
             client_id: None,
             archived: false,
+            color: None,
         };
         AppState {
             catalog: Arc::new(Catalog {

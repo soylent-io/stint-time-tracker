@@ -425,6 +425,7 @@ impl Provider for Jibble {
                     archived: is_archived(c.status.as_deref()),
                     id: c.id,
                     name: c.name,
+                    color: None,
                 })
                 .collect(),
             projects: projects
@@ -434,6 +435,7 @@ impl Provider for Jibble {
                     client_id: p.client.map(|c| c.id).or(p.client_id),
                     id: p.id,
                     name: p.name,
+                    color: None,
                 })
                 .collect(),
             activities: activities

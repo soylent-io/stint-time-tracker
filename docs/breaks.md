@@ -13,7 +13,7 @@ Breaks made in the provider's own apps (e.g. the Jibble mobile app) always show 
 
 ## Taking and ending a break
 
-- **Take a break**: next to Stop in the main window's running entry, and after Stop in the tray menu. With several break types it lists them with their planned duration ("Lunch — 30 min"). It is disabled while nothing runs. The running entry ends and a break of the chosen type starts at the same moment.
+- **Take a break**: under Stop at… in the main window's top row, and after Stop in the tray menu. With several break types it lists them with their planned duration ("Lunch — 30 min"). It is disabled while nothing runs. The running entry ends and a break of the chosen type starts at the same moment.
 - **End break**: ends the break and starts a new entry with the client, project, activity and description of the last entry that ended before the break.
 - **Stop** during a break ends the break; nothing runs afterwards.
 

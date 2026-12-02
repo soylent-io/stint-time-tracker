@@ -414,6 +414,7 @@ impl Provider for Kimai {
                     archived: !active_customers.contains(&c.id),
                     id: c.id.to_string(),
                     name: c.name,
+                    color: crate::wire::color(c.color.as_deref(), c.color_safe.as_deref()),
                 })
                 .collect(),
             projects: projects
@@ -425,6 +426,7 @@ impl Provider for Kimai {
                     id: p.id.to_string(),
                     name: p.name,
                     client_id: p.customer.map(|c| c.id().to_string()),
+                    color: crate::wire::color(p.color.as_deref(), p.color_safe.as_deref()),
                 })
                 .collect(),
             activities: activities

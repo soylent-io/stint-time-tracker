@@ -616,6 +616,7 @@ async fn catalog_refreshes_hourly_and_survives_offline() {
             name: "Web".into(),
             client_id: None,
             archived: false,
+            color: None,
         }],
         ..Catalog::default()
     });
@@ -628,18 +629,21 @@ async fn catalog_refreshes_hourly_and_survives_offline() {
                 name: "Web".into(),
                 client_id: None,
                 archived: false,
+                color: None,
             },
             crate::model::Project {
                 id: "p2".into(),
                 name: "New".into(),
                 client_id: None,
                 archived: false,
+                color: None,
             },
             crate::model::Project {
                 id: "p3".into(),
                 name: "Old".into(),
                 client_id: None,
                 archived: true,
+                color: None,
             },
         ],
         ..Catalog::default()
@@ -682,6 +686,7 @@ async fn catch_up_is_offered_on_login_and_sends_entries() {
     });
     h.wait(|s| s.catch_up.is_none()).await;
     h.idle(10).await;
+    assert_eq!(h.state.catch_up_waiting, 0, "caught up");
     assert_eq!(
         h.fake.methods().iter().filter(|m| **m == "create").count(),
         3
@@ -690,7 +695,7 @@ async fn catch_up_is_offered_on_login_and_sends_entries() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn not_now_sends_nothing_and_offer_returns_from_settings() {
+async fn not_now_keeps_the_waiting_count_and_the_offer_returns() {
     let mut h = Harness::new().await;
     let mut e = TimeEntry::started(h.clock.now() - SignedDuration::from_hours(2));
     e.end = Some(e.start + SignedDuration::from_mins(30));
@@ -704,9 +709,14 @@ async fn not_now_sends_nothing_and_offer_returns_from_settings() {
     h.wait(|s| s.catch_up.is_none()).await;
     h.idle(10).await;
     assert!(!h.fake.methods().contains(&"create"));
+    assert_eq!(h.state.catch_up_waiting, 1, "kept after Not now");
     h.send(Command::OfferCatchUp);
     h.wait(|s| s.catch_up.as_ref().is_some_and(|c| c.plan.total() == 1))
         .await;
+    h.send(Command::DismissCatchUp);
+    h.send(Command::SetCurrentAccount(None));
+    let state = h.wait(|s| s.current.is_none()).await;
+    assert_eq!(state.catch_up_waiting, 0, "another account: no count");
 }
 
 #[tokio::test(start_paused = true)]
@@ -715,6 +725,7 @@ async fn no_question_when_nothing_to_sync() {
     h.add_account().await;
     h.idle(10).await;
     assert!(h.state.catch_up.is_none());
+    assert_eq!(h.state.catch_up_waiting, 0);
 }
 
 #[tokio::test(start_paused = true)]

@@ -4,7 +4,7 @@
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tt_core::model::{
-    AccountId, EntryKind, ORGANIZATION_KEY, RemoteRef, SyncMode, SyncTarget, TimeEntry,
+    AccountId, EntryKind, ORGANIZATION_KEY, RemoteRef, Rgb, SyncMode, SyncTarget, TimeEntry,
 };
 use tt_core::provider::{DateRange, Provider, ProviderError};
 use tt_provider_solidtime::Solidtime;
@@ -231,6 +231,8 @@ async fn catalog_has_clients_projects_and_tasks_per_project() {
         catalog.clients[0].id.clone().into()
     );
     assert_eq!(project("Internal").client_id, None);
+    assert_eq!(project("Website").color, Rgb::parse("#ef5350"));
+    assert!(catalog.clients.iter().all(|c| c.color.is_none()));
 
     let active = catalog.active();
     let website_tasks: Vec<_> = active

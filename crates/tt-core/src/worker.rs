@@ -220,6 +220,9 @@ pub struct AppState {
     pub catalog: Arc<Catalog>,
     pub connectivity: Connectivity,
     pub catch_up: Option<CatchUpOffer>,
+    /// Entries the last catch-up question for the current account counted,
+    /// until they are caught up (kept after "Not now").
+    pub catch_up_waiting: usize,
     pub running: Option<TimeEntry>,
     /// End of the latest finished entry (overlap check in the start form).
     pub last_end: Option<Timestamp>,
@@ -267,6 +270,7 @@ impl Default for AppState {
             catalog: Arc::default(),
             connectivity: Connectivity::LocalOnly,
             catch_up: None,
+            catch_up_waiting: 0,
             running: None,
             last_end: None,
             failed_entries: 0,
@@ -467,6 +471,8 @@ struct Worker {
     pulled_from: Option<Timestamp>,
     window_open: bool,
     catch_up: Option<CatchUpOffer>,
+    /// See [`AppState::catch_up_waiting`].
+    catch_up_waiting: usize,
     /// Ask the catch-up question when the running catalog refresh ends.
     offer_after_catalog: bool,
     jobs: Jobs,
@@ -543,6 +549,7 @@ impl Worker {
             pulled_from: None,
             window_open: false,
             catch_up: None,
+            catch_up_waiting: 0,
             offer_after_catalog: false,
             jobs: Jobs::default(),
             pushes: 0,
@@ -1135,6 +1142,7 @@ impl Worker {
 
     fn catch_up(&mut self, include_unmatched: bool) {
         self.catch_up = None;
+        self.catch_up_waiting = 0;
         let Some(live) = &self.live else { return };
         let account = live.account.id;
         let mode = live
@@ -1164,6 +1172,7 @@ impl Worker {
         self.live = None;
         self.tracker = Tracker::new();
         self.catch_up = None;
+        self.catch_up_waiting = 0;
         self.offer_after_catalog = false;
         self.timers = Timers::default();
         self.jobs = Jobs::default();
@@ -1649,8 +1658,10 @@ impl Worker {
         let provider = live.account.display_name.clone();
         let breaks = live.provider.capabilities().breaks;
         match self.with_store(|s| catchup::plan(s, account, &s.catalog(account)?, breaks)) {
-            Ok(plan) if !plan.is_empty() => self.catch_up = Some(CatchUpOffer { provider, plan }),
-            Ok(_) => self.catch_up = None,
+            Ok(plan) => {
+                self.catch_up_waiting = plan.total();
+                self.catch_up = (!plan.is_empty()).then_some(CatchUpOffer { provider, plan });
+            }
             Err(e) => tracing::error!(error = %e, "planning catch-up sync failed"),
         }
     }
@@ -1751,6 +1762,7 @@ impl Worker {
             catalog: self.catalog.clone(),
             connectivity,
             catch_up: self.catch_up.clone(),
+            catch_up_waiting: self.catch_up_waiting,
             running: s.running_entry()?,
             last_end: entries.last_end,
             failed_entries: match current {

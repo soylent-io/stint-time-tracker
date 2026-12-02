@@ -254,11 +254,13 @@ mod tests {
                     id: "c-acme".into(),
                     name: "Acme".into(),
                     archived: false,
+                    color: None,
                 },
                 Client {
                     id: "c-globex".into(),
                     name: "Globex".into(),
                     archived: false,
+                    color: None,
                 },
             ],
             projects: vec![
@@ -267,24 +269,28 @@ mod tests {
                     name: "Website".into(),
                     client_id: Some("c-acme".into()),
                     archived: false,
+                    color: None,
                 },
                 Project {
                     id: "p-shop".into(),
                     name: "Shop".into(),
                     client_id: Some("c-acme".into()),
                     archived: false,
+                    color: None,
                 },
                 Project {
                     id: "p-ops".into(),
                     name: "Ops".into(),
                     client_id: Some("c-globex".into()),
                     archived: false,
+                    color: None,
                 },
                 Project {
                     id: "p-int".into(),
                     name: "Internal".into(),
                     client_id: None,
                     archived: false,
+                    color: None,
                 },
             ],
             activities: vec![

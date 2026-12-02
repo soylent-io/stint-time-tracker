@@ -5,13 +5,13 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length};
 use tt_core::idle::{IdleAction, Trigger};
-use tt_core::local_only::{self, LocalItem};
+use tt_core::local_only::LocalItem;
 use tt_core::model::AccountId;
 use tt_core::settings::{Settings, ThemePreference};
 use tt_core::worker::{AccountView, AppState};
 
 use super::connect::{self, Flow};
-use super::style::{STYLE, body, small, title};
+use super::style::{STYLE, body, small, title, with_tooltip};
 use crate::app::{Message, Owner, StatusSetting};
 
 pub const SHOW_TIME: &str = "Show time in menu bar";
@@ -118,6 +118,74 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     col.into()
 }
 
+/// An entry of the account selector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountChoice {
+    Local,
+    Account(AccountId, String),
+    AddNew,
+}
+
+pub const LOCAL: &str = "Local";
+/// Label of the account selector.
+pub const ACCOUNT_LABEL: &str = "Account";
+pub const ADD_NEW: &str = "Add new…";
+pub const REFRESH_CATALOG_TIP: &str =
+    "The catalog also refreshes when the account becomes current, with Refresh and every hour.";
+
+impl std::fmt::Display for AccountChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Local => LOCAL,
+            Self::Account(_, label) => label,
+            Self::AddNew => ADD_NEW,
+        })
+    }
+}
+
+impl AccountChoice {
+    /// "Clockify — Ann · Acme", marked when it needs attention.
+    pub fn of(a: &AccountView) -> Self {
+        let identity = &a.account.identity;
+        let mut label = format!(
+            "{} — {} · {}",
+            a.account.display_name, identity.person, identity.organization
+        );
+        if a.account.needs_attention.is_some() {
+            label.push_str(" ⚠");
+        }
+        Self::Account(a.account.id, label)
+    }
+}
+
+/// The current account, or Local.
+pub fn current_choice(core: &AppState) -> AccountChoice {
+    core.accounts
+        .iter()
+        .find(|a| a.current)
+        .map_or(AccountChoice::Local, AccountChoice::of)
+}
+
+/// Local, the accounts, then Add new… (when providers are available).
+pub fn account_selector<'a, M: Clone + 'a>(
+    core: &AppState,
+    selected: Option<AccountChoice>,
+    on_choose: impl Fn(AccountChoice) -> M + 'a,
+) -> Element<'a, M> {
+    let mut choices = vec![AccountChoice::Local];
+    choices.extend(core.accounts.iter().map(AccountChoice::of));
+    if !core.providers.is_empty() {
+        choices.push(AccountChoice::AddNew);
+    }
+    labeled(
+        ACCOUNT_LABEL,
+        pick_list(choices, selected, on_choose)
+            .placeholder("Choose…")
+            .text_size(STYLE.text_size),
+    )
+    .into()
+}
+
 /// Remove confirmation text: names lost changes before anything is deleted.
 pub fn remove_question(account: &AccountView) -> String {
     let name = &account.account.display_name;
@@ -134,14 +202,7 @@ pub fn remove_question(account: &AccountView) -> String {
 
 fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, Message> {
     let identity = &a.account.identity;
-    let mut heading = format!(
-        "{} — {} · {}",
-        a.account.display_name, identity.person, identity.organization
-    );
-    if a.current {
-        heading.push_str(" (current)");
-    }
-    let mut col = column![body(heading)].spacing(4);
+    let mut col = column![].spacing(4);
     for warning in &identity.warnings {
         col = col.push(small(format!("⚠ {warning}")));
     }
@@ -188,19 +249,16 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
             .align_y(Alignment::Center),
         );
     } else {
-        let mut buttons = row![].spacing(STYLE.spacing);
-        if a.current {
-            buttons = buttons
-                .push(button(small("Refresh catalog")).on_press(Message::RefreshCatalog))
-                .push(button(small("Sync entries…")).on_press(Message::SyncEntries));
-        } else {
-            buttons = buttons.push(
-                button(small("Make current")).on_press(Message::MakeCurrent(Some(a.account.id))),
-            );
-        }
-        buttons =
-            buttons.push(button(small("Remove")).on_press(Message::AskRemove(Some(a.account.id))));
-        col = col.push(buttons);
+        col = col.push(
+            row![
+                with_tooltip(
+                    button(small("Refresh catalog")).on_press(Message::RefreshCatalog),
+                    REFRESH_CATALOG_TIP,
+                ),
+                button(small("Remove")).on_press(Message::AskRemove(Some(a.account.id))),
+            ]
+            .spacing(STYLE.spacing),
+        );
     }
     col.into()
 }
@@ -250,35 +308,25 @@ fn local_catalog<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     .into()
 }
 
+/// The account selector, then the selected account's details and actions
+/// (Local: its catalog editor).
 fn accounts<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     let core = view.core;
-    let mut col = column![title("Accounts")].spacing(STYLE.spacing);
-    let local_current = core.current.is_none();
-    let mut local = row![body(if local_current {
-        format!("{} (current)", local_only::DISPLAY_NAME)
-    } else {
-        local_only::DISPLAY_NAME.to_owned()
-    })]
-    .spacing(STYLE.spacing)
-    .align_y(Alignment::Center);
-    if !local_current {
-        local = local.push(button(small("Make current")).on_press(Message::MakeCurrent(None)));
-    }
-    col = col.push(local);
-    if local_current {
-        col = col.push(local_catalog(view));
-    }
-    for a in &core.accounts {
-        col = col.push(rule::horizontal(1)).push(account_row(view, a));
-    }
-    col = col.push(rule::horizontal(1));
-    col = col.push(if core.providers.is_empty() {
-        Element::from(small("No online providers are available in this version."))
-    } else {
-        button(body("Add account"))
-            .on_press(Message::AddAccount)
-            .into()
+    let mut col = column![
+        title("Accounts"),
+        account_selector(core, Some(current_choice(core)), |c| {
+            Message::ChooseAccount(Owner::Settings, c)
+        }),
+    ]
+    .spacing(STYLE.spacing);
+    let current = core.accounts.iter().find(|a| a.current);
+    col = col.push(match current {
+        Some(a) => account_row(view, a),
+        None => local_catalog(view),
     });
+    if core.providers.is_empty() {
+        col = col.push(small("No online providers are available in this version."));
+    }
     col.into()
 }
 

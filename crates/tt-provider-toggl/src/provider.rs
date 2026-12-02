@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tt_core::clock::{SharedClock, SystemClock};
 use tt_core::model::{
     Activity, Catalog, Client as CatalogClient, EntryKind, Identity, ORGANIZATION_KEY,
-    OrganizationChoice, Project, RemoteRef, SyncMode, SyncTarget, TimeEntry,
+    OrganizationChoice, Project, RemoteRef, Rgb, SyncMode, SyncTarget, TimeEntry,
 };
 use tt_core::provider::{
     Capabilities, CredentialField, Credentials, DateRange, Provider, ProviderError, RemoteEntry,
@@ -481,6 +481,7 @@ impl Provider for Toggl {
                     id: c.id.to_string(),
                     name: c.name,
                     archived: !c.active,
+                    color: None,
                 })
                 .collect(),
             projects: projects
@@ -490,6 +491,7 @@ impl Provider for Toggl {
                     name: p.name,
                     client_id: p.client_id.map(|c| c.to_string()),
                     archived: !p.active,
+                    color: p.color.as_deref().and_then(Rgb::parse),
                 })
                 .collect(),
             activities,

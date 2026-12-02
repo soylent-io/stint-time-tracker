@@ -291,16 +291,16 @@ pub fn check_start(
     check_capabilities(req, start, now, caps, provider)
 }
 
-/// A duration as `h:mm` (hours unbounded); negative shows `0:00`.
-pub fn format_duration(d: SignedDuration) -> String {
-    let mins = d.as_mins().max(0);
-    format!("{}:{:02}", mins / 60, mins % 60)
-}
-
-/// Elapsed time as `H:MM:SS` (hours unbounded); negative spans show `0:00:00`.
-pub fn format_elapsed(start: Timestamp, now: Timestamp) -> String {
-    let secs = (now - start).as_secs().max(0);
-    format!("{}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60)
+/// A duration as `HH:MM:SS` (hours at least two digits); negative spans
+/// show `00:00:00`.
+pub fn format_hms(d: SignedDuration) -> String {
+    let secs = d.as_secs().max(0);
+    format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
 }
 
 #[cfg(test)]
@@ -502,17 +502,11 @@ mod tests {
     }
 
     #[test]
-    fn elapsed_format() {
-        assert_eq!(format_elapsed(at(9, 0), at(9, 0)), "0:00:00");
-        assert_eq!(
-            format_elapsed(at(9, 0), at(10, 5) + SignedDuration::from_secs(3)),
-            "1:05:03"
-        );
-        assert_eq!(
-            format_elapsed(at(9, 0), at(9, 0) + SignedDuration::from_hours(101)),
-            "101:00:00"
-        );
+    fn hms_format() {
         // Clock jumped back before the start: no negative time.
-        assert_eq!(format_elapsed(at(9, 0), at(8, 0)), "0:00:00");
+        assert_eq!(format_hms(SignedDuration::from_secs(3903)), "01:05:03");
+        assert_eq!(format_hms(SignedDuration::from_hours(101)), "101:00:00");
+        assert_eq!(format_hms(SignedDuration::ZERO), "00:00:00");
+        assert_eq!(format_hms(SignedDuration::from_secs(-5)), "00:00:00");
     }
 }

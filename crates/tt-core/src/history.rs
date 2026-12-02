@@ -39,11 +39,18 @@ fn end_of_day(d: Date, tz: &TimeZone) -> Timestamp {
 /// end of today.
 pub fn page_range(pages: usize, now: Timestamp, tz: &TimeZone) -> DateRange {
     let today = local_date(now, tz);
+    DateRange::new(
+        start_of_day(first_day(pages, today), tz),
+        end_of_day(today, tz),
+    )
+}
+
+/// The first day of the oldest of `pages` pages.
+pub fn first_day(pages: usize, today: Date) -> Date {
     let pages = i64::try_from(pages.max(1)).unwrap_or(i64::MAX / PAGE_DAYS);
-    let first = today
+    today
         .checked_sub((PAGE_DAYS * pages - 1).days())
-        .unwrap_or(Date::MIN);
-    DateRange::new(start_of_day(first, tz), end_of_day(today, tz))
+        .unwrap_or(Date::MIN)
 }
 
 /// The page (0 = newest) of `date`.
@@ -64,54 +71,50 @@ pub struct Day<'a> {
 }
 
 /// Groups finished entries, given newest end first, by the local day of
-/// their end. Totals count only each entry's time inside the day; work and
-/// break time are summed separately.
-pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone) -> Vec<Day<'a>> {
-    // Days with their bounds, and each entry's start date and day index.
-    let mut days: Vec<(Day<'a>, Timestamp, Timestamp)> = Vec::new();
-    let mut spans = Vec::with_capacity(entries.len());
+/// their end, newest day first. Every day an entry covers gets a header,
+/// also one where no entry ends (the start day of an overnight entry), but
+/// none before `first` (the oldest loaded day). Totals count only each entry's time inside the day; work and break time
+/// are summed separately.
+pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone, first: Date) -> Vec<Day<'a>> {
+    let mut days: std::collections::BTreeMap<Date, Day<'a>> = std::collections::BTreeMap::new();
     for entry in entries {
         let Some(end) = entry.end else { continue };
-        let date = local_date(end, tz);
-        match days.last_mut() {
-            Some((day, ..)) if day.date == date => day.entries.push(entry),
-            _ => days.push((
-                Day {
-                    date,
-                    total: SignedDuration::ZERO,
-                    breaks: SignedDuration::ZERO,
-                    entries: vec![entry],
-                },
-                start_of_day(date, tz),
-                end_of_day(date, tz),
-            )),
-        }
-        spans.push((
-            entry.is_break(),
-            entry.start,
-            end,
-            local_date(entry.start, tz),
-            days.len() - 1,
-        ));
-    }
-    for (is_break, start, end, start_date, index) in spans {
-        // From the end day toward older days with a header.
-        for (day, day_start, day_end) in &mut days[index..] {
-            if day.date < start_date {
-                break;
-            }
-            let (from, to) = (start.max(*day_start), end.min(*day_end));
+        let end_date = local_date(end, tz);
+        let start_date = local_date(entry.start, tz).max(first).min(end_date);
+        let mut date = start_date;
+        loop {
+            let day = days.entry(date).or_insert_with(|| Day {
+                date,
+                total: SignedDuration::ZERO,
+                breaks: SignedDuration::ZERO,
+                entries: Vec::new(),
+            });
+            // Day bounds only for an entry that crosses midnight.
+            let (from, to) = if date == start_date && date == end_date {
+                (entry.start, end)
+            } else {
+                (
+                    entry.start.max(start_of_day(date, tz)),
+                    end.min(end_of_day(date, tz)),
+                )
+            };
             if to > from {
-                let sum = if is_break {
+                let sum = if entry.is_break() {
                     &mut day.breaks
                 } else {
                     &mut day.total
                 };
                 *sum += to.duration_since(from);
             }
+            if date >= end_date {
+                day.entries.push(entry);
+                break;
+            }
+            let Ok(next) = date.tomorrow() else { break };
+            date = next;
         }
     }
-    days.into_iter().map(|(day, ..)| day).collect()
+    days.into_values().rev().collect()
 }
 
 /// How many days after its start an entry ends (0 = same local day).
@@ -195,7 +198,7 @@ mod tests {
     }
 
     use crate::store::tests::finished as entry;
-    use crate::timer::format_duration;
+    use crate::timer::format_hms;
 
     #[test]
     fn groups_by_end_day_with_totals() {
@@ -205,12 +208,12 @@ mod tests {
             entry(t(2, 9, 30), t(2, 11, 0)),
             entry(t(1, 9, 0), t(1, 10, 0)),
         ];
-        let days = days(&entries, &tz);
+        let days = days(&entries, &tz, Date::MIN);
         assert_eq!(days.len(), 2);
         assert_eq!(days[0].date, jiff::civil::date(2026, 11, 2));
         assert_eq!(days[0].entries.len(), 2);
-        assert_eq!(format_duration(days[0].total), "3:30");
-        assert_eq!(format_duration(days[1].total), "1:00");
+        assert_eq!(format_hms(days[0].total), "03:30:00");
+        assert_eq!(format_hms(days[1].total), "01:00:00");
         assert_eq!(rows_per_page(&days, 1, jiff::civil::date(2026, 11, 2)), [5]);
     }
 
@@ -226,11 +229,11 @@ mod tests {
             lunch,
             entry(t(2, 9, 0), t(2, 12, 30)),
         ];
-        let days = days(&entries, &tz);
+        let days = days(&entries, &tz, Date::MIN);
         assert_eq!(days.len(), 1);
         assert_eq!(days[0].entries.len(), 3);
-        assert_eq!(format_duration(days[0].total), "7:25");
-        assert_eq!(format_duration(days[0].breaks), "0:35");
+        assert_eq!(format_hms(days[0].total), "07:25:00");
+        assert_eq!(format_hms(days[0].breaks), "00:35:00");
     }
 
     #[test]
@@ -241,22 +244,119 @@ mod tests {
             entry(t(1, 23, 30), t(2, 1, 15)),
             entry(t(1, 10, 0), t(1, 11, 0)),
         ];
-        let days = days(&entries, &tz);
+        let days = days(&entries, &tz, Date::MIN);
         assert_eq!(days[0].entries.len(), 2, "listed under the end day");
-        assert_eq!(format_duration(days[0].total), "2:15");
-        assert_eq!(format_duration(days[1].total), "1:30");
+        assert_eq!(format_hms(days[0].total), "02:15:00");
+        assert_eq!(format_hms(days[1].total), "01:30:00");
         assert_eq!(days_spanned(&entries[1], &tz), 1);
         assert_eq!(days_spanned(&entries[0], &tz), 0);
+    }
+
+    /// Dates and totals per day, newest first; rows as their count.
+    fn summary(days: &[Day<'_>]) -> Vec<(i8, usize, String, String)> {
+        days.iter()
+            .map(|d| {
+                (
+                    d.date.day(),
+                    d.entries.len(),
+                    format_hms(d.total),
+                    format_hms(d.breaks),
+                )
+            })
+            .collect()
+    }
+
+    fn s(v: &str) -> String {
+        v.to_owned()
+    }
+
+    #[test]
+    fn overnight_entry_alone_gets_its_start_day() {
+        let entries = [entry(t(1, 22, 0), t(2, 1, 0))];
+        assert_eq!(
+            summary(&days(&entries, &TimeZone::UTC, Date::MIN)),
+            [
+                (2, 1, s("01:00:00"), s("00:00:00")),
+                (1, 0, s("02:00:00"), s("00:00:00")),
+            ],
+            "a header without rows for the start day"
+        );
+    }
+
+    #[test]
+    fn multi_day_entry_covers_every_day() {
+        let entries = [
+            entry(t(1, 20, 0), t(4, 2, 0)),
+            entry(t(2, 9, 0), t(2, 10, 0)),
+        ];
+        assert_eq!(
+            summary(&days(&entries, &TimeZone::UTC, Date::MIN)),
+            [
+                (4, 1, s("02:00:00"), s("00:00:00")),
+                (3, 0, s("24:00:00"), s("00:00:00")),
+                (2, 1, s("25:00:00"), s("00:00:00")),
+                (1, 0, s("04:00:00"), s("00:00:00")),
+            ]
+        );
+        assert_eq!(
+            summary(&days(
+                &entries[..1],
+                &TimeZone::UTC,
+                jiff::civil::date(2026, 11, 3)
+            )),
+            [
+                (4, 1, s("02:00:00"), s("00:00:00")),
+                (3, 0, s("24:00:00"), s("00:00:00")),
+            ],
+            "no headers before the oldest loaded day"
+        );
+    }
+
+    #[test]
+    fn break_across_midnight_counts_as_break_on_both_days() {
+        let mut lunch = entry(t(1, 23, 0), t(2, 0, 30));
+        lunch.kind = crate::model::EntryKind::Break {
+            break_type: Some("Night".into()),
+        };
+        assert_eq!(
+            summary(&days(&[lunch], &TimeZone::UTC, Date::MIN)),
+            [
+                (2, 1, s("00:00:00"), s("00:30:00")),
+                (1, 0, s("00:00:00"), s("01:00:00")),
+            ]
+        );
+    }
+
+    #[test]
+    fn overnight_across_a_23_hour_dst_day() {
+        let tz = berlin();
+        // Berlin's clocks went forward on 2026-03-29: that day lasts 23 hours.
+        let local = |d: i8, h: i8| {
+            jiff::civil::date(2026, 3, d)
+                .at(h, 0, 0, 0)
+                .to_zoned_datetime(tz.clone())
+                .unwrap()
+                .timestamp()
+        };
+        let entries = [entry(local(28, 22), local(30, 1))];
+        assert_eq!(
+            summary(&days(&entries, &tz, Date::MIN)),
+            [
+                (30, 1, s("01:00:00"), s("00:00:00")),
+                (29, 0, s("23:00:00"), s("00:00:00")),
+                (28, 0, s("02:00:00"), s("00:00:00")),
+            ]
+        );
     }
 
     #[test]
     fn days_follow_the_time_zone() {
         // 23:30 UTC on Nov 1 is 00:30 on Nov 2 in Berlin.
         let entries = [entry(t(1, 22, 0), t(1, 23, 30))];
-        assert_eq!(days(&entries, &TimeZone::UTC)[0].date.day(), 1);
-        let berlin = days(&entries, &berlin());
+        assert_eq!(days(&entries, &TimeZone::UTC, Date::MIN)[0].date.day(), 1);
+        let berlin = days(&entries, &berlin(), Date::MIN);
         assert_eq!(berlin[0].date.day(), 2);
-        assert_eq!(format_duration(berlin[0].total), "0:30");
+        assert_eq!(format_hms(berlin[0].total), "00:30:00");
     }
 
     #[test]
@@ -266,8 +366,8 @@ mod tests {
         let start = start_of_day(jiff::civil::date(2026, 10, 25), &tz);
         let end = start_of_day(jiff::civil::date(2026, 10, 26), &tz);
         let entries = [entry(start, end - SignedDuration::from_secs(60))];
-        let days = days(&entries, &tz);
-        assert_eq!(format_duration(days[0].total), "24:59");
+        let days = days(&entries, &tz, Date::MIN);
+        assert_eq!(format_hms(days[0].total), "24:59:00");
         assert_eq!(days_spanned(&entries[0], &tz), 0);
     }
 
@@ -320,7 +420,11 @@ mod tests {
             entry(t(29, 8, 0), t(29, 9, 0)),
             entry(t(10, 9, 0), t(10, 10, 0)),
         ];
-        let rows = rows_per_page(&days(&entries, &tz), 3, jiff::civil::date(2026, 11, 30));
+        let rows = rows_per_page(
+            &days(&entries, &tz, Date::MIN),
+            3,
+            jiff::civil::date(2026, 11, 30),
+        );
         assert_eq!(rows, [3, 2, 0]);
         assert_eq!(pages_within_cap(&rows, 5), 3);
         assert_eq!(pages_within_cap(&rows, 4), 1);

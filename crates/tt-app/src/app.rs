@@ -43,10 +43,17 @@ pub enum WindowKind {
     Welcome,
     /// "You were away" prompt.
     Idle,
+    About,
 }
 
 impl WindowKind {
-    pub const ALL: [Self; 4] = [Self::Main, Self::Settings, Self::Welcome, Self::Idle];
+    pub const ALL: [Self; 5] = [
+        Self::Main,
+        Self::Settings,
+        Self::Welcome,
+        Self::Idle,
+        Self::About,
+    ];
 }
 
 #[derive(Debug, Clone)]
@@ -60,16 +67,18 @@ pub enum Message {
     TerminateRequested,
     WindowOpened(WindowKind, window::Id),
     CloseRequested(window::Id),
-    /// Close the main window if it is open (single-instance `close-window` request).
-    CloseMainWindow,
+    /// Close this kind of window if it is open, never quitting (the About
+    /// window's Close; single-instance `close-window` request for the main
+    /// window).
+    CloseKind(WindowKind),
     WindowClosed(window::Id),
     WindowFocused,
     OsThemeDetected(Theme),
     ThemeChanged(ThemePreference),
     Quit,
     QuitTimedOut,
-    /// Open a main-window dialog, or close it (`None`).
-    ShowDialog(Option<ui::MainDialog>),
+    /// Open or close the Start dialog over the main window.
+    ShowStart(bool),
     /// Re-fetch the loaded history.
     Refresh,
     StartForm(ui::start_form::Msg),
@@ -109,6 +118,8 @@ pub enum Message {
     Tray(TrayEvent),
     StartAtLoginApplied(Result<(), String>),
     OpenSettings,
+    /// Open (or focus) the About window.
+    OpenAbout,
     /// Connection status clicked: check now and push pending changes.
     RetryNow,
     DismissNotice,
@@ -116,9 +127,8 @@ pub enum Message {
     Connect(Owner, connect::Msg),
     AddAccount,
     CancelConnect,
-    /// Welcome dialog: continue without an account.
-    ContinueLocal,
-    MakeCurrent(Option<AccountId>),
+    /// A pick in the account selector of the welcome dialog or Settings.
+    ChooseAccount(Owner, ui::settings::AccountChoice),
     AskRemove(Option<AccountId>),
     ConfirmRemove(AccountId),
     RefreshCatalog,
@@ -163,6 +173,8 @@ pub enum Effect {
         title: String,
         body: String,
     },
+    /// Focus the inline client/project drop-down just opened.
+    FocusInlineNames,
     /// macOS: show or hide the Dock icon; `activate` brings the app to front.
     SetDockIcon {
         visible: bool,
@@ -200,6 +212,7 @@ struct Windows {
     settings: WindowState,
     welcome: WindowState,
     idle: WindowState,
+    about: WindowState,
 }
 
 impl Windows {
@@ -209,6 +222,7 @@ impl Windows {
             WindowKind::Settings => self.settings,
             WindowKind::Welcome => self.welcome,
             WindowKind::Idle => self.idle,
+            WindowKind::About => self.about,
         }
     }
 
@@ -218,6 +232,7 @@ impl Windows {
             WindowKind::Settings => self.settings = state,
             WindowKind::Welcome => self.welcome = state,
             WindowKind::Idle => self.idle = state,
+            WindowKind::About => self.about = state,
         }
     }
 
@@ -319,6 +334,14 @@ impl Deps {
     }
 }
 
+/// A saved edit until core accepts it; a refusal reopens the edit dialog.
+#[allow(clippy::large_enum_variant)] // one instance, like `App::edit`
+enum SavedEdit {
+    Dialog(ui::edit_entry::EditDialog),
+    /// An inline client/project change: the dialog opens with it.
+    Inline(tt_core::model::TimeEntry),
+}
+
 #[allow(clippy::struct_excessive_bools)] // independent flags
 pub struct App {
     windows: Windows,
@@ -333,8 +356,8 @@ pub struct App {
     unsaved: bool,
     start_at_login_error: Option<String>,
     save_error: Option<String>,
-    /// About or Start over the main window.
-    dialog: Option<ui::MainDialog>,
+    /// The Start dialog shows over the main window.
+    start_open: bool,
     /// Detected OS theme; `None` until detected.
     os_theme: Option<Theme>,
     options: Options,
@@ -342,6 +365,8 @@ pub struct App {
     /// The onboarding decision was made (first state from core).
     onboarding_checked: bool,
     welcome_flow: Flow,
+    /// "Add new…" was picked in the welcome dialog: the provider drop-down shows.
+    welcome_adding: bool,
     /// "Add account" or re-enter credentials in settings.
     settings_flow: Option<Flow>,
     confirm_remove: Option<AccountId>,
@@ -355,9 +380,13 @@ pub struct App {
     history: ui::history::HistoryView,
     edit: Option<ui::edit_entry::EditDialog>,
     /// A saved edit until core accepts or refuses it.
-    saved_edit: Option<ui::edit_entry::EditDialog>,
+    saved: Option<SavedEdit>,
+    /// The open inline client/project drop-down.
+    inline_names: Option<ui::inline_names::InlineNames>,
+    /// The running entry's label color, from the last snapshot.
+    running_color: Option<tt_core::model::Rgb>,
     /// The entry the delete question is about, with its label.
-    confirm_delete: Option<(EntryId, String)>,
+    confirm_delete: Option<tt_core::model::TimeEntry>,
     /// Wall clock for the views (elapsed time, "now"); updated by ticks and
     /// state snapshots.
     pub(crate) now: jiff::Timestamp,
@@ -393,6 +422,7 @@ impl App {
                 settings: WindowState::Closed,
                 welcome: WindowState::Closed,
                 idle: WindowState::Closed,
+                about: WindowState::Closed,
             },
             lifecycle: Lifecycle::Running,
             terminate_pending: false,
@@ -403,12 +433,13 @@ impl App {
             unsaved: false,
             start_at_login_error: None,
             save_error: None,
-            dialog: None,
+            start_open: false,
             os_theme: None,
             options: deps.options,
             instance: deps.instance,
             onboarding_checked: false,
             welcome_flow: Flow::new(),
+            welcome_adding: false,
             settings_flow: None,
             confirm_remove: None,
             catch_up_details: false,
@@ -420,7 +451,9 @@ impl App {
             running_view: ui::running_entry::RunningView::default(),
             history: ui::history::HistoryView::default(),
             edit: None,
-            saved_edit: None,
+            saved: None,
+            inline_names: None,
+            running_color: None,
             confirm_delete: None,
             now: jiff::Timestamp::now(),
             tray: TrayState::Pending(deps.tray),
@@ -522,19 +555,64 @@ impl App {
         }
     }
 
-    /// Opens the edit dialog for a listed or the running entry.
-    fn open_edit(&mut self, id: EntryId) {
-        let entry = self
-            .core_state
+    /// The running or a listed entry.
+    fn entry(&self, id: EntryId) -> Option<&tt_core::model::TimeEntry> {
+        self.core_state
             .running
             .iter()
             .chain(self.core_state.history.iter())
-            .find(|e| e.id == id);
-        if let Some(entry) = entry {
-            let (dialog, preview) = ui::edit_entry::EditDialog::open(entry, &self.core_state);
-            self.edit = Some(dialog);
-            self.send(preview);
+            .find(|e| e.id == id)
+    }
+
+    /// Opens the edit dialog for `entry` and asks core for its preview.
+    fn edit_entry(&mut self, entry: &tt_core::model::TimeEntry) {
+        let (dialog, preview) = ui::edit_entry::EditDialog::open(entry, &self.core_state);
+        self.edit = Some(dialog);
+        self.send(preview);
+    }
+
+    /// Opens the edit dialog for a listed or the running entry.
+    fn open_edit(&mut self, id: EntryId) {
+        if let Some(entry) = self.entry(id).cloned() {
+            self.edit_entry(&entry);
         }
+    }
+
+    /// The inline client/project drop-down: open, close (nothing saved) or
+    /// save the picked project at once.
+    fn on_inline_names(&mut self, msg: ui::inline_names::Msg) -> Vec<Effect> {
+        use ui::inline_names::{InlineNames, Msg};
+        match msg {
+            Msg::Open(id) => {
+                self.inline_names = Some(InlineNames::open(id, &self.core_state.catalog));
+                return vec![Effect::FocusInlineNames];
+            }
+            Msg::Close => self.inline_names = None,
+            Msg::Pick(choice) => {
+                let id = self.inline_names.take().map(|e| e.id);
+                if let Some(entry) = id.and_then(|id| self.entry(id)) {
+                    let edited = ui::inline_names::apply(entry, &choice, &self.core_state.catalog);
+                    if edited == *entry {
+                        return vec![];
+                    }
+                    self.saved = Some(SavedEdit::Inline(edited.clone()));
+                    self.send(Command::Change(Change::Edit {
+                        entry: edited,
+                        mode: None,
+                        linked: vec![],
+                    }));
+                }
+            }
+        }
+        vec![]
+    }
+
+    /// A dialog over the main window's content.
+    fn dialog_open(&self) -> bool {
+        self.edit.is_some()
+            || self.confirm_delete.is_some()
+            || self.start_open
+            || self.core_state.catch_up.is_some()
     }
 
     fn send(&mut self, command: Command) {
@@ -548,6 +626,10 @@ impl App {
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         tracing::debug!(?message, "update");
         let effects = self.handle(message);
+        if self.dialog_open() {
+            // A modal covers the rows: its menu must not stay on top.
+            self.inline_names = None;
+        }
         // The Dock icon goes first, so a window opened next can take focus.
         let mut all = self.dock_icon_effects();
         all.extend(effects);
@@ -583,8 +665,7 @@ impl App {
                 effects
             }
             Message::CloseRequested(id) => self.close_window(id),
-            // A tool request (footprint runs): closes, never quits.
-            Message::CloseMainWindow => match self.windows.main {
+            Message::CloseKind(kind) => match self.windows.get(kind) {
                 WindowState::Open(id) => self.close(id, false),
                 _ => vec![],
             },
@@ -606,8 +687,8 @@ impl App {
                 }
                 self.finish_quit()
             }
-            Message::ShowDialog(dialog) => {
-                self.dialog = dialog;
+            Message::ShowStart(open) => {
+                self.start_open = open;
                 vec![]
             }
             Message::Refresh => {
@@ -691,6 +772,7 @@ impl App {
                 vec![]
             }
             Message::OpenSettings => self.show(WindowKind::Settings),
+            Message::OpenAbout => self.show(WindowKind::About),
             Message::RetryNow => {
                 self.send(Command::RetryNow);
                 vec![]
@@ -708,10 +790,34 @@ impl App {
                 self.settings_flow = None;
                 vec![]
             }
-            Message::ContinueLocal => self.finish_onboarding(false),
-            Message::MakeCurrent(id) => {
-                self.send(Command::SetCurrentAccount(id));
-                vec![]
+            Message::ChooseAccount(owner, choice) => {
+                use ui::settings::AccountChoice;
+                // Picking the selected one again would re-activate it.
+                let current = self.core_state.current;
+                match (owner, choice) {
+                    (Owner::Welcome, AccountChoice::AddNew) => {
+                        self.welcome_adding = true;
+                        vec![]
+                    }
+                    (Owner::Settings, AccountChoice::AddNew) => self.handle(Message::AddAccount),
+                    (Owner::Welcome, AccountChoice::Local) => self.finish_onboarding(false),
+                    (Owner::Settings, AccountChoice::Local) => {
+                        if current.is_some() {
+                            self.send(Command::SetCurrentAccount(None));
+                        }
+                        vec![]
+                    }
+                    (owner, AccountChoice::Account(id, _)) => {
+                        if current != Some(id) {
+                            self.send(Command::SetCurrentAccount(Some(id)));
+                        }
+                        if owner == Owner::Welcome {
+                            self.finish_onboarding(false)
+                        } else {
+                            vec![]
+                        }
+                    }
+                }
             }
             Message::AskRemove(id) => {
                 self.confirm_remove = id;
@@ -786,13 +892,15 @@ impl App {
                 let pomodoro = msg == ui::start_form::Msg::StartPomodoro;
                 if let Some(command) = self.start_form.update(msg, &self.core_state, self.now) {
                     self.send(command);
-                    self.dialog = None;
+                    self.start_open = false;
                     if pomodoro {
                         self.pomodoro_started_with_entry();
                     }
                 }
                 vec![]
             }
+            Message::Running(ui::running_entry::Msg::Names(msg))
+            | Message::History(ui::history::Msg::Names(msg)) => self.on_inline_names(msg),
             Message::Running(ui::running_entry::Msg::Edit) => {
                 if let Some(id) = self.core_state.running.as_ref().map(|e| e.id) {
                     self.open_edit(id);
@@ -814,17 +922,12 @@ impl App {
                 vec![]
             }
             Message::History(ui::history::Msg::Delete(id)) => {
-                self.confirm_delete = self
-                    .core_state
-                    .history
-                    .iter()
-                    .find(|e| e.id == id)
-                    .map(|e| (id, tt_core::edit::entry_label(e)));
+                self.confirm_delete = self.entry(id).cloned();
                 vec![]
             }
             Message::ConfirmDelete(yes) => {
-                if let (true, Some((id, _))) = (yes, self.confirm_delete.take()) {
-                    self.send(Command::Change(Change::Delete(id)));
+                if let (true, Some(entry)) = (yes, self.confirm_delete.take()) {
+                    self.send(Command::Change(Change::Delete(entry.id)));
                 }
                 vec![]
             }
@@ -840,7 +943,7 @@ impl App {
                         let dialog = self.edit.take();
                         if let Some(command) = command {
                             // Kept until core answers: a refusal reopens it.
-                            self.saved_edit = dialog;
+                            self.saved = dialog.map(SavedEdit::Dialog);
                             self.send(command);
                         }
                     }
@@ -850,7 +953,7 @@ impl App {
             Message::History(msg) => {
                 self.now = jiff::Timestamp::now();
                 let time = self.options.time_format;
-                if let Some(command) = self.history.update(msg, &self.core_state, self.now, time) {
+                if let Some(command) = self.history.update(&msg, &self.core_state, self.now, time) {
                     self.send(command);
                 }
                 vec![]
@@ -890,6 +993,7 @@ impl App {
     /// Any exit of the welcome dialog marks onboarding as done; finishing a
     /// connection opens the main window with the Start dialog.
     fn finish_onboarding(&mut self, connected: bool) -> Vec<Effect> {
+        self.welcome_adding = false;
         if !self.settings.onboarding_done {
             self.settings.onboarding_done = true;
             self.save_settings();
@@ -899,7 +1003,7 @@ impl App {
             effects.extend(self.close_window(id));
         }
         if connected {
-            self.dialog = Some(ui::MainDialog::Start);
+            self.start_open = true;
             effects.extend(self.show(WindowKind::Main));
         }
         effects
@@ -922,13 +1026,20 @@ impl App {
             }
             worker::Event::State(state) => {
                 // The saved edit was accepted.
-                self.saved_edit = None;
+                self.saved = None;
                 let running = |s: &worker::AppState| s.running.as_ref().map(|e| e.id);
                 if running(&state) != running(&self.core_state) {
                     // A half-entered end belonged to the previous entry.
                     self.running_view.reset();
                 }
                 self.core_state = *state;
+                self.running_color = self.core_state.running.as_ref().and_then(|e| {
+                    tt_core::catalog::entry_color(
+                        &self.core_state.catalog,
+                        e,
+                        self.core_state.current,
+                    )
+                });
                 self.snapshots += 1;
                 self.now = jiff::Timestamp::now();
                 self.start_form.refresh(&self.core_state);
@@ -985,8 +1096,10 @@ impl App {
             }
             worker::Event::Notice(message) => {
                 self.notice = Some(message);
-                if let Some(dialog) = self.saved_edit.take() {
-                    self.edit = Some(dialog);
+                match self.saved.take() {
+                    Some(SavedEdit::Dialog(dialog)) => self.edit = Some(dialog),
+                    Some(SavedEdit::Inline(entry)) => self.edit_entry(&entry),
+                    None => {}
                 }
                 vec![]
             }
@@ -1140,13 +1253,10 @@ impl App {
                 vec![]
             }
             MenuAction::StartForm => {
-                self.dialog = Some(ui::MainDialog::Start);
+                self.start_open = true;
                 self.show(WindowKind::Main)
             }
-            MenuAction::About => {
-                self.dialog = Some(ui::MainDialog::About);
-                self.show(WindowKind::Main)
-            }
+            MenuAction::About => self.show(WindowKind::About),
             MenuAction::OpenWindow => self.show(WindowKind::Main),
             MenuAction::Settings => self.show(WindowKind::Settings),
             MenuAction::Quit => self.quit(),
@@ -1204,7 +1314,8 @@ impl App {
         match self.windows.kind_of(id) {
             Some(WindowKind::Main) => {
                 self.windows.main = WindowState::Closed;
-                self.dialog = None;
+                self.start_open = false;
+                self.inline_names = None;
                 self.send(Command::WindowClosed);
                 if quit_without_tray && matches!(self.tray, TrayState::Absent(_)) {
                     return self.quit();
@@ -1219,6 +1330,7 @@ impl App {
                 self.windows.welcome = WindowState::Closed;
                 self.welcome_flow = Flow::new();
             }
+            Some(WindowKind::About) => self.windows.about = WindowState::Closed,
             // Closing the prompt without an answer leaves the entry ended.
             Some(WindowKind::Idle) => {
                 self.windows.idle = WindowState::Closed;
@@ -1334,6 +1446,7 @@ impl App {
                     Task::perform(apply_start_at_login(enabled), Message::StartAtLoginApplied)
                 }
                 Effect::CreateTray => Task::done(Message::CreateTray),
+                Effect::FocusInlineNames => ui::inline_names::focus(),
                 Effect::OpenIdleSource(threshold) => {
                     Task::perform(idle::open_source(threshold), Message::IdleSource)
                 }
@@ -1446,7 +1559,7 @@ impl App {
                 notice: self.notice.as_deref(),
             }),
             Some(WindowKind::Welcome) => {
-                ui::welcome::window(&self.welcome_flow, &self.core_state.providers)
+                ui::welcome::window(&self.welcome_flow, self.welcome_adding, &self.core_state)
             }
             Some(WindowKind::Idle) => match &self.idle_prompt {
                 Some(prompt) => {
@@ -1454,22 +1567,21 @@ impl App {
                 }
                 None => iced::widget::space().into(),
             },
+            Some(WindowKind::About) => ui::about::window(),
             Some(WindowKind::Main) | None => ui::main_window(&ui::MainView {
                 core: &self.core_state,
-                dialog: self.dialog,
                 app_commands: matches!(self.tray, TrayState::Absent(_)),
                 catch_up_details: self.catch_up_details,
                 include_unmatched: self.include_unmatched,
                 notice: self.notice.as_deref(),
-                start_form: &self.start_form,
+                start_form: self.start_open.then_some(&self.start_form),
                 running_view: &self.running_view,
                 break_types: self.break_types(),
                 history: &self.history,
+                inline_names: self.inline_names.as_ref(),
+                running_color: self.running_color,
                 edit: self.edit.as_ref(),
-                confirm_delete: self
-                    .confirm_delete
-                    .as_ref()
-                    .map(|(_, label)| label.as_str()),
+                confirm_delete: self.confirm_delete.as_ref(),
                 now: self.now,
                 time: self.options.time_format,
                 pomodoro: self.pomodoro_view(),
@@ -1482,6 +1594,7 @@ impl App {
             Some(WindowKind::Settings) => format!("Settings — {}", ui::APP_NAME),
             Some(WindowKind::Welcome) => format!("Welcome — {}", ui::APP_NAME),
             Some(WindowKind::Idle) => format!("Away — {}", ui::APP_NAME),
+            Some(WindowKind::About) => ui::about::TITLE.to_owned(),
             _ => ui::APP_NAME.to_owned(),
         }
     }
@@ -1512,6 +1625,7 @@ fn window_settings(kind: WindowKind) -> window::Settings {
         WindowKind::Settings => (Size::new(560.0, 600.0), Size::new(420.0, 360.0)),
         WindowKind::Welcome => (Size::new(520.0, 480.0), Size::new(400.0, 320.0)),
         WindowKind::Idle => (Size::new(520.0, 300.0), Size::new(420.0, 200.0)),
+        WindowKind::About => (Size::new(380.0, 440.0), Size::new(340.0, 380.0)),
     };
     window::Settings {
         size,

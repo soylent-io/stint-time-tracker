@@ -350,6 +350,7 @@ mod tests {
                 name: "Website".into(),
                 client_id: None,
                 archived: false,
+                color: None,
             }],
             ..Catalog::default()
         };

@@ -60,6 +60,7 @@ pub fn add_local_item(catalog: &mut Catalog, item: LocalItem, name: &str) -> Str
                     id: id.clone(),
                     name,
                     archived: false,
+                    color: None,
                 });
             }
         }
@@ -70,6 +71,7 @@ pub fn add_local_item(catalog: &mut Catalog, item: LocalItem, name: &str) -> Str
                     name,
                     client_id: None,
                     archived: false,
+                    color: None,
                 });
             }
         }

@@ -8,6 +8,7 @@ use super::{Result, StoreError};
 pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_queue_outcome_unknown.sql"),
+    include_str!("migrations/0003_catalog_colors.sql"),
 ];
 
 /// Schema version this build creates and understands.

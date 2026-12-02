@@ -44,6 +44,12 @@ impl Me {
 pub struct Customer {
     pub id: u64,
     pub name: String,
+    /// `#RRGGBB` set by the user; null when unset.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// The color Kimai shows: `color`, else one it derives.
+    #[serde(default, rename = "color-safe")]
+    pub color_safe: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,6 +57,12 @@ pub struct WireProject {
     pub id: u64,
     pub name: String,
     pub customer: Option<IdRef>,
+    /// `#RRGGBB` set by the user; null when unset.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// The color Kimai shows: `color`, else one it derives.
+    #[serde(default, rename = "color-safe")]
+    pub color_safe: Option<String>,
 }
 
 /// An activity; no `project` means global.
@@ -75,9 +87,35 @@ pub struct Timesheet {
     pub exported: bool,
 }
 
+/// The color Kimai shows for a customer or project: the user's, else the
+/// derived one; `None` when neither reads as `#RRGGBB`.
+pub fn color(color: Option<&str>, safe: Option<&str>) -> Option<tt_core::model::Rgb> {
+    use tt_core::model::Rgb;
+    color
+        .and_then(Rgb::parse)
+        .or_else(|| safe.and_then(Rgb::parse))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_prefers_the_users_then_the_shown_one() {
+        use tt_core::model::Rgb;
+        assert_eq!(
+            color(Some("#112233"), Some("#445566")),
+            Rgb::parse("#112233")
+        );
+        assert_eq!(color(None, Some("#445566")), Rgb::parse("#445566"));
+        assert_eq!(color(Some("teal"), Some("#445566")), Rgb::parse("#445566"));
+        assert_eq!(color(None, Some("nope")), None);
+        assert_eq!(color(None, None), None);
+        let c: Customer =
+            serde_json::from_str(r##"{"id":1,"name":"Acme","color":null,"color-safe":"#041fd1"}"##)
+                .unwrap();
+        assert_eq!(c.color_safe.as_deref(), Some("#041fd1"));
+    }
 
     #[test]
     fn related_records_as_id_or_object() {

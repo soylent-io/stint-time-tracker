@@ -68,6 +68,9 @@ pub struct WireProject {
     pub active: bool,
     #[serde(default)]
     pub is_template: bool,
+    /// `#RRGGBB`; absent or null without a color.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

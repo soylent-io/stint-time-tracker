@@ -240,12 +240,14 @@ mod tests {
                         id: "c1".into(),
                         name: "Acme".into(),
                         archived: false,
+                        color: None,
                     }],
                     projects: vec![Project {
                         id: "p1".into(),
                         name: "Web".into(),
                         client_id: Some("c1".into()),
                         archived: false,
+                        color: None,
                     }],
                     ..Catalog::default()
                 },

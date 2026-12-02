@@ -157,10 +157,10 @@ fn close_request_closes_window_and_keeps_running() {
 #[test]
 fn close_main_window_closes_only_when_open() {
     let (mut app, _dir) = app();
-    assert_eq!(app.update(Message::CloseMainWindow), []);
+    assert_eq!(app.update(Message::CloseKind(WindowKind::Main)), []);
     let id = open(&mut app);
     assert_eq!(
-        app.update(Message::CloseMainWindow),
+        app.update(Message::CloseKind(WindowKind::Main)),
         [Effect::CloseWindow(id)]
     );
 }
@@ -425,27 +425,54 @@ async fn ping_round_trips_through_core() {
 fn about_from_the_tray_menu_shows_version() {
     let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
     let (mut app, _dir) = app();
-    let id = open(&mut app);
-    assert!(!find(&app, id, &version));
-    app.update(Message::Tray(TrayEvent::Menu("about".into())));
-    assert!(find(&app, id, &version), "About shows {version}");
-    click(&mut app, id, "Close");
-    assert!(!find(&app, id, &version));
+    assert_eq!(
+        app.update(Message::Tray(TrayEvent::Menu("about".into()))),
+        [Effect::OpenWindow(WindowKind::About)],
+        "only the About window opens"
+    );
+    let about = open_kind(&mut app, WindowKind::About);
+    assert_eq!(app.title(about), "About Stint");
+    assert!(find(&app, about, &version), "About shows {version}");
+    assert_eq!(
+        app.windows.main,
+        WindowState::Closed,
+        "main window stays closed"
+    );
+    assert_eq!(
+        click(&mut app, about, "Close"),
+        [Effect::CloseWindow(about)]
+    );
+    assert_eq!(app.windows.about, WindowState::Closed);
 }
 
 #[test]
-fn main_window_has_toolbar_and_footer_without_app_commands() {
+fn main_window_has_top_row_and_footer_without_app_commands() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);
     let id = open(&mut app);
     let (icon, status) = ui::status::label(&app.core_state().connectivity, |t| t.to_string());
-    for label in [ui::START_BUTTON, "Refresh", &format!("{icon} {status}")] {
+    for label in [ui::START_BUTTON, &format!("{icon} {status}")] {
         assert!(find(&app, id, label), "{label}");
     }
-    for label in ["History", "Settings", "About", "Quit"] {
+    for label in ["History", "Refresh", "Settings", "About", "Quit"] {
         assert!(!find(&app, id, label), "no {label}");
     }
-    click(&mut app, id, "Refresh");
+    let mut ui = iced_test::simulator(app.view(id));
+    let refresh = ui
+        .find(iced::widget::Id::new(ui::REFRESH_ID))
+        .unwrap()
+        .bounds();
+    let start = ui.find(ui::START_BUTTON).unwrap().bounds();
+    assert!(
+        refresh.x < start.x,
+        "reload icon at the left, Start… at the right"
+    );
+    assert!(
+        (refresh.center_y() - start.center_y()).abs() < 2.0,
+        "one row"
+    );
+    drop(ui);
+    click(&mut app, id, iced::widget::Id::new(ui::REFRESH_ID));
     assert_eq!(next_command(&mut rx), Command::Refresh);
 }
 
@@ -539,12 +566,35 @@ fn core_state(app: &mut App, s: AppState) -> Vec<Effect> {
     app.update(Message::Core(CoreEvent::State(Box::new(s))))
 }
 
-/// Clicks a button in a window's view and feeds the messages back.
-fn click(app: &mut App, id: window::Id, label: &str) -> Vec<Effect> {
+/// Clicks a button (by label or widget id) in a window's view and feeds
+/// the messages back.
+fn click<S>(app: &mut App, id: window::Id, target: S) -> Vec<Effect>
+where
+    S: iced_test::Selector + Send + std::fmt::Debug,
+    S::Output: iced_test::selector::Bounded + Clone + Send + Sync + 'static,
+{
+    let name = format!("{target:?}");
     let mut ui = iced_test::simulator(app.view(id));
-    ui.click(label).unwrap_or_else(|_| panic!("no {label}"));
+    ui.click(target).unwrap_or_else(|_| panic!("no {name}"));
     let messages: Vec<_> = ui.into_messages().collect();
     messages.into_iter().flat_map(|m| app.update(m)).collect()
+}
+
+/// Picks in the account selector (the simulator cannot open a pick list,
+/// so the pick is sent as its message).
+fn choose(
+    app: &mut App,
+    id: window::Id,
+    owner: Owner,
+    choice: ui::settings::AccountChoice,
+) -> Vec<Effect> {
+    assert!(find(app, id, ui::settings::ACCOUNT_LABEL), "selector shown");
+    app.update(Message::ChooseAccount(owner, choice))
+}
+
+/// Picks "Add new…" in the account selector.
+fn add_new(app: &mut App, id: window::Id, owner: Owner) {
+    choose(app, id, owner, ui::settings::AccountChoice::AddNew);
 }
 
 /// Picks a provider from the connect drop-down (the simulator cannot open a
@@ -610,8 +660,16 @@ fn continue_without_account_finishes_onboarding() {
     let mut rx = with_core(&mut app);
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Welcome);
-    assert!(find(&app, id, ui::connect::PROVIDER_LABEL));
-    let effects = click(&mut app, id, ui::welcome::CONTINUE_LOCAL);
+    assert!(
+        !find(&app, id, ui::connect::PROVIDER_LABEL),
+        "providers only after Add new…"
+    );
+    let effects = choose(
+        &mut app,
+        id,
+        Owner::Welcome,
+        ui::settings::AccountChoice::Local,
+    );
     assert!(effects.contains(&Effect::CloseWindow(id)));
     assert!(app.settings().onboarding_done);
     assert!(matches!(next_command(&mut rx), Command::SaveSettings(s) if s.onboarding_done));
@@ -638,6 +696,7 @@ fn connect_from_welcome_verifies_saves_and_opens_main() {
     core_state(&mut app, state(vec![]));
     let main = open(&mut app);
     let id = open_kind(&mut app, WindowKind::Welcome);
+    add_new(&mut app, id, Owner::Welcome);
     pick_provider(&mut app, id, "Fake");
     assert!(find(&app, id, "1. Open the admin page"));
     assert!(find(&app, id, "https://fake.example/keys"));
@@ -700,6 +759,7 @@ fn failed_verification_shows_error_and_back_returns_to_choices() {
     let _rx = with_core(&mut app);
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Welcome);
+    add_new(&mut app, id, Owner::Welcome);
     pick_provider(&mut app, id, "Fake");
     app.update(Message::Connect(
         Owner::Welcome,
@@ -715,7 +775,7 @@ fn failed_verification_shows_error_and_back_returns_to_choices() {
     }));
     assert!(find(&app, id, "Fake rejected the credentials: invalid key"));
     click(&mut app, id, "Back");
-    assert!(find(&app, id, ui::welcome::CONTINUE_LOCAL));
+    assert!(find(&app, id, ui::settings::ACCOUNT_LABEL));
 }
 
 #[test]
@@ -725,7 +785,7 @@ fn settings_add_account_flow() {
     app.settings.onboarding_done = true;
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Settings);
-    click(&mut app, id, "Add account");
+    add_new(&mut app, id, Owner::Settings);
     assert!(find(&app, id, ui::connect::PROVIDER_LABEL), "dialog open");
     pick_provider(&mut app, id, "Fake");
     app.update(Message::Connect(
@@ -747,7 +807,6 @@ fn settings_add_account_flow() {
         Command::AddAccount { replace: None, .. }
     ));
     app.update(Message::Core(CoreEvent::AccountSaved(AccountId::new())));
-    assert!(find(&app, id, "Add account"));
     assert!(!find(&app, id, "Cancel"), "dialog closed");
 }
 
@@ -759,27 +818,37 @@ fn settings_add_account_dialog_cancels() {
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Settings);
     assert!(!find(&app, id, ui::connect::PROVIDER_LABEL));
-    click(&mut app, id, "Add account");
+    add_new(&mut app, id, Owner::Settings);
     assert!(find(&app, id, ui::connect::PROVIDER_LABEL));
     click(&mut app, id, "Cancel");
     assert!(!find(&app, id, ui::connect::PROVIDER_LABEL), "closed");
 }
 
 #[test]
-fn set_current_and_remove_with_confirmation() {
+fn select_account_then_remove_with_confirmation() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);
     app.settings.onboarding_done = true;
-    let mut other = account_view(3, None);
+    let current = account_view(3, None);
+    let mut other = account_view(0, None);
     other.current = false;
     let other_id = other.account.id;
-    core_state(&mut app, state(vec![other]));
+    let other_choice = ui::settings::AccountChoice::of(&other);
+    let current_id = current.account.id;
+    let current_choice = ui::settings::AccountChoice::of(&current);
+    let mut s = state(vec![current, other]);
+    s.current = Some(current_id);
+    core_state(&mut app, s);
     let id = open_kind(&mut app, WindowKind::Settings);
-    click(&mut app, id, "Make current");
+    assert!(!find(&app, id, "Sync entries…"), "gone");
+    choose(&mut app, id, Owner::Settings, current_choice);
+    assert_eq!(no_commands(&mut rx), 0, "already selected: no switch");
+    choose(&mut app, id, Owner::Settings, other_choice);
     assert_eq!(
         next_command(&mut rx),
         Command::SetCurrentAccount(Some(other_id))
     );
+    // Remove acts on the selected (current) account.
     click(&mut app, id, "Remove");
     assert!(find(
         &app,
@@ -790,8 +859,22 @@ fn set_current_and_remove_with_confirmation() {
     click(&mut app, id, "Cancel");
     assert!(rx.try_recv().is_err());
     click(&mut app, id, "Remove");
-    app.update(Message::ConfirmRemove(other_id));
-    assert_eq!(next_command(&mut rx), Command::RemoveAccount(other_id));
+    app.update(Message::ConfirmRemove(current_id));
+    assert_eq!(next_command(&mut rx), Command::RemoveAccount(current_id));
+    // Local: neither Refresh catalog nor Remove.
+    choose(
+        &mut app,
+        id,
+        Owner::Settings,
+        ui::settings::AccountChoice::Local,
+    );
+    assert_eq!(next_command(&mut rx), Command::SetCurrentAccount(None));
+    let mut local = state(vec![]);
+    local.current = None;
+    core_state(&mut app, local);
+    assert!(!find(&app, id, "Refresh catalog"));
+    assert!(!find(&app, id, "Remove"));
+    assert!(find(&app, id, "Local clients, projects and activities"));
 }
 
 #[test]
@@ -851,7 +934,7 @@ fn status_bar_retry_and_auth_click() {
     let (icon, text) = ui::status::label(&app.core_state().connectivity, |t| {
         ui::TimeFormat::default().clock(t)
     });
-    click(&mut app, id, &format!("{icon} {text}"));
+    click(&mut app, id, format!("{icon} {text}"));
     assert_eq!(next_command(&mut rx), Command::RetryNow);
 }
 
@@ -887,6 +970,19 @@ fn catch_up_question_in_main_window() {
     );
     click(&mut app, id, "Not now");
     assert_eq!(next_command(&mut rx), Command::DismissCatchUp);
+    // Dismissed: the footer shows the count and asks again on a click.
+    core_state(
+        &mut app,
+        AppState {
+            catch_up_waiting: 2,
+            provider_name: "Fake".into(),
+            ..state(vec![])
+        },
+    );
+    click(&mut app, id, "2 entries not in Fake");
+    assert_eq!(next_command(&mut rx), Command::OfferCatchUp);
+    core_state(&mut app, state(vec![]));
+    assert!(!find(&app, id, "2 entries not in Fake"), "none waiting");
 }
 
 #[test]
@@ -924,6 +1020,7 @@ fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
+    add_new(&mut app, id, Owner::Welcome);
     pick_provider(&mut app, id, "Jibble");
     assert!(find(&app, id, "Client ID"));
     assert!(find(&app, id, "Client secret"));
@@ -973,6 +1070,7 @@ fn solidtime_connect_asks_for_the_organization_before_saving() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
+    add_new(&mut app, id, Owner::Welcome);
     pick_provider(&mut app, id, "solidtime");
     assert!(find(&app, id, "Server URL"));
     assert!(find(&app, id, "API token"));
@@ -1041,6 +1139,7 @@ fn clockify_connect_asks_for_the_key_and_a_workspace_without_a_mode_picker() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
+    add_new(&mut app, id, Owner::Welcome);
     pick_provider(&mut app, id, "Clockify");
     assert!(find(&app, id, "API key"));
     app.update(Message::Connect(
@@ -1104,6 +1203,7 @@ fn toggl_connect_asks_for_the_workspace_before_saving() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
+    add_new(&mut app, id, Owner::Welcome);
     pick_provider(&mut app, id, "Toggl");
     assert!(find(&app, id, "API key"));
     assert!(find(
@@ -1170,6 +1270,7 @@ fn kimai_connect_takes_url_and_token_and_warns_about_plain_http() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
+    add_new(&mut app, id, Owner::Welcome);
     pick_provider(&mut app, id, "Kimai");
     assert!(find(&app, id, "Server URL"));
     assert!(find(&app, id, "API token"));
@@ -1246,7 +1347,9 @@ fn start_and_stop_from_the_main_window_reach_core() {
         },
     );
     app.now = start + jiff::SignedDuration::from_mins(5);
-    assert!(find(&app, id, "0:05:00"), "elapsed shown");
+    assert!(find(&app, id, "00:05:00"), "elapsed shown");
+    assert!(!find(&app, id, ui::START_BUTTON), "Stop instead of Start…");
+    assert!(find(&app, id, "Stop at…"));
     click(&mut app, id, "Stop");
     assert_eq!(next_command(&mut rx), Command::Stop { end: None });
 }
@@ -1320,7 +1423,7 @@ fn running_entry_stays_above_the_history() {
     let running_y = ui.find("running one").unwrap().bounds().y;
     let finished_y = ui.find("finished one").unwrap().bounds().y;
     assert!(running_y < finished_y, "running entry first");
-    assert!(ui.find("0:05:00").is_ok(), "elapsed time shown");
+    assert!(ui.find("00:05:00").is_ok(), "elapsed time shown");
 }
 
 /// Commands other than window notices sent so far.
@@ -1373,12 +1476,21 @@ fn delete_asks_first() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);
     let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
-    click(&mut app, id, "Delete");
+    let delete = ui::history::row_id("delete", done.id);
+    click(&mut app, id, delete.clone());
     assert!(find(&app, id, "Delete finished one?"));
+    let time = app.options.time_format;
+    for line in [
+        format!("Start: {}", time.date_time(done.start)),
+        format!("End: {}", time.date_time(done.end.unwrap())),
+        "Duration: 00:30:00".to_owned(),
+    ] {
+        assert!(find(&app, id, &line), "{line}");
+    }
     click(&mut app, id, "Cancel");
     assert!(!find(&app, id, "Delete finished one?"));
     assert_eq!(no_commands(&mut rx), 0, "cancel sends nothing");
-    click(&mut app, id, "Delete");
+    click(&mut app, id, delete);
     app.update(Message::ConfirmDelete(true));
     assert_eq!(
         next_command(&mut rx),
@@ -1396,9 +1508,9 @@ fn edit_and_delete_are_disabled_when_the_provider_cannot() {
         delete: false,
         ..Default::default()
     };
-    let (id, _) = with_finished_entry(&mut app, caps);
-    click(&mut app, id, "Edit");
-    click(&mut app, id, "Delete");
+    let (id, done) = with_finished_entry(&mut app, caps);
+    click(&mut app, id, ui::history::row_id("row", done.id));
+    click(&mut app, id, ui::history::row_id("delete", done.id));
     assert!(!find(&app, id, "Edit entry"), "no dialog");
     assert!(!find(&app, id, "Delete finished one?"));
     assert_eq!(no_commands(&mut rx), 0);
@@ -1419,7 +1531,11 @@ fn editing_the_running_start_updates_elapsed_time() {
             ..state(vec![])
         },
     );
-    click(&mut app, id, "Edit");
+    click(
+        &mut app,
+        id,
+        iced::widget::Id::new(ui::running_entry::SUMMARY_ID),
+    );
     assert!(find(&app, id, "Edit entry"));
     assert!(matches!(next_command(&mut rx), Command::PreviewEdit { .. }));
     let earlier = ui::time_input::TimeInput::local(start - jiff::SignedDuration::from_mins(15));
@@ -1458,8 +1574,8 @@ fn editing_the_running_start_updates_elapsed_time() {
         },
     );
     app.now = start + jiff::SignedDuration::from_mins(5);
-    let elapsed = tt_core::timer::format_elapsed(saved.start, app.now);
-    assert!(elapsed.starts_with("0:2"), "about 20 minutes: {elapsed}");
+    let elapsed = tt_core::timer::format_hms(app.now.duration_since(saved.start));
+    assert!(elapsed.starts_with("00:2"), "about 20 minutes: {elapsed}");
     assert!(find(&app, id, &elapsed));
 }
 
@@ -1468,7 +1584,7 @@ fn a_refused_edit_reopens_the_dialog() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);
     let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
-    click(&mut app, id, "Edit");
+    click(&mut app, id, ui::history::row_id("row", done.id));
     let Command::PreviewEdit { entry, mode } = next_command(&mut rx) else {
         panic!("no preview")
     };
@@ -1498,6 +1614,121 @@ fn a_refused_edit_reopens_the_dialog() {
     // An accepted edit (a new snapshot) does not come back.
     click(&mut app, id, "Cancel");
     assert!(!find(&app, id, "Edit entry"));
+}
+
+/// A finished "Intranet" entry with a project-scoped "Review" activity, and
+/// a catalog with Acme / Website too.
+fn with_catalog_entry(app: &mut App) -> (window::Id, tt_core::model::TimeEntry) {
+    use tt_core::model::{Activity, Catalog, Client, Project};
+    let (id, mut done) = with_finished_entry(app, tt_core::provider::Capabilities::default());
+    done.project = Some("Intranet".into());
+    done.activity = Some("Review".into());
+    let project = |id: &str, name: &str, client: Option<&str>| Project {
+        id: id.into(),
+        name: name.into(),
+        client_id: client.map(Into::into),
+        archived: false,
+        color: None,
+    };
+    let catalog = Catalog {
+        clients: vec![Client {
+            id: "c1".into(),
+            name: "Acme".into(),
+            archived: false,
+            color: None,
+        }],
+        projects: vec![
+            project("p1", "Website", Some("c1")),
+            project("p2", "Intranet", None),
+        ],
+        activities: vec![Activity {
+            id: "a1".into(),
+            name: "Review".into(),
+            project_id: Some("p2".into()),
+            archived: false,
+        }],
+        break_types: vec![],
+    };
+    let mut s = app.core_state().clone();
+    s.history = std::sync::Arc::new(vec![done.clone()]);
+    s.catalog = std::sync::Arc::new(catalog);
+    core_state(app, s);
+    (id, done)
+}
+
+/// Opens the inline drop-down from the names label, types `typed` into it
+/// and presses `key`; feeds the messages back.
+fn inline_names(app: &mut App, id: window::Id, label: &str, typed: &str, key: Named) {
+    let effects = click(app, id, label);
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::FocusInlineNames)),
+        "the drop-down takes focus"
+    );
+    let mut ui = iced_test::simulator(app.view(id));
+    ui.click(iced::widget::Id::new(ui::inline_names::EDITOR_ID))
+        .expect("drop-down shown");
+    ui.typewrite(typed);
+    ui.tap_key(Key::Named(key));
+    let messages: Vec<_> = ui.into_messages().collect();
+    for m in messages {
+        app.update(m);
+    }
+}
+
+#[test]
+fn inline_client_project_enter_saves_escape_rolls_back() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let (id, done) = with_catalog_entry(&mut app);
+    let editor = || iced::widget::Id::new(ui::inline_names::EDITOR_ID);
+    // Escape: closed, nothing saved.
+    inline_names(&mut app, id, "Intranet · Review", "acme", Named::Escape);
+    assert!(
+        iced_test::simulator(app.view(id)).find(editor()).is_err(),
+        "closed"
+    );
+    assert!(find(&app, id, "Intranet · Review"), "old names kept");
+    assert_eq!(no_commands(&mut rx), 0, "Escape saves nothing");
+    // The project it already has: nothing to save.
+    inline_names(&mut app, id, "Intranet · Review", "intranet", Named::Enter);
+    assert_eq!(no_commands(&mut rx), 0, "unchanged");
+    // Enter: the highlighted match is saved through the sync queue.
+    inline_names(&mut app, id, "Intranet · Review", "acme web", Named::Enter);
+    let Command::Change(Change::Edit {
+        entry,
+        mode: None,
+        linked,
+    }) = next_command(&mut rx)
+    else {
+        panic!("no edit")
+    };
+    assert_eq!(entry.id, done.id);
+    assert_eq!(
+        (entry.client.as_deref(), entry.project.as_deref()),
+        (Some("Acme"), Some("Website")),
+        "the project's client follows"
+    );
+    assert_eq!(entry.activity, None, "Intranet's activity cleared");
+    assert_eq!(linked, []);
+    assert!(
+        iced_test::simulator(app.view(id)).find(editor()).is_err(),
+        "closed after saving"
+    );
+    // A refusal opens the edit dialog with the picked names.
+    app.update(Message::Core(worker::Event::Notice("Refused".into())));
+    assert!(find(&app, id, "Edit entry"), "dialog reopened");
+}
+
+#[test]
+fn a_dialog_closes_the_inline_drop_down() {
+    let (mut app, _dir) = app();
+    let (id, _) = with_catalog_entry(&mut app);
+    click(&mut app, id, "Intranet · Review");
+    assert!(app.inline_names.is_some());
+    app.update(Message::ShowStart(true));
+    assert!(app.inline_names.is_none(), "closed under the Start dialog");
 }
 
 mod idle;

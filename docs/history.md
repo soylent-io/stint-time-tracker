@@ -1,20 +1,27 @@
 # History
 
-Below the toolbar, the main window lists your finished entries. A running entry is shown above the list, so it always comes first.
+Below its top row, the main window lists your finished entries. A running entry is shown in the top row, above the list.
 
 ## Order and days
 
 - Entries are sorted by **end time**, newest first.
-- They are grouped under day headers ("Today", "Yesterday", then the date) in your computer's time zone. Each header shows that day's total as `h:mm`.
+- They are grouped under day headers ("Today", "Yesterday", then the date) in your computer's time zone. Each header shows that day's total as `HH:MM:SS`.
 - An entry belongs to the day it **ended**.
+- Every day an entry covers has a header, also a day on which no entry ended (the start day of an overnight entry): that header shows the day's total and no rows.
 
 ## Entries crossing midnight
 
-An entry that ends on a later day shows how many days later, e.g. `23:30 – 01:15 (+1)`. It is listed under the day it ended. Day totals count only the part inside each day: here, 0:30 goes to the first day and 1:15 to the second. The row shows the full duration.
+An entry that ends on a later day shows how many days later, e.g. `23:30 – 01:15 (+1)`. It is listed under the day it ended. Day totals count only the part inside each day: here, 00:30:00 goes to the first day and 01:15:00 to the second, also when nothing else was tracked on the first day. Breaks crossing midnight are split the same way, and days with a daylight-saving change count their real length (23 or 25 hours). The row shows the full duration.
 
 ## Rows
 
-Each row shows the start and end time, the duration, the project, client and activity (activity only when the provider has activities), and the description. Fields that are not set stay empty.
+Each row shows the start and end time, the duration (`HH:MM:SS`), the project, client and activity (activity only when the provider has activities), and the description. Fields that are not set stay empty.
+
+Project, client and activity stay on one line; a long label is cut off at the row's width, and hovering it shows the full text. When the provider gives the project a color (Clockify, Toggl, solidtime, Kimai), the label is drawn on that color, else on the client's color (Kimai); the text is black or white, whichever reads better on it. Jibble and local-only entries have no colors.
+
+Click a row to edit it (see [Editing](editing.md)); the row is highlighted while the pointer is over it. Click its project/client label to change them right there. The row's own icons act on their own; hover one for its name: **Start again** (round arrow) and **Delete** (trash bin).
+
+The scrollbar sits beside the rows, so it never covers their icons.
 
 Times follow your system's clock format (24-hour or AM/PM). The app reads the format when it starts, so restart it after changing that setting.
 
@@ -22,8 +29,8 @@ Times follow your system's clock format (24-hour or AM/PM). The app reads the fo
 
 With a provider connected, each row shows:
 
-- **✓ synced**: the provider has the entry as shown.
-- **not synced**: a change is still waiting to be sent, was rejected, or was made while another provider was active. Click it to see why, e.g. the provider's error message; a rejected change has a **Retry** button.
+- **Synced** (blue checkmark): the provider has the entry as shown.
+- **Not synced** (gray cross in a circle): a change is still waiting to be sent, was rejected, or was made while another provider was active. Click it to see why, e.g. the provider's error message; a rejected change has a **Retry** button.
 
 In local-only mode, rows have no marker.
 
@@ -35,6 +42,6 @@ After you scroll back to the top, the app drops the oldest periods beyond about 
 
 ## Refresh and Start again
 
-**Refresh** (top right of the main window) fetches every loaded period from the provider again, e.g. after you changed something in the provider's web app. The list also refreshes when the window opens and every 5 minutes while it is open.
+**Refresh** (the reload icon at the far left of the top row) fetches every loaded period and the catalog from the provider again, e.g. after you changed something in the provider's web app. The list also refreshes when the window opens and every 5 minutes while it is open.
 
 **Start again** on a row starts a new entry now, with that row's client, project, activity and description.

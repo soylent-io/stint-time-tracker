@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use tt_core::model::{AccountId, RemoteRef, SyncMode, SyncTarget, TimeEntry};
+use tt_core::model::{AccountId, RemoteRef, Rgb, SyncMode, SyncTarget, TimeEntry};
 use tt_core::provider::{DateRange, Provider, ProviderError, RequiredField};
 use tt_provider_kimai::Kimai;
 use tt_provider_kimai::provider::credentials;
@@ -239,6 +239,10 @@ async fn catalog_maps_customers_projects_and_scoped_activities() {
         .map(|c| (c.id.as_str(), c.name.as_str(), c.archived))
         .collect();
     assert_eq!(clients, [("1", "Acme", false), ("2", "Old Customer", true)]);
+    // Unset colors: the color Kimai shows ("color-safe").
+    assert_eq!(catalog.clients[0].color, Rgb::parse("#041fd1"));
+    let website = catalog.projects.iter().find(|p| p.id == "1").unwrap();
+    assert_eq!(website.color, Rgb::parse("#FF9800"));
     let projects: Vec<_> = catalog
         .projects
         .iter()

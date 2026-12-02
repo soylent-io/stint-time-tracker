@@ -16,7 +16,7 @@ use reqwest::{Method, Url};
 use serde_json::{Value, json};
 use tt_core::model::{
     Activity, Catalog, Client as CatalogClient, EntryKind, Identity, ORGANIZATION_KEY,
-    OrganizationChoice, Project, RemoteRef, SyncMode, SyncTarget, TimeEntry,
+    OrganizationChoice, Project, RemoteRef, Rgb, SyncMode, SyncTarget, TimeEntry,
 };
 use tt_core::provider::{
     Capabilities, CredentialField, Credentials, DateRange, Provider, ProviderError, RemoteEntry,
@@ -561,6 +561,7 @@ impl Provider for Clockify {
                     id: c.id,
                     name: c.name,
                     archived: c.archived,
+                    color: None,
                 })
                 .collect(),
             projects: projects
@@ -570,6 +571,7 @@ impl Provider for Clockify {
                     name: p.name,
                     client_id: p.client_id.filter(|c| !c.is_empty()),
                     archived: p.archived,
+                    color: p.color.as_deref().and_then(Rgb::parse),
                 })
                 .collect(),
             activities,

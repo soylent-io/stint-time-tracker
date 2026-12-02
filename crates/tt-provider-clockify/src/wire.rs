@@ -54,6 +54,9 @@ pub struct WireProject {
     pub archived: bool,
     #[serde(default)]
     pub billable: bool,
+    /// `#RRGGBB`; absent or null without a color.
+    #[serde(default)]
+    pub color: Option<String>,
     /// `None` when the answer carries no task list.
     pub tasks: Option<Vec<WireTask>>,
 }

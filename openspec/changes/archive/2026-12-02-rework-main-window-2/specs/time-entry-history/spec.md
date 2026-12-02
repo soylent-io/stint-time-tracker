@@ -1,0 +1,96 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Entry row content
+Each row SHALL show start time, end time, duration, client, project, activity (when the provider supports activities), description and a synced / not synced indicator for the current provider (no indicator in local-only mode). Missing optional values MUST be shown as empty, not as placeholders that look like data. The synced indicator SHALL be a blue thin checkmark and the not-synced indicator a gray thin cross in a circle, each with a tooltip naming its state.
+
+#### Scenario: Entry without project
+- **WHEN** an entry has no client or project
+- **THEN** its row shows the times, duration and description, and leaves the client and project empty
+
+#### Scenario: Not synced
+- **WHEN** an entry is not yet synced to the current provider
+- **THEN** its row shows the not-synced indicator
+
+#### Scenario: Sync error
+- **WHEN** an entry failed to sync to the current provider
+- **THEN** its row shows the not-synced indicator and the error on hover or selection
+
+#### Scenario: Synced
+- **WHEN** an entry is synced to the current provider
+- **THEN** its row shows the blue checkmark and no text
+
+### Requirement: Grouped by day with totals
+Rows SHALL be grouped under day headers in the local time zone, each showing that day's total tracked time as `HH:MM:SS`. An entry SHALL appear under the day of its end time.
+
+#### Scenario: Day total
+- **WHEN** today has entries of 1:30 and 2:00
+- **THEN** today's header shows 03:30:00
+
+### Requirement: Entries crossing midnight
+An entry spanning midnight SHALL show both dates in its time range. Day totals MUST count only the part of the entry that falls inside each day. Every loaded day an entry covers SHALL have a day header, even when no entry ended on that day; such a header lists no rows and shows that day's share (work and breaks).
+
+#### Scenario: Overnight entry
+- **WHEN** an entry runs from 23:30 to 01:15 the next day
+- **THEN** its row shows "23:30 – 01:15 (+1)", the first day's total includes 00:30:00 and the second day's total includes 01:15:00
+
+#### Scenario: Only entry on its start day
+- **WHEN** the only entry touching Monday runs from Monday 23:30 to Tuesday 01:15
+- **THEN** a Monday header with no rows shows 00:30:00, and the row is listed under Tuesday
+
+#### Scenario: Entry over several days
+- **WHEN** an entry runs from Monday 22:00 to Wednesday 02:00 and no other entries exist
+- **THEN** Monday shows 02:00:00, Tuesday 24:00:00 and Wednesday 02:00:00, and the row is listed under Wednesday
+
+### Requirement: Refresh
+The user SHALL be able to refresh the history with the reload icon at the far left of the main window's top row, which re-fetches all loaded date ranges from the provider and reloads the catalog. The history list has no heading of its own.
+
+#### Scenario: Manual refresh
+- **WHEN** the user presses the reload icon after adding an entry in the provider's web app
+- **THEN** the new entry appears in the list
+
+### Requirement: Row actions
+Each finished entry row SHALL offer "Start again". Edit and delete actions SHALL be offered when the provider supports them. The actions SHALL be icons with tooltips: start again a thick round clockwise arrow and delete a thin trash bin; a blocked action is disabled with the reason as its tooltip. Editing is offered by clicking the row (see `time-entry-editing`), not by an icon.
+
+#### Scenario: Start again from a row
+- **WHEN** the user chooses "Start again" on a row
+- **THEN** a new entry starts now with that row's client, project, activity and description
+
+#### Scenario: Action tooltips
+- **WHEN** the user hovers the trash bin icon of a row
+- **THEN** a tooltip reads "Delete"
+
+## ADDED Requirements
+
+### Requirement: Row durations as HH:MM:SS
+Each finished row SHALL show its duration as `HH:MM:SS`, hours at least two digits.
+
+#### Scenario: Short entry
+- **WHEN** an entry lasted 1 hour 30 minutes
+- **THEN** its row shows 01:30:00
+
+### Requirement: Project label on one line
+The client, project and activity of a row and of the running entry SHALL be shown on one line that never wraps; a label wider than the space left is cut off at that width and its full text is shown as a tooltip.
+
+#### Scenario: Long project name
+- **WHEN** a project name is wider than the row
+- **THEN** the label stays on one line, cut off at the row's width, and hovering it shows the full name
+
+### Requirement: Project colors
+When the entry's project has a color in the cached catalog, its label SHALL be drawn on that color; else the client's color; else no background. The label text SHALL be black or white, whichever contrasts more with the color, in light and dark themes alike.
+
+#### Scenario: Colored project
+- **WHEN** an entry's project has the color #2da608 at the current provider
+- **THEN** its label is drawn on #2da608 with the more contrasting of black or white text
+
+#### Scenario: No color
+- **WHEN** neither the project nor the client has a color (e.g. Jibble or local)
+- **THEN** the label is plain text with no background
+
+### Requirement: Scrollbar beside the rows
+The history's vertical scrollbar SHALL sit in its own space at the right of the list, so it never covers row content or buttons, in light and dark themes.
+
+#### Scenario: Long history
+- **WHEN** the history is longer than the window and its scrollbar shows
+- **THEN** every row's delete icon lies fully left of the scrollbar

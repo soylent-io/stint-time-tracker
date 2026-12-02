@@ -4,24 +4,27 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use iced::widget::{Column, button, column, container, lazy, row, scrollable, space, tooltip};
+use iced::widget::scrollable::{Direction, Scrollbar};
+use iced::widget::{Column, button, column, container, lazy, row, scrollable, space};
 use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use tt_core::history::{self, SyncMark};
-use tt_core::model::{AccountId, EntryId, TimeEntry};
-use tt_core::timer::{self, format_duration};
+use tt_core::model::{AccountId, Catalog, EntryId, Rgb, TimeEntry};
+use tt_core::timer::{self, format_hms};
 use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
-use super::style::{STYLE, body, small};
+use super::icons::{self, Icon};
+use super::inline_names::{self, InlineNames};
+use super::style::{STYLE, body, edit_surface, small, with_tooltip};
 
 /// Estimated row height, for "within 10 rows of the end".
 const ROW_HEIGHT: f32 = 44.0;
 const PRELOAD_ROWS: f32 = 10.0;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Msg {
     Scrolled {
         offset: f32,
@@ -39,6 +42,8 @@ pub enum Msg {
     Select(EntryId),
     /// Send a rejected entry again.
     Retry(EntryId),
+    /// The inline client/project drop-down (handled by the app).
+    Names(inline_names::Msg),
 }
 
 /// What the list shows, rebuilt only when its inputs change (not on every
@@ -59,6 +64,8 @@ struct Model {
 #[derive(Debug, Clone, PartialEq)]
 struct Inputs {
     history: Arc<Vec<TimeEntry>>,
+    /// For the project colors.
+    catalog: Arc<Catalog>,
     pages: usize,
     current: Option<AccountId>,
     activities: bool,
@@ -76,6 +83,7 @@ impl Inputs {
     /// entries is a new `Arc`).
     fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.history, &other.history)
+            && Arc::ptr_eq(&self.catalog, &other.catalog)
             && self.pages == other.pages
             && self.current == other.current
             && self.activities == other.activities
@@ -101,6 +109,8 @@ struct RowData {
     times: String,
     duration: String,
     names: String,
+    /// The project's (or client's) provider color.
+    color: Option<Rgb>,
     description: String,
     mark: SyncMark,
     selected: bool,
@@ -136,6 +146,7 @@ impl HistoryView {
         let tz = TimeZone::system();
         let inputs = Inputs {
             history: core.history.clone(),
+            catalog: core.catalog.clone(),
             pages: core.history_pages,
             current: core.current,
             activities: core.capabilities.activities,
@@ -149,7 +160,11 @@ impl HistoryView {
         if self.model.as_ref().is_some_and(|m| m.inputs.same(&inputs)) {
             return;
         }
-        let days = history::days(&inputs.history, &tz);
+        let days = history::days(
+            &inputs.history,
+            &tz,
+            history::first_day(inputs.pages, inputs.today),
+        );
         let rows_per_page = history::rows_per_page(&days, inputs.pages, inputs.today);
         let caps = &core.capabilities;
         let model = Model {
@@ -215,12 +230,12 @@ impl HistoryView {
 
     pub fn update(
         &mut self,
-        msg: Msg,
+        msg: &Msg,
         core: &AppState,
         now: Timestamp,
         time: TimeFormat,
     ) -> Option<Command> {
-        match msg {
+        match *msg {
             Msg::Scrolled {
                 offset,
                 height,
@@ -242,7 +257,7 @@ impl HistoryView {
             }
             Msg::More => self.load_more(core),
             Msg::StartAgain(id) => Some(Command::StartAgain(id)),
-            Msg::Edit(_) | Msg::Delete(_) => None,
+            Msg::Edit(_) | Msg::Delete(_) | Msg::Names(_) => None,
             Msg::Retry(id) => Some(Command::RetryEntry(id)),
             Msg::Select(id) => {
                 self.selected = (self.selected != Some(id)).then_some(id);
@@ -263,15 +278,15 @@ pub fn time_range(entry: &TimeEntry, tz: &TimeZone, time: TimeFormat) -> String 
     }
 }
 
-/// "7:25", or "7:25 · break 0:35" when the day has breaks.
+/// "07:25:00", or "07:25:00 · break 00:35:00" when the day has breaks.
 fn day_total(day: &history::Day<'_>) -> String {
     if day.breaks.is_zero() {
-        format_duration(day.total)
+        format_hms(day.total)
     } else {
         format!(
             "{} · break {}",
-            format_duration(day.total),
-            format_duration(day.breaks)
+            format_hms(day.total),
+            format_hms(day.breaks)
         )
     }
 }
@@ -281,13 +296,14 @@ fn row_data(entry: &TimeEntry, inputs: &Inputs, tz: &TimeZone) -> RowData {
         id: entry.id,
         times: time_range(entry, tz, inputs.time),
         duration: entry.end.map_or_else(String::new, |end| {
-            format_duration(end.duration_since(entry.start))
+            format_hms(end.duration_since(entry.start))
         }),
         names: if entry.is_break() {
             tt_core::edit::entry_label(entry)
         } else {
             tt_core::edit::entry_names(entry, inputs.activities)
         },
+        color: tt_core::catalog::entry_color(&inputs.catalog, entry, inputs.current),
         description: entry.description.clone(),
         mark: history::sync_mark(entry, inputs.current),
         selected: inputs.selected == Some(entry.id),
@@ -295,56 +311,75 @@ fn row_data(entry: &TimeEntry, inputs: &Inputs, tz: &TimeZone) -> RowData {
     }
 }
 
-/// A row action, disabled with the reason as a tooltip when `blocked`.
-pub fn action<M: Clone + 'static>(
-    label: &'static str,
-    blocked: Option<&str>,
-    msg: M,
-) -> Element<'static, M> {
-    let b = button(small(label));
-    match blocked {
-        None => b.on_press(msg).into(),
-        Some(reason) => tooltip(
-            b,
-            container(small(reason.to_owned()))
-                .padding(4)
-                .style(container::bordered_box),
-            tooltip::Position::Top,
-        )
-        .into(),
-    }
+/// Widget id of a row's icon: `"<action>-<entry id>"`.
+pub fn row_id(action: &str, id: EntryId) -> iced::widget::Id {
+    iced::widget::Id::from(format!("{action}-{id}"))
 }
 
-fn entry_row<M: Clone + 'static>(
+/// A row: click to edit (unless the provider does not allow it), the names
+/// label opens the inline drop-down, icons act on their own.
+fn entry_row<'a, M: Clone + 'static>(
     d: &RowData,
     model: &Model,
+    editing: Option<&'a InlineNames>,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
-) -> Element<'static, M> {
-    let mark: Element<'static, M> = match &d.mark {
+) -> Element<'a, M> {
+    let mark: Element<'a, M> = match &d.mark {
         SyncMark::None => space::horizontal().width(0).into(),
-        SyncMark::Synced => small("✓ synced").into(),
-        SyncMark::NotSynced { .. } => button(small("not synced"))
-            .style(button::text)
-            .padding(0)
-            .on_press(wrap(Msg::Select(d.id)))
+        SyncMark::Synced => container(with_tooltip(icons::icon(Icon::Synced), "Synced"))
+            .padding(4)
+            .id(row_id("sync", d.id))
             .into(),
+        SyncMark::NotSynced { .. } => icons::button(
+            Icon::NotSynced,
+            "Not synced (click for details)",
+            row_id("sync", d.id),
+            wrap(Msg::Select(d.id)),
+            None,
+        ),
     };
+    let editable = model.edit_blocked.is_none();
     let main = row![
         column![body(d.times.clone()), small(d.duration.clone())].width(Length::Fixed(150.0)),
-        column![body(d.names.clone()), small(d.description.clone())].width(Length::Fill),
+        column![
+            inline_names::view(
+                &d.names,
+                d.color,
+                STYLE.text_size,
+                (editable && !d.is_break).then_some(d.id),
+                editing,
+                move |m| wrap(Msg::Names(m)),
+            ),
+            small(d.description.clone())
+        ]
+        .spacing(2)
+        .width(Length::Fill),
         mark,
-        button(small("Start again"))
-            .on_press_maybe((!d.is_break).then(|| wrap(Msg::StartAgain(d.id)))),
-        action("Edit", model.edit_blocked.as_deref(), wrap(Msg::Edit(d.id))),
-        action(
+        icons::button(
+            Icon::StartAgain,
+            "Start again",
+            row_id("start-again", d.id),
+            wrap(Msg::StartAgain(d.id)),
+            d.is_break.then_some("A break cannot be started again"),
+        ),
+        icons::button(
+            Icon::Delete,
             "Delete",
+            row_id("delete", d.id),
+            wrap(Msg::Delete(d.id)),
             model.delete_blocked.as_deref(),
-            wrap(Msg::Delete(d.id))
         ),
     ]
     .spacing(STYLE.spacing)
     .align_y(Alignment::Center);
-    let mut col = column![main].spacing(2);
+    let row = container(edit_surface(
+        main,
+        editing.is_some_and(|e| e.id == d.id),
+        model.edit_blocked.as_deref(),
+        wrap(Msg::Edit(d.id)),
+    ))
+    .id(row_id("row", d.id));
+    let mut col = column![row].spacing(2);
     if let (true, SyncMark::NotSynced { error }) = (d.selected, &d.mark) {
         col = col.push(match error {
             // A rejected change waits for the user: retry it.
@@ -373,32 +408,36 @@ fn day_label(date: Date, today: Date) -> String {
     }
 }
 
-/// The model keyed by its version: widgets are rebuilt only when it changes.
-struct Versioned(u64, Arc<Model>);
+/// A day of the model, keyed by the model's version: its widgets are
+/// rebuilt only when the model changes.
+struct DayKey(u64, usize, Arc<Model>);
 
-impl Hash for Versioned {
+impl Hash for DayKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
+        (self.0, self.1).hash(state);
     }
 }
 
-fn rows<M: Clone + 'static>(
+/// Day `index`'s header and rows; `editing` while an inline drop-down is open.
+fn day<'a, M: Clone + 'static>(
     model: &Model,
+    index: usize,
+    editing: Option<&'a InlineNames>,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
-) -> Element<'static, M> {
-    let mut list: Column<'static, M> = column![].spacing(STYLE.spacing / 2.0).width(Length::Fill);
-    for day in &model.days {
-        list = list.push(
-            row![
-                body(day.label.clone()),
-                space::horizontal(),
-                body(day.total.clone())
-            ]
-            .padding([STYLE.spacing / 2.0, 0.0]),
-        );
-        for data in &day.rows {
-            list = list.push(entry_row(data, model, wrap));
-        }
+) -> Element<'a, M> {
+    let day = &model.days[index];
+    let mut list: Column<'a, M> = column![
+        row![
+            body(day.label.clone()),
+            space::horizontal(),
+            body(day.total.clone())
+        ]
+        .padding([STYLE.spacing / 2.0, 0.0])
+    ]
+    .spacing(STYLE.spacing / 2.0)
+    .width(Length::Fill);
+    for data in &day.rows {
+        list = list.push(entry_row(data, model, editing, wrap));
     }
     list.into()
 }
@@ -406,14 +445,24 @@ fn rows<M: Clone + 'static>(
 pub fn view<'a, M: Clone + 'static>(
     state: &'a HistoryView,
     core: &'a AppState,
+    editing: Option<&'a InlineNames>,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     // A lazy child does not report its size: the list fills the width.
     let mut list: Column<'a, M> = column![].spacing(STYLE.spacing / 2.0).width(Length::Fill);
     if let Some(model) = &state.model {
-        list = list.push(lazy(Versioned(state.version, model.clone()), move |v| {
-            rows(&v.1, wrap)
-        }));
+        for (index, d) in model.days.iter().enumerate() {
+            // Cached per day; the day with an open drop-down is built
+            // directly (cached widgets cannot borrow its state).
+            let edited = editing.filter(|e| d.rows.iter().any(|r| r.id == e.id));
+            list = list.push(match edited {
+                Some(_) => day(model, index, edited, wrap),
+                None => lazy(DayKey(state.version, index, model.clone()), move |k| {
+                    day(&k.2, k.1, None, wrap)
+                })
+                .into(),
+            });
+        }
     }
     list = list.push(match state.list_end(core) {
         ListEnd::Loading => Element::from(small("Loading…")),
@@ -422,7 +471,11 @@ pub fn view<'a, M: Clone + 'static>(
             .on_press(wrap(Msg::More))
             .into(),
     });
+    // Embedded: the rows are laid out beside the scrollbar, not under it.
     scrollable(container(list).padding([0.0, STYLE.spacing]))
+        .direction(Direction::Vertical(
+            Scrollbar::new().spacing(STYLE.spacing / 2.0),
+        ))
         .on_scroll(move |v| {
             wrap(Msg::Scrolled {
                 offset: v.absolute_offset().y,
@@ -489,11 +542,11 @@ mod tests {
         );
         let core = core(vec![a, b]);
         let state = shown(&core);
-        let mut ui = iced_test::simulator(view(&state, &core, |m| m));
+        let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
         assert!(ui.find("Today").is_ok());
         assert!(ui.find("Yesterday").is_ok());
-        assert!(ui.find("1:30").is_ok());
-        assert!(ui.find("2:00").is_ok());
+        assert!(ui.find("01:30:00").is_ok(), "row duration and day total");
+        assert!(ui.find("02:00:00").is_ok());
         let first = ui.find("first").unwrap().bounds().y;
         let second = ui.find("second").unwrap().bounds().y;
         assert!(first < second, "newest end first");
@@ -511,8 +564,8 @@ mod tests {
             finished("afternoon", today_at(13, 5), 235),
         ]);
         let state = shown(&core);
-        let mut ui = iced_test::simulator(view(&state, &core, |m| m));
-        assert!(ui.find("7:25 · break 0:35").is_ok());
+        let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
+        assert!(ui.find("07:25:00 · break 00:35:00").is_ok());
         assert!(ui.find("Break: Lunch").is_ok());
         let rows = [
             ui.find("afternoon").unwrap().bounds().y,
@@ -577,36 +630,56 @@ mod tests {
                 SyncState::Outdated,
             ),
         ];
+        let id = |desc: &str, core: &AppState| {
+            core.history
+                .iter()
+                .find(|e| e.description == desc)
+                .unwrap()
+                .id
+        };
         let mut core = core(entries);
+        let (synced, pending) = (id("synced", &core), id("pending", &core));
         {
             let state = shown(&core);
-            let mut ui = iced_test::simulator(view(&state, &core, |m| m));
-            assert!(ui.find("✓ synced").is_err(), "local-only: no marks");
+            let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
+            assert!(
+                ui.find(row_id("sync", synced)).is_err(),
+                "local-only: no marks"
+            );
         }
         core.current = Some(account);
         let mut state = shown(&core);
-        let failed = core
-            .history
-            .iter()
-            .find(|e| e.description == "failed")
-            .unwrap()
-            .id;
+        let failed = id("failed", &core);
         {
-            let mut ui = iced_test::simulator(view(&state, &core, |m| m));
-            assert!(ui.find("✓ synced").is_ok());
-            assert!(ui.find("not synced").is_ok());
+            let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
+            assert!(ui.find(row_id("sync", synced)).is_ok());
+            assert!(ui.find("synced").is_ok(), "only as a description");
+            ui.click(row_id("sync", pending)).unwrap();
+            assert_eq!(
+                ui.into_messages().collect::<Vec<_>>(),
+                [Msg::Select(pending)],
+                "the not-synced icon selects the row"
+            );
+            let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
+            ui.click(row_id("sync", synced)).unwrap();
+            assert_eq!(
+                ui.into_messages().collect::<Vec<_>>(),
+                [Msg::Edit(synced)],
+                "synced: a plain mark, part of the row"
+            );
+            let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
             assert!(
                 ui.find("Period locked").is_err(),
                 "error hidden until selected"
             );
         }
-        state.update(Msg::Select(failed), &core, now(), H24);
-        let mut ui = iced_test::simulator(view(&state, &core, |m| m));
+        state.update(&Msg::Select(failed), &core, now(), H24);
+        let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
         assert!(ui.find("Period locked").is_ok());
         ui.click("Retry").unwrap();
         assert_eq!(ui.into_messages().collect::<Vec<_>>(), [Msg::Retry(failed)]);
         assert_eq!(
-            state.update(Msg::Retry(failed), &core, now(), H24),
+            state.update(&Msg::Retry(failed), &core, now(), H24),
             Some(Command::RetryEntry(failed))
         );
         let not_synced = core
@@ -623,15 +696,83 @@ mod tests {
         let id = e.id;
         let core = core(vec![e]);
         let mut state = shown(&core);
-        let mut ui = iced_test::simulator(view(&state, &core, |m| m));
+        let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
         assert!(ui.find("History").is_err(), "no heading");
-        assert!(ui.find("Refresh").is_err(), "Refresh is in the toolbar");
-        ui.click("Start again").unwrap();
+        assert!(ui.find("Refresh").is_err(), "Refresh is in the top row");
+        ui.click(row_id("start-again", id)).unwrap();
         let msgs: Vec<Msg> = ui.into_messages().collect();
         assert_eq!(msgs, [Msg::StartAgain(id)]);
         assert_eq!(
-            state.update(Msg::StartAgain(id), &core, now(), H24),
+            state.update(&Msg::StartAgain(id), &core, now(), H24),
             Some(Command::StartAgain(id))
+        );
+    }
+
+    #[test]
+    fn click_row_to_edit_names_inline_and_icons_on_their_own() {
+        let mut e = finished("homepage", today_at(0, 0), 30);
+        e.project = Some("Website".into());
+        let id = e.id;
+        let mut core = core(vec![e]);
+        core.capabilities.edit = true;
+        core.capabilities.delete = true;
+        let state = shown(&core);
+        let msgs = |target: iced::widget::Id| {
+            let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
+            ui.click(target).unwrap();
+            ui.into_messages().collect::<Vec<_>>()
+        };
+        assert_eq!(msgs(row_id("row", id)), [Msg::Edit(id)], "the row edits");
+        assert_eq!(
+            msgs(row_id("delete", id)),
+            [Msg::Delete(id)],
+            "not also Edit"
+        );
+        assert_eq!(msgs(row_id("start-again", id)), [Msg::StartAgain(id)]);
+        let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
+        ui.click("Website").unwrap();
+        assert_eq!(
+            ui.into_messages().collect::<Vec<_>>(),
+            [Msg::Names(inline_names::Msg::Open(id))],
+            "the names label opens the drop-down"
+        );
+        // While open: the drop-down instead of the label.
+        let editing = InlineNames::open(id, &core.catalog);
+        let mut ui = iced_test::simulator(view(&state, &core, Some(&editing), |m| m));
+        assert!(
+            ui.find(iced::widget::Id::new(inline_names::EDITOR_ID))
+                .is_ok()
+        );
+        drop(ui);
+        // Without edit permission: no edit, no drop-down.
+        core.capabilities.edit = false;
+        let state = shown(&core);
+        let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
+        ui.click(row_id("row", id)).unwrap();
+        ui.click("Website").unwrap();
+        assert_eq!(ui.into_messages().count(), 0, "read-only");
+    }
+
+    #[test]
+    fn scrollbar_beside_the_row_icons() {
+        let entries = (0..40)
+            .map(|i| finished("row", today_at(0, 0) + SignedDuration::from_mins(i * 10), 5))
+            .collect();
+        let mut core = core(entries);
+        core.capabilities.delete = true;
+        let state = shown(&core);
+        let id = core.history[0].id;
+        let width = 600.0;
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(width, 300.0),
+            view(&state, &core, None, |m| m),
+        );
+        let delete = ui.find(row_id("delete", id)).unwrap().bounds();
+        // The default scrollbar is 10 wide, at the right edge.
+        assert!(
+            delete.x + delete.width <= width - 10.0,
+            "delete icon {delete:?} clear of the scrollbar"
         );
     }
 
@@ -654,15 +795,15 @@ mod tests {
             content: 2_000.0,
         };
         assert_eq!(
-            state.update(far, &core, now(), H24),
+            state.update(&far, &core, now(), H24),
             None,
             "far from the end"
         );
         for pages in 2..=3 {
-            let cmd = state.update(to_end(), &core, now(), H24);
+            let cmd = state.update(&to_end(), &core, now(), H24);
             assert_eq!(cmd, Some(Command::SetHistoryPages(pages)));
             assert_eq!(
-                state.update(to_end(), &core, now(), H24),
+                state.update(&to_end(), &core, now(), H24),
                 None,
                 "not resent while core catches up"
             );
@@ -673,13 +814,13 @@ mod tests {
         core.history_loading = true;
         core.history_complete = false;
         assert_eq!(state.list_end(&core), ListEnd::Loading);
-        assert_eq!(state.update(to_end(), &core, now(), H24), None);
+        assert_eq!(state.update(&to_end(), &core, now(), H24), None);
         // Three empty pages, all pulled: the end.
         core.history_loading = false;
         core.history_complete = true;
         assert_eq!(state.list_end(&core), ListEnd::NoOlder);
-        assert_eq!(state.update(Msg::More, &core, now(), H24), None);
-        let mut ui = iced_test::simulator(view(&state, &core, |m| m));
+        assert_eq!(state.update(&Msg::More, &core, now(), H24), None);
+        let mut ui = iced_test::simulator(view(&state, &core, None, |m| m));
         assert!(ui.find("No older entries").is_ok());
     }
 
@@ -688,14 +829,14 @@ mod tests {
         let core = core(vec![]);
         let mut state = shown(&core);
         assert_eq!(
-            state.update(Msg::More, &core, now(), H24),
+            state.update(&Msg::More, &core, now(), H24),
             Some(Command::SetHistoryPages(2))
         );
-        assert_eq!(state.update(Msg::More, &core, now(), H24), None);
+        assert_eq!(state.update(&Msg::More, &core, now(), H24), None);
         // A tick or snapshot later, core still shows 1 page: ask again.
         state.refresh(&core, now(), H24);
         assert_eq!(
-            state.update(Msg::More, &core, now(), H24),
+            state.update(&Msg::More, &core, now(), H24),
             Some(Command::SetHistoryPages(2))
         );
     }
@@ -712,7 +853,7 @@ mod tests {
             height: 300.0,
             content: 2_000.0,
         };
-        assert_eq!(state.update(top, &core, now(), H24), None);
+        assert_eq!(state.update(&top, &core, now(), H24), None);
         // Over the cap: many rows on the newest page.
         let many: Vec<TimeEntry> = (0..history::ROW_CAP)
             .map(|i| {
@@ -730,7 +871,7 @@ mod tests {
         };
         state.refresh(&core, now(), H24);
         assert_eq!(
-            state.update(top, &core, now(), H24),
+            state.update(&top, &core, now(), H24),
             Some(Command::SetHistoryPages(1))
         );
     }

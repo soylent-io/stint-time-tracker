@@ -158,12 +158,14 @@ fn catalog_round_trips_per_account() {
             id: "c1".into(),
             name: "Acme".into(),
             archived: false,
+            color: Rgb::parse("#8BC34A"),
         }],
         projects: vec![Project {
             id: "p1".into(),
             name: "Web".into(),
             client_id: Some("c1".into()),
             archived: true,
+            color: Rgb::parse("#ef5350"),
         }],
         activities: vec![Activity {
             id: "a1".into(),
@@ -180,6 +182,12 @@ fn catalog_round_trips_per_account() {
     };
     store.replace_catalog(a, &catalog).unwrap();
     assert_eq!(store.catalog(a).unwrap(), catalog);
+    // Unreadable stored color: no color, the catalog still loads.
+    store
+        .conn
+        .execute("UPDATE projects SET color = 'teal'", [])
+        .unwrap();
+    assert_eq!(store.catalog(a).unwrap().projects[0].color, None);
     assert_eq!(store.catalog(AccountId::new()).unwrap(), Catalog::default());
     store.replace_catalog(a, &Catalog::default()).unwrap();
     assert_eq!(store.catalog(a).unwrap(), Catalog::default());
@@ -310,6 +318,7 @@ fn deleting_account_keeps_entries_and_drops_its_data() {
                     id: "c".into(),
                     name: "C".into(),
                     archived: false,
+                    color: None,
                 }],
                 ..Catalog::default()
             },

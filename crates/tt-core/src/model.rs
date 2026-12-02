@@ -299,7 +299,43 @@ impl SyncTarget {
 
 /// Names match ignoring case and surrounding spaces.
 pub fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+    // Char-wise, without allocating: called for every catalog item.
+    fn fold(s: &str) -> impl Iterator<Item = char> + '_ {
+        s.trim().chars().flat_map(char::to_lowercase)
+    }
+    fold(a).eq(fold(b))
+}
+
+/// A provider's color for a project or client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Rgb {
+    /// `#RRGGBB` (either case, surrounding spaces ignored); `None` for
+    /// anything else.
+    pub fn parse(s: &str) -> Option<Self> {
+        let hex = s.trim().strip_prefix('#')?;
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+        Some(Self {
+            r: byte(0)?,
+            g: byte(2)?,
+            b: byte(4)?,
+        })
+    }
+}
+
+/// `#rrggbb`.
+impl fmt::Display for Rgb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+    }
 }
 
 /// A client in a provider's catalog.
@@ -308,6 +344,8 @@ pub struct Client {
     pub id: String,
     pub name: String,
     pub archived: bool,
+    #[serde(default)]
+    pub color: Option<Rgb>,
 }
 
 /// A project, optionally belonging to a client.
@@ -317,6 +355,8 @@ pub struct Project {
     pub name: String,
     pub client_id: Option<String>,
     pub archived: bool,
+    #[serde(default)]
+    pub color: Option<Rgb>,
 }
 
 /// An activity (Jibble) or task (Clockify). Project-scoped when `project_id` is set.
@@ -390,11 +430,12 @@ impl Catalog {
         self.projects.iter().find(|p| same_name(&p.name, name))
     }
 
+    pub fn client(&self, id: &str) -> Option<&Client> {
+        self.clients.iter().find(|c| c.id == id)
+    }
+
     pub fn client_name(&self, id: &str) -> Option<&str> {
-        self.clients
-            .iter()
-            .find(|c| c.id == id)
-            .map(|c| c.name.as_str())
+        self.client(id).map(|c| c.name.as_str())
     }
 
     pub fn project(&self, id: &str) -> Option<&Project> {
@@ -497,6 +538,33 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn rgb_parse() {
+        let c = Rgb::parse("#8BC34A").unwrap();
+        assert_eq!((c.r, c.g, c.b), (0x8b, 0xc3, 0x4a));
+        assert_eq!(
+            Rgb::parse(" #ef5350 "),
+            Some(Rgb {
+                r: 0xef,
+                g: 0x53,
+                b: 0x50
+            })
+        );
+        assert_eq!(c.to_string(), "#8bc34a");
+        for bad in [
+            "",
+            "#",
+            "#fff",
+            "8BC34A",
+            "#8BC34G",
+            "red",
+            "#8BC34A00",
+            "#ü1234",
+        ] {
+            assert_eq!(Rgb::parse(bad), None, "{bad:?}");
+        }
+    }
+
     use crate::store::tests::{CHRONO_ENTRY_JSON, at};
 
     #[test]
@@ -572,11 +640,13 @@ mod tests {
                     id: "c1".into(),
                     name: "Acme".into(),
                     archived: false,
+                    color: None,
                 },
                 Client {
                     id: "c2".into(),
                     name: "Old".into(),
                     archived: true,
+                    color: None,
                 },
             ],
             projects: vec![Project {
@@ -584,6 +654,7 @@ mod tests {
                 name: "Gone".into(),
                 client_id: None,
                 archived: true,
+                color: None,
             }],
             activities: vec![Activity {
                 id: "a1".into(),
@@ -607,11 +678,13 @@ mod tests {
             id: "a".into(),
             name: "A".into(),
             archived: false,
+            color: None,
         };
         let beta = Client {
             id: "b".into(),
             name: "B".into(),
             archived: false,
+            color: None,
         };
         let one = Catalog {
             clients: vec![acme.clone(), beta.clone()],

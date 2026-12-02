@@ -169,15 +169,23 @@ fn menu_actions_send_commands_and_open_windows() {
     // Linux opens the main window at launch; it is still opening.
     assert_eq!(pick(&mut s.app, "start-form"), []);
     let id = open_kind(&mut s.app, WindowKind::Main);
-    s.app.dialog = None;
+    s.app.start_open = false;
     assert_eq!(pick(&mut s.app, "start-form"), [Effect::FocusWindow(id)]);
+    assert!(s.app.start_open, "Start… opens the Start dialog");
+    // About opens its own window; the main window and its dialog stay.
     assert_eq!(
-        s.app.dialog,
-        Some(ui::MainDialog::Start),
-        "Start… opens the Start dialog"
+        pick(&mut s.app, "about"),
+        [Effect::OpenWindow(WindowKind::About)]
     );
-    assert_eq!(pick(&mut s.app, "about"), [Effect::FocusWindow(id)]);
-    assert_eq!(s.app.dialog, Some(ui::MainDialog::About));
+    assert!(s.app.start_open);
+    let about = open_kind(&mut s.app, WindowKind::About);
+    assert_eq!(pick(&mut s.app, "about"), [Effect::FocusWindow(about)]);
+    assert_eq!(
+        s.app.update(Message::CloseKind(WindowKind::About)),
+        [Effect::CloseWindow(about)],
+        "Close closes only the About window"
+    );
+    assert_eq!(s.app.windows.main, crate::app::WindowState::Open(id));
     assert_eq!(pick(&mut s.app, "open"), [Effect::FocusWindow(id)]);
     assert_eq!(
         s.app.update(Message::Tray(TrayEvent::Activate)),
@@ -237,7 +245,7 @@ fn without_tray_the_window_opens_and_closing_it_quits() {
     let id = open_kind(&mut s.app, WindowKind::Main);
     // The footprint tool's close-window request only closes.
     assert_eq!(
-        s.app.update(Message::CloseMainWindow),
+        s.app.update(Message::CloseKind(WindowKind::Main)),
         [Effect::CloseWindow(id)]
     );
     assert_eq!(s.app.lifecycle, Lifecycle::Running);

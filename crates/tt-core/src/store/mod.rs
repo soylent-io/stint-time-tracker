@@ -18,7 +18,7 @@ pub use migrate::LATEST_VERSION;
 
 use crate::model::{
     Account, AccountId, Activity, BreakType, Catalog, Client, EntryId, EntryKind, Project,
-    ProviderKind, SyncMode, SyncState, SyncTarget, TimeEntry,
+    ProviderKind, Rgb, SyncMode, SyncState, SyncTarget, TimeEntry,
 };
 use crate::provider::DateRange;
 use crate::timer::RecentProject;
@@ -175,6 +175,16 @@ fn opt_json_at<T: serde::de::DeserializeOwned>(
     let s: Option<String> = row.get(column)?;
     s.map(|s| serde_json::from_str(&s).map_err(|e| bad(column, e)))
         .transpose()
+}
+
+/// A stored color; unreadable text reads as no color.
+fn color(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Rgb>> {
+    Ok(row
+        .get_ref(column)?
+        .as_str_or_null()
+        .ok()
+        .flatten()
+        .and_then(Rgb::parse))
 }
 
 fn to_json<T: serde::Serialize>(v: &T) -> String {
@@ -471,14 +481,14 @@ impl Store {
             let a = account.to_string();
             for c in &catalog.clients {
                 s.exec(
-                    "INSERT OR REPLACE INTO clients (account_id, remote_id, name, archived) VALUES (?1, ?2, ?3, ?4)",
-                    params![a, c.id, c.name, c.archived],
+                    "INSERT OR REPLACE INTO clients (account_id, remote_id, name, archived, color) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![a, c.id, c.name, c.archived, c.color.map(|c| c.to_string())],
                 )?;
             }
             for p in &catalog.projects {
                 s.exec(
-                    "INSERT OR REPLACE INTO projects (account_id, remote_id, name, client_id, archived) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![a, p.id, p.name, p.client_id, p.archived],
+                    "INSERT OR REPLACE INTO projects (account_id, remote_id, name, client_id, archived, color) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![a, p.id, p.name, p.client_id, p.archived, p.color.map(|c| c.to_string())],
                 )?;
             }
             for x in &catalog.activities {
@@ -502,14 +512,14 @@ impl Store {
         let a = account.to_string();
         Ok(Catalog {
             clients: self.rows(
-                "SELECT remote_id, name, archived FROM clients WHERE account_id = ?1 ORDER BY name COLLATE NOCASE",
+                "SELECT remote_id, name, archived, color FROM clients WHERE account_id = ?1 ORDER BY name COLLATE NOCASE",
                 [&a],
-                |r| Ok(Client { id: r.get(0)?, name: r.get(1)?, archived: r.get(2)? }),
+                |r| Ok(Client { id: r.get(0)?, name: r.get(1)?, archived: r.get(2)?, color: color(r, 3)? }),
             )?,
             projects: self.rows(
-                "SELECT remote_id, name, client_id, archived FROM projects WHERE account_id = ?1 ORDER BY name COLLATE NOCASE",
+                "SELECT remote_id, name, client_id, archived, color FROM projects WHERE account_id = ?1 ORDER BY name COLLATE NOCASE",
                 [&a],
-                |r| Ok(Project { id: r.get(0)?, name: r.get(1)?, client_id: r.get(2)?, archived: r.get(3)? }),
+                |r| Ok(Project { id: r.get(0)?, name: r.get(1)?, client_id: r.get(2)?, archived: r.get(3)?, color: color(r, 4)? }),
             )?,
             activities: self.rows(
                 "SELECT remote_id, name, project_id, archived FROM activities WHERE account_id = ?1 ORDER BY name COLLATE NOCASE",

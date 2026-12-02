@@ -87,7 +87,7 @@ pub fn run() -> ExitCode {
             .serve(move |request| {
                 let message = match request {
                     Request::Activate => Message::Activate,
-                    Request::CloseWindow => Message::CloseMainWindow,
+                    Request::CloseWindow => Message::CloseKind(app::WindowKind::Main),
                 };
                 let _ = tx.unbounded_send(message);
             })

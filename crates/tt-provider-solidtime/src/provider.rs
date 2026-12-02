@@ -10,7 +10,7 @@ use reqwest::{Method, Url};
 use serde_json::{Value, json};
 use tt_core::model::{
     Activity, Catalog, Client as CatalogClient, EntryKind, Identity, ORGANIZATION_KEY,
-    OrganizationChoice, Project, RemoteRef, SyncMode, SyncTarget, TimeEntry,
+    OrganizationChoice, Project, RemoteRef, Rgb, SyncMode, SyncTarget, TimeEntry,
 };
 use tt_core::provider::{
     Capabilities, CredentialField, Credentials, DateRange, Provider, ProviderError, RemoteEntry,
@@ -441,6 +441,7 @@ impl Provider for Solidtime {
                     id: c.id,
                     name: c.name,
                     archived: c.is_archived,
+                    color: None,
                 })
                 .collect(),
             projects: projects
@@ -450,6 +451,7 @@ impl Provider for Solidtime {
                     name: p.name,
                     client_id: p.client_id,
                     archived: p.is_archived,
+                    color: p.color.as_deref().and_then(Rgb::parse),
                 })
                 .collect(),
             activities,

@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tt_core::clock::Clock;
-use tt_core::model::{AccountId, ORGANIZATION_KEY, RemoteRef, SyncMode, SyncTarget, TimeEntry};
+use tt_core::model::{
+    AccountId, ORGANIZATION_KEY, RemoteRef, Rgb, SyncMode, SyncTarget, TimeEntry,
+};
 use tt_core::provider::{DateRange, ErrorClass, Provider, ProviderError};
 use tt_provider_toggl::Toggl;
 use tt_provider_toggl::provider::credentials;
@@ -378,6 +380,8 @@ async fn catalog_has_clients_projects_and_project_tasks() {
         project("Mobile app").unwrap().client_id.as_deref(),
         Some("301")
     );
+    assert_eq!(project("Website").unwrap().color, Rgb::parse("#2da608"));
+    assert!(catalog.clients.iter().all(|c| c.color.is_none()));
     assert_eq!(project("Website").unwrap().client_id, None);
     assert!(project("Old site").unwrap().archived);
     assert!(

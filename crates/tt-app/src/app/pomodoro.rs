@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use tt_core::pomodoro::{self, Change, Phase, Track};
 
 use super::{App, Effect, WindowKind, break_type_in_use};
-use crate::ui::{self, pomodoro::Msg};
+use crate::ui::pomodoro::Msg;
 
 /// A phase end noticed this much later was slept through.
 const LATE: SignedDuration = SignedDuration::from_mins(1);
@@ -19,7 +19,7 @@ impl App {
             Msg::Start if self.core_state.running.is_some() => self.pomodoro.start(now, s),
             // Nothing runs: pick what to work on first.
             Msg::Start => {
-                self.dialog = Some(ui::MainDialog::Start);
+                self.start_open = true;
                 return self.show(WindowKind::Main);
             }
             Msg::Skip => {

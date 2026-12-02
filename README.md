@@ -7,7 +7,7 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux, built
 ## Features
 
 - Start and stop tracking with client, project, activity and description; backdate the start time
-- Time entry history, newest first, with day totals; edit or delete any entry
+- Time entry history, newest first, with day totals; click an entry to edit it, change its client and project inline, or delete it
 - Menu bar / tray icon with the running time (`HH:MM:SS`)
 - Idle detection (inactivity, sleep, screen lock) with ask, notify, pause or stop actions
 - Breaks, recorded as breaks in backends that support them
@@ -105,7 +105,7 @@ cargo build --release -p tt-app
 
 The release binary is `target/release/stint` (`stint.exe` on Windows).
 
-The main window has Start and Refresh at the top, the entry history, and the connection status at the bottom. Settings, About and Quit are in the tray / menu bar menu; without a tray icon (Linux with no tray host) they are at the bottom of the main window.
+The main window has one top row (Refresh, the running entry, Start or Stop), the entry history, and the connection status at the bottom. Settings, About and Quit are in the tray / menu bar menu; without a tray icon (Linux with no tray host) they are at the bottom of the main window.
 
 Closing the window keeps the app running; launch it again (or click the Dock icon on macOS) to reopen the window. Quit from the tray menu, with Cmd+Q (macOS) or Ctrl+Q (Windows, Linux).
 

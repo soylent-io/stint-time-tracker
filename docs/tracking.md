@@ -1,6 +1,6 @@
 # Tracking time
 
-The main window has **Start…** and **Refresh** at the top, then the running entry (if any) and the history. **Start…** (or **Start…** in the tray menu) opens the Start dialog with the form below; **Cancel** closes it without starting.
+The main window's top row has the reload icon (**Refresh**) at the left, the running entry (if any) in the middle, and **Start…** at the right, replaced by **Stop** and **Stop at…** while an entry runs; the history follows. **Start…** (or **Start…** in the tray menu) opens the Start dialog with the form below; **Cancel** closes it without starting.
 
 ## Starting
 
@@ -34,8 +34,9 @@ Press **Set time** next to "Start: now" and enter the date (`YYYY-MM-DD`) and ti
   stop. The end cannot be before the start or in the future; Stop stays disabled and
   says why. **Cancel** goes back.
 
-The running entry shows its project, client, activity, description and the elapsed time
-(`H:MM:SS`), updated every second while the window is open.
+The running entry shows the elapsed time (`HH:MM:SS`, updated every second
+while the window is open), its start time, its project, client and activity on one line,
+and its description. Click it to edit it, or click its project label to change client and project inline (see [Editing](editing.md)).
 
 ## Switching
 

@@ -38,6 +38,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
 | 14 | ✅ | [add-clockify-provider](../changes/archive/2026-12-02-add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 4 |  |
 | 15 | ✅ | [add-pomodoro](../changes/archive/2026-12-02-add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |  |
+| 24 | ✅ | [rework-main-window-2](../changes/archive/2026-12-02-rework-main-window-2/proposal.md) | Main window second UX pass: one top row (reload icon, running entry, Start / Stop + Stop at…), icon row actions, project colors from providers, one-line labels, `HH:MM:SS` durations, delete shows times, About window, click-to-edit rows, inline client/project drop-down, overnight day headers, account selector | 20 |  |
 | 22 | ⬜ | [sign-windows-installer](../changes/sign-windows-installer/proposal.md) | Real Windows signing: Azure Artifact Signing setup (`.pfx` fallback), signature + timestamp verification in CI, final tags fail unsigned, secret-expiry check, PR smoke job | 3 | ↗ |
 | 23 | ⬜ | [sign-macos-installer](../changes/sign-macos-installer/proposal.md) | Real macOS signing: Developer ID setup, notarized and stapled `.app` and `.dmg`, Gatekeeper checks in CI, final tags fail unsigned, published Team ID, certificate expiry | 3 | ↗ |
 

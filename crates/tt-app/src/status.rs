@@ -46,13 +46,11 @@ const PROJECT_CHARS: usize = 20;
 
 /// `HH:MM:SS` or `HH:MM`, hours zero-padded to at least two digits.
 pub fn elapsed(d: SignedDuration, seconds: bool) -> String {
-    let total = d.as_secs().max(0);
-    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
     if seconds {
-        format!("{h:02}:{m:02}:{s:02}")
-    } else {
-        format!("{h:02}:{m:02}")
+        return tt_core::timer::format_hms(d);
     }
+    let total = d.as_secs().max(0);
+    format!("{:02}:{:02}", total / 3600, total / 60 % 60)
 }
 
 /// `MM:SS`, or whole minutes rounded up without seconds.

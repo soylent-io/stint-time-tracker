@@ -30,13 +30,13 @@ fn off_until_enabled_then_start_opens_the_dialog_with_nothing_running() {
     assert!(find(&s.app, main, ui::pomodoro::START));
 
     pick(&mut s.app, "pomodoro-start");
-    assert_eq!(s.app.dialog, Some(ui::MainDialog::Start));
+    assert!(s.app.start_open);
     assert!(s.app.pomodoro.phase().is_none(), "nothing runs yet");
     // The dialog's Start Pomodoro starts the entry and the first phase.
     s.app
         .update(Message::StartForm(ui::start_form::Msg::StartPomodoro));
     assert!(matches!(next_command(&mut rx), Command::Start { .. }));
-    assert_eq!(s.app.dialog, None);
+    assert!(!s.app.start_open);
     let phase = s.app.pomodoro.phase().unwrap();
     assert_eq!((phase.kind, phase.number), (PhaseKind::Work, 1));
 }
