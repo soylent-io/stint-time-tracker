@@ -29,6 +29,7 @@ pub struct Settings {
     /// breaks (imported breaks show either way).
     pub use_breaks: bool,
     pub idle: crate::idle::IdleSettings,
+    pub pomodoro: crate::pomodoro::PomodoroSettings,
 }
 
 impl Default for Settings {
@@ -43,6 +44,7 @@ impl Default for Settings {
             show_project: false,
             use_breaks: false,
             idle: crate::idle::IdleSettings::default(),
+            pomodoro: crate::pomodoro::PomodoroSettings::default(),
         }
     }
 }
@@ -200,6 +202,11 @@ mod tests {
         assert!(loaded.show_time && loaded.show_seconds && !loaded.show_project);
         assert!(!loaded.use_breaks, "breaks are off by default");
         assert!(!loaded.idle.record_as_break);
+        assert_eq!(
+            loaded.pomodoro,
+            crate::pomodoro::PomodoroSettings::default()
+        );
+        assert!(!loaded.pomodoro.enabled, "Pomodoro is off by default");
     }
 
     #[test]
@@ -228,6 +235,14 @@ mod tests {
                 lock: crate::idle::IdleAction::None,
                 record_as_break: true,
             },
+            pomodoro: crate::pomodoro::PomodoroSettings {
+                enabled: true,
+                work_minutes: 50,
+                short_break_minutes: 10,
+                long_break_minutes: 30,
+                long_break_every: 3,
+                break_behavior: crate::pomodoro::BreakBehavior::RecordAsBreak,
+            },
         };
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
@@ -248,7 +263,7 @@ mod tests {
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert_eq!(
             text,
-            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\n\n[idle]\nthreshold_minutes = 5\ninactivity = \"ask\"\nsleep = \"ask\"\nlock = \"ask\"\nrecord_as_break = false\n"
+            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\n\n[idle]\nthreshold_minutes = 5\ninactivity = \"ask\"\nsleep = \"ask\"\nlock = \"ask\"\nrecord_as_break = false\n\n[pomodoro]\nenabled = false\nwork_minutes = 25\nshort_break_minutes = 5\nlong_break_minutes = 15\nlong_break_every = 4\nbreak_behavior = \"keep_tracking\"\n"
         );
     }
 

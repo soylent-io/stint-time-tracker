@@ -276,6 +276,15 @@ impl Machine {
         }
     }
 
+    /// Since when the user is away by inactivity or screen lock (not sleep:
+    /// the wall clock runs on there), while the machine counts them idle.
+    pub fn away(&self) -> Option<Timestamp> {
+        match &self.state {
+            State::Idle { trigger, since, .. } if *trigger != Trigger::Sleep => Some(*since),
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     fn awaiting(&self) -> Option<&Period> {
         match &self.state {

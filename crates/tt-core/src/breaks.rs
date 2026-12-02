@@ -3,6 +3,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::Notice;
 use crate::model::{BreakType, Catalog, EntryId, EntryKind, TimeEntry};
 use crate::provider::Capabilities;
 
@@ -86,13 +87,6 @@ pub struct Overrun {
     notified: Option<EntryId>,
 }
 
-/// "The coffee break is over".
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OverrunNotice {
-    pub title: String,
-    pub body: String,
-}
-
 impl Overrun {
     /// When the running break's notice is due; `None` when it has none or
     /// it was shown.
@@ -107,14 +101,14 @@ impl Overrun {
         running: Option<&TimeEntry>,
         types: &[BreakType],
         now: Timestamp,
-    ) -> Option<OverrunNotice> {
+    ) -> Option<Notice> {
         let entry = running.filter(|e| Some(e.id) != self.notified)?;
         let planned = planned(entry, types)?;
         if now < entry.start + planned {
             return None;
         }
         self.notified = Some(entry.id);
-        Some(OverrunNotice {
+        Some(Notice {
             title: format!("{} is over", name(entry)),
             body: format!(
                 "{} min planned; the break runs until you end it.",

@@ -1,7 +1,7 @@
 //! Settings window: general settings and accounts.
 
 use iced::widget::{
-    button, checkbox, column, container, pick_list, row, rule, scrollable, text_input,
+    Row, button, checkbox, column, container, pick_list, row, rule, scrollable, text_input,
 };
 use iced::{Alignment, Element, Length};
 use tt_core::idle::{IdleAction, Trigger};
@@ -319,35 +319,44 @@ impl std::fmt::Display for Minutes {
     }
 }
 
+/// `presets` with `current` added when it is not one of them, in order.
+pub(super) fn minute_choices(presets: &[u32], current: u32) -> Vec<Minutes> {
+    let mut all = presets.to_vec();
+    if !all.contains(&current) {
+        all.push(current);
+        all.sort_unstable();
+    }
+    all.into_iter().map(Minutes).collect()
+}
+
+/// A setting's label in a fixed-width column, then its control.
+pub(super) fn labeled<'a, M: 'a>(label: &'a str, control: impl Into<Element<'a, M>>) -> Row<'a, M> {
+    row![body(label).width(Length::Fixed(150.0)), control.into()]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center)
+}
+
 fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     let settings = &view.settings.idle;
-    let mut thresholds: Vec<Minutes> = IDLE_THRESHOLDS.iter().copied().map(Minutes).collect();
-    if !IDLE_THRESHOLDS.contains(&settings.threshold_minutes) {
-        thresholds.push(Minutes(settings.threshold_minutes));
-        thresholds.sort_by_key(|m| m.0);
-    }
+    let thresholds = minute_choices(&IDLE_THRESHOLDS, settings.threshold_minutes);
     let action = |label, trigger, value| {
-        row![
-            body(label).width(Length::Fixed(150.0)),
+        labeled(
+            label,
             pick_list(IdleAction::ALL, Some(value), move |a| {
                 Message::IdleAction(trigger, a)
             })
             .text_size(STYLE.text_size),
-        ]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center)
+        )
     };
     let mut col = column![
         title("Away from the computer"),
-        row![
-            body("Idle after").width(Length::Fixed(150.0)),
+        labeled(
+            "Idle after",
             pick_list(thresholds, Some(Minutes(settings.threshold_minutes)), |m| {
                 Message::IdleThreshold(m.0)
             })
             .text_size(STYLE.text_size),
-        ]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center),
+        ),
         action("No input", Trigger::Inactivity, settings.inactivity),
         action("Sleep", Trigger::Sleep, settings.sleep),
         action("Screen lock", Trigger::Lock, settings.lock),
@@ -383,6 +392,12 @@ pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         general(view),
         rule::horizontal(1),
         idle(view),
+        rule::horizontal(1),
+        super::pomodoro::settings(
+            &view.settings.pomodoro,
+            view.breaks_supported && view.settings.use_breaks,
+            Message::Pomodoro
+        ),
         rule::horizontal(1),
         accounts(view)
     ]

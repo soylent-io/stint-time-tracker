@@ -387,6 +387,23 @@ fn lid_closed_is_idle_from_sleep_to_wake() {
 }
 
 #[test]
+fn away_covers_inactivity_and_lock_but_not_sleep() {
+    let s = settings(IdleAction::Notify, IdleAction::Ask, IdleAction::Ask);
+    let e = entry();
+    let mut m = Machine::default();
+    assert_eq!(m.away(), None);
+    m.poll(t("10:20"), mins(8), &ctx(Some(&e), &s));
+    assert_eq!(m.away(), Some(t("10:12")), "notify still counts as away");
+    m.poll(t("10:21"), Duration::ZERO, &ctx(Some(&e), &s));
+    assert_eq!(m.away(), None, "back");
+    m.session(SessionEvent::Lock, t("11:00"), &ctx(Some(&e), &s));
+    assert_eq!(m.away(), Some(t("11:00")));
+    let mut m = Machine::default();
+    m.session(SessionEvent::Sleep, t("12:30"), &ctx(Some(&e), &s));
+    assert_eq!(m.away(), None, "sleep runs on the wall clock");
+}
+
+#[test]
 fn different_actions_per_trigger() {
     let s = settings(IdleAction::Pause, IdleAction::Stop, IdleAction::Notify);
     let e = entry();

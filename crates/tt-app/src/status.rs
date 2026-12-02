@@ -8,6 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use tt_core::clock::SharedClock;
 use tt_core::model::EntryKind;
 use tt_core::os::Os;
+use tt_core::pomodoro::Phase;
 use tt_core::settings::Settings;
 use tt_core::worker::AppState;
 use tt_platform::tray::Status;
@@ -54,6 +55,21 @@ pub fn elapsed(d: SignedDuration, seconds: bool) -> String {
     }
 }
 
+/// `MM:SS`, or whole minutes rounded up without seconds.
+pub fn remaining(d: SignedDuration, seconds: bool) -> String {
+    let secs = d.as_secs().max(0);
+    if seconds {
+        format!("{:02}:{:02}", secs / 60, secs % 60)
+    } else {
+        minutes_left(d).to_string()
+    }
+}
+
+/// Minutes left, rounded up.
+pub fn minutes_left(d: SignedDuration) -> i64 {
+    (d.as_secs().max(0) + 59) / 60
+}
+
 fn truncate(name: &str) -> String {
     if name.chars().count() > PROJECT_CHARS {
         let cut: String = name.chars().take(PROJECT_CHARS).collect();
@@ -63,14 +79,35 @@ fn truncate(name: &str) -> String {
     }
 }
 
-/// The status for a snapshot at `now`.
+/// The status for a snapshot at `now`. A Pomodoro `phase` (with its long
+/// break interval) shows the time left instead of the elapsed time: the
+/// break icon in breaks, else the icon for what is tracked.
 pub fn derive(
     core: &AppState,
     paused: Option<&Paused>,
+    phase: Option<(&Phase, u32)>,
     now: Timestamp,
     settings: &Settings,
 ) -> TrayStatus {
     let sync_error = core.failed_entries > 0;
+    if let Some((phase, every)) = phase {
+        let left = phase.remaining(now);
+        let state = match (&core.running, paused) {
+            _ if phase.kind.is_break() => TrackState::Break,
+            (Some(_), _) => TrackState::Running,
+            (None, Some(_)) => TrackState::Paused,
+            (None, None) => TrackState::NotTracking,
+        };
+        let tail = with_error(format!(" — {} min left", minutes_left(left)), sync_error);
+        return TrayStatus {
+            state,
+            title: settings
+                .show_time
+                .then(|| remaining(left, settings.show_seconds)),
+            tooltip: fit_tooltip(&phase.label(every), &tail),
+            sync_error,
+        };
+    }
     // State, project for the title, tooltip text before the time, elapsed.
     let (state, project, label, time) = match (&core.running, paused) {
         (Some(entry), _) => {
@@ -209,37 +246,33 @@ impl TrayStatus {
 pub const SECOND: Duration = Duration::from_secs(1);
 pub const MINUTE: Duration = Duration::from_mins(1);
 
-/// How often the status changes: every second while seconds are visible
-/// (`shows_title`: the tray draws the title), every minute otherwise, never
-/// while nothing runs.
-pub fn tick_period(core: &AppState, settings: &Settings, shows_title: bool) -> Option<Duration> {
-    core.running.as_ref()?;
-    Some(
-        if shows_title && settings.show_time && settings.show_seconds {
-            SECOND
-        } else {
-            MINUTE
-        },
-    )
+/// How often the tray status changes while it counts: every second while
+/// seconds are visible (`shows_title`: the tray draws the title), every
+/// minute otherwise.
+pub fn tick_period(settings: &Settings, shows_title: bool) -> Duration {
+    if shows_title && settings.show_time && settings.show_seconds {
+        SECOND
+    } else {
+        MINUTE
+    }
 }
 
 /// Ticks land this long after a boundary, so the elapsed time read then has
 /// already moved on.
 const MARGIN: Duration = Duration::from_millis(5);
 
-/// Time from `now` until the next `period` boundary counted from `start`.
+/// Time from `now` until the next boundary `start + k * period` (any
+/// whole `k`, so `start` may also lie ahead, like a phase end).
 pub fn until_next_tick(start: Timestamp, now: Timestamp, period: Duration) -> Duration {
-    let elapsed = now.duration_since(start);
-    if elapsed.is_negative() {
-        return elapsed.unsigned_abs() + MARGIN;
-    }
-    let period_ms = period.as_millis().max(1);
-    let rem = elapsed.unsigned_abs().as_millis() % period_ms;
+    let period_ms = i128::try_from(period.as_millis())
+        .unwrap_or(i128::MAX)
+        .max(1);
+    let rem = now.duration_since(start).as_millis().rem_euclid(period_ms);
     let wait = u64::try_from(period_ms - rem).unwrap_or(u64::MAX);
     Duration::from_millis(wait) + MARGIN
 }
 
-/// Emits the wall-clock time at each `period` boundary after `start`. The
+/// Emits the wall-clock time at each `period` boundary from `start`. The
 /// next boundary is recomputed from the wall clock each time.
 pub fn ticks(
     clock: SharedClock,
@@ -291,7 +324,13 @@ mod tests {
 
     #[test]
     fn not_tracking() {
-        let s = derive(&AppState::default(), None, t(START), &Settings::default());
+        let s = derive(
+            &AppState::default(),
+            None,
+            None,
+            t(START),
+            &Settings::default(),
+        );
         assert_eq!(s.state, TrackState::NotTracking);
         assert_eq!(s.title, None);
         assert_eq!(s.tooltip, "Not tracking");
@@ -301,7 +340,7 @@ mod tests {
     fn running_title_and_tooltip() {
         let core = running(t(START), Some("Website"));
         let now = t("2026-11-02T11:10:09Z");
-        let s = derive(&core, None, now, &Settings::default());
+        let s = derive(&core, None, None, now, &Settings::default());
         assert_eq!(s.state, TrackState::Running);
         assert_eq!(s.title.as_deref(), Some("02:10:09"));
         assert_eq!(s.tooltip, "Website — 02:10");
@@ -311,14 +350,14 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(
-            derive(&core, None, now, &no_seconds).title.as_deref(),
+            derive(&core, None, None, now, &no_seconds).title.as_deref(),
             Some("02:10")
         );
         let no_text = Settings {
             show_time: false,
             ..Settings::default()
         };
-        let s = derive(&core, None, now, &no_text);
+        let s = derive(&core, None, None, now, &no_text);
         assert_eq!(s.title, None);
         assert_eq!(s.tooltip, "Website — 02:10", "tooltip stays");
     }
@@ -330,13 +369,13 @@ mod tests {
             ..Settings::default()
         };
         let core = running(t(START), Some("Customer Portal Redesign 2026"));
-        let s = derive(&core, None, t("2026-11-02T09:42:07Z"), &with_project);
+        let s = derive(&core, None, None, t("2026-11-02T09:42:07Z"), &with_project);
         assert_eq!(s.title.as_deref(), Some("Customer Portal Rede… · 00:42:07"));
         let core = running(t(START), Some("Website"));
-        let s = derive(&core, None, t("2026-11-02T09:42:07Z"), &with_project);
+        let s = derive(&core, None, None, t("2026-11-02T09:42:07Z"), &with_project);
         assert_eq!(s.title.as_deref(), Some("Website · 00:42:07"));
         let core = running(t(START), None);
-        let s = derive(&core, None, t("2026-11-02T09:42:07Z"), &with_project);
+        let s = derive(&core, None, None, t("2026-11-02T09:42:07Z"), &with_project);
         assert_eq!(
             s.title.as_deref(),
             Some("00:42:07"),
@@ -354,6 +393,7 @@ mod tests {
         let s = derive(
             &AppState::default(),
             Some(&paused),
+            None,
             t(START),
             &Settings::default(),
         );
@@ -363,6 +403,7 @@ mod tests {
         let later = derive(
             &AppState::default(),
             Some(&paused),
+            None,
             t("2026-11-03T00:00:00Z"),
             &Settings::default(),
         );
@@ -372,7 +413,13 @@ mod tests {
         core.running.as_mut().unwrap().kind = EntryKind::Break {
             break_type: Some("Lunch".into()),
         };
-        let s = derive(&core, None, t("2026-11-02T09:30:00Z"), &Settings::default());
+        let s = derive(
+            &core,
+            None,
+            None,
+            t("2026-11-02T09:30:00Z"),
+            &Settings::default(),
+        );
         assert_eq!(s.state, TrackState::Break);
         assert_eq!(s.title.as_deref(), Some("00:30:00"));
         assert_eq!(s.tooltip, "Lunch — 00:30");
@@ -383,7 +430,13 @@ mod tests {
         let mut core = running(t(START), None);
         core.running.as_mut().unwrap().description = "ü".repeat(200);
         core.failed_entries = 1;
-        let s = derive(&core, None, t("2026-11-02T10:00:00Z"), &Settings::default());
+        let s = derive(
+            &core,
+            None,
+            None,
+            t("2026-11-02T10:00:00Z"),
+            &Settings::default(),
+        );
         assert_eq!(s.tooltip.encode_utf16().count(), TOOLTIP_UNITS);
         assert!(
             s.tooltip.ends_with("ü… — 01:00 · Sync error"),
@@ -401,14 +454,20 @@ mod tests {
     fn sync_error_badge_and_tooltip() {
         let mut core = running(t(START), Some("Website"));
         core.failed_entries = 2;
-        let s = derive(&core, None, t("2026-11-02T10:00:00Z"), &Settings::default());
+        let s = derive(
+            &core,
+            None,
+            None,
+            t("2026-11-02T10:00:00Z"),
+            &Settings::default(),
+        );
         assert!(s.sync_error);
         assert_eq!(s.tooltip, "Website — 01:00 · Sync error");
         core.running = None;
-        let s = derive(&core, None, t(START), &Settings::default());
+        let s = derive(&core, None, None, t(START), &Settings::default());
         assert_eq!(s.tooltip, "Not tracking · Sync error");
         core.failed_entries = 0;
-        assert!(!derive(&core, None, t(START), &Settings::default()).sync_error);
+        assert!(!derive(&core, None, None, t(START), &Settings::default()).sync_error);
     }
 
     #[test]
@@ -449,21 +508,61 @@ mod tests {
 
     #[test]
     fn ticker_period_follows_visibility() {
-        let core = running(t(START), None);
         let s = Settings::default();
-        assert_eq!(tick_period(&core, &s, true), Some(SECOND));
-        assert_eq!(tick_period(&core, &s, false), Some(MINUTE), "Windows");
+        assert_eq!(tick_period(&s, true), SECOND);
+        assert_eq!(tick_period(&s, false), MINUTE, "Windows");
         let no_seconds = Settings {
             show_seconds: false,
             ..Settings::default()
         };
-        assert_eq!(tick_period(&core, &no_seconds, true), Some(MINUTE));
+        assert_eq!(tick_period(&no_seconds, true), MINUTE);
         let no_text = Settings {
             show_time: false,
             ..Settings::default()
         };
-        assert_eq!(tick_period(&core, &no_text, true), Some(MINUTE));
-        assert_eq!(tick_period(&AppState::default(), &s, true), None);
+        assert_eq!(tick_period(&no_text, true), MINUTE);
+    }
+
+    #[test]
+    fn remaining_with_and_without_seconds() {
+        let d = SignedDuration::from_secs(12 * 60 + 20);
+        assert_eq!(remaining(d, true), "12:20");
+        assert_eq!(remaining(d, false), "13");
+        assert_eq!(remaining(SignedDuration::from_mins(5), false), "5");
+        assert_eq!(remaining(SignedDuration::ZERO, true), "00:00");
+    }
+
+    #[test]
+    fn pomodoro_phase_shows_time_left() {
+        use tt_core::pomodoro::PhaseKind;
+        let now = t("2026-11-02T10:12:40Z");
+        let mut phase = Phase {
+            kind: PhaseKind::Work,
+            number: 1,
+            ends_at: t("2026-11-02T10:25:00Z"),
+            frozen: None,
+        };
+        let core = running(t(START), Some("Website"));
+        let s = derive(&core, None, Some((&phase, 4)), now, &Settings::default());
+        assert_eq!(s.state, TrackState::Running);
+        assert_eq!(s.title.as_deref(), Some("12:20"));
+        assert_eq!(s.tooltip, "Work 1/4 — 13 min left");
+        let no_seconds = Settings {
+            show_seconds: false,
+            ..Settings::default()
+        };
+        let s = derive(&core, None, Some((&phase, 4)), now, &no_seconds);
+        assert_eq!(s.title.as_deref(), Some("13"));
+        // A break with nothing running (pause tracking): break icon.
+        phase.kind = PhaseKind::ShortBreak;
+        let idle = AppState::default();
+        let s = derive(&idle, None, Some((&phase, 4)), now, &Settings::default());
+        assert_eq!(s.state, TrackState::Break);
+        assert_eq!(s.tooltip, "Break — 13 min left");
+        // Work with nothing tracked: not the running icon.
+        phase.kind = PhaseKind::Work;
+        let s = derive(&idle, None, Some((&phase, 4)), now, &Settings::default());
+        assert_eq!(s.state, TrackState::NotTracking);
     }
 
     #[test]
@@ -479,9 +578,13 @@ mod tests {
             until_next_tick(start, t("2026-11-02T09:00:01.300Z"), SECOND),
             SECOND + MARGIN
         );
-        // Start in the future (clock skew): wait for it.
+        // Start ahead (clock skew, or a phase end): the same grid.
         assert_eq!(
             until_next_tick(start, t("2026-11-02T09:00:00.000Z"), SECOND),
+            ms(300) + MARGIN
+        );
+        assert_eq!(
+            until_next_tick(start, t("2026-11-02T08:58:00.000Z"), MINUTE),
             ms(300) + MARGIN
         );
     }

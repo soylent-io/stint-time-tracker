@@ -83,8 +83,9 @@ pub enum Message {
     StartAtLoginToggled(bool),
     MenuBarOnlyToggled(bool),
     StatusSetting(StatusSetting, bool),
-    /// A start-aligned tick while an entry runs (window and tray status).
-    RunningTick(jiff::Timestamp),
+    /// A status tick (window and tray) while an entry runs or a Pomodoro
+    /// phase counts down, aligned to the entry start or the phase end.
+    StatusTick(jiff::Timestamp),
     /// Create the tray icon; sent once, right after boot (the event loop runs).
     CreateTray,
     /// Input idle time read at a time.
@@ -102,6 +103,9 @@ pub enum Message {
     IdleAsBreak(bool),
     /// The running break may have reached its planned duration.
     BreakDue,
+    Pomodoro(ui::pomodoro::Msg),
+    /// The current Pomodoro phase may have ended.
+    PomodoroDue,
     Tray(TrayEvent),
     StartAtLoginApplied(Result<(), String>),
     OpenSettings,
@@ -164,6 +168,15 @@ pub enum Effect {
         visible: bool,
         activate: bool,
     },
+}
+
+impl From<tt_core::Notice> for Effect {
+    fn from(n: tt_core::Notice) -> Self {
+        Self::Notify {
+            title: n.title,
+            body: n.body,
+        }
+    }
 }
 
 /// State of one window.
@@ -368,6 +381,8 @@ pub struct App {
     _session_watch: Option<tt_platform::idle::SessionWatch>,
     /// One notice when a break runs past its planned duration.
     overrun: tt_core::breaks::Overrun,
+    /// Ends with the app.
+    pomodoro: tt_core::pomodoro::Pomodoro,
 }
 
 impl App {
@@ -423,6 +438,7 @@ impl App {
             idle_tick_file: deps.idle_tick_file,
             _session_watch: deps.session_watch,
             overrun: tt_core::breaks::Overrun::default(),
+            pomodoro: tt_core::pomodoro::Pomodoro::default(),
         }
     }
 
@@ -469,10 +485,7 @@ impl App {
                 &self.core_state.catalog.break_types,
                 jiff::Timestamp::now(),
             )
-            .map(|n| Effect::Notify {
-                title: n.title,
-                body: n.body,
-            })
+            .map(Effect::from)
             .into_iter()
             .collect()
     }
@@ -627,9 +640,12 @@ impl App {
                 self.refresh_status();
                 vec![]
             }
-            Message::RunningTick(now) => {
+            Message::StatusTick(now) => {
                 self.now = now;
-                if matches!(self.windows.main, WindowState::Open(_)) {
+                // Without a running entry the minute `Tick` covers history.
+                if matches!(self.windows.main, WindowState::Open(_))
+                    && self.core_state.running.is_some()
+                {
                     self.history
                         .refresh(&self.core_state, self.now, self.options.time_format);
                 }
@@ -664,6 +680,8 @@ impl App {
                 vec![]
             }
             Message::BreakDue => self.check_overrun(),
+            Message::Pomodoro(msg) => self.on_pomodoro(msg),
+            Message::PomodoroDue => self.pomodoro_due(),
             Message::Tray(event) => self.on_tray(&event),
             Message::StartAtLoginApplied(result) => {
                 if let Err(e) = &result {
@@ -765,9 +783,13 @@ impl App {
             }
             Message::StartForm(msg) => {
                 self.now = jiff::Timestamp::now();
+                let pomodoro = msg == ui::start_form::Msg::StartPomodoro;
                 if let Some(command) = self.start_form.update(msg, &self.core_state, self.now) {
                     self.send(command);
                     self.dialog = None;
+                    if pomodoro {
+                        self.pomodoro_started_with_entry();
+                    }
                 }
                 vec![]
             }
@@ -1009,8 +1031,14 @@ impl App {
     /// Gives the tray the menu and status for the current state.
     fn refresh_tray(&mut self) {
         let breaks = self.break_types();
+        let pomodoro = self.pomodoro_view().map(|(phase, _)| phase.is_some());
         if let TrayState::Present(tray) = &mut self.tray {
-            let menu = tray::menu(&self.core_state, self.options.time_format, &breaks);
+            let menu = tray::menu(
+                &self.core_state,
+                self.options.time_format,
+                &breaks,
+                pomodoro,
+            );
             if self.tray_menu.as_ref() != Some(&menu) {
                 tray.set_menu(&menu);
                 self.tray_menu = Some(menu);
@@ -1022,11 +1050,20 @@ impl App {
     /// Gives the tray what changed in its status (the menu has no clock).
     fn refresh_status(&mut self) {
         let paused = self.idle_paused();
+        let phase = self
+            .pomodoro_view()
+            .and_then(|(phase, every)| Some((phase?, every)));
+        let status = status::derive(
+            &self.core_state,
+            paused.as_ref(),
+            phase,
+            self.now,
+            &self.settings,
+        );
         let TrayState::Present(tray) = &mut self.tray else {
             return;
         };
-        let status = status::derive(&self.core_state, paused.as_ref(), self.now, &self.settings)
-            .into_status(self.os);
+        let status = status.into_status(self.os);
         let change = StatusChange::between(self.tray_status.as_ref(), &status);
         if !change.is_empty() {
             tray.set_status(&change);
@@ -1039,17 +1076,26 @@ impl App {
         matches!(&self.tray, TrayState::Present(tray) if tray.shows_title())
     }
 
-    /// While an entry runs: every second with the window open, else as often
-    /// as the tray status changes; `None` without either.
-    fn running_tick(&self) -> Option<Duration> {
-        self.core_state.running.as_ref()?;
+    /// While an entry runs or a Pomodoro phase counts down: every second
+    /// with the window open, else as often as the tray status changes;
+    /// `None` without either.
+    fn status_tick(&self) -> Option<Duration> {
+        self.tick_anchor()?;
         if matches!(self.windows.main, WindowState::Open(_)) {
             Some(status::SECOND)
         } else if matches!(self.tray, TrayState::Present(_)) {
-            status::tick_period(&self.core_state, &self.settings, self.tray_shows_title())
+            Some(status::tick_period(&self.settings, self.tray_shows_title()))
         } else {
             None
         }
+    }
+
+    /// What the status ticker aligns to: the Pomodoro phase's end while one
+    /// counts down, else the running entry's start.
+    fn tick_anchor(&self) -> Option<jiff::Timestamp> {
+        self.pomodoro
+            .due()
+            .or_else(|| self.core_state.running.as_ref().map(|e| e.start))
     }
 
     fn on_tray(&mut self, event: &TrayEvent) -> Vec<Effect> {
@@ -1066,6 +1112,7 @@ impl App {
                 self.send(Command::Stop { end: None });
                 vec![]
             }
+            MenuAction::Pomodoro(msg) => self.on_pomodoro(msg),
             MenuAction::TakeBreak(key) => {
                 let types = self.break_types();
                 if let Some(t) = types.iter().find(|t| tray::break_key(&t.name) == key) {
@@ -1327,16 +1374,17 @@ impl App {
         #[cfg(target_os = "macos")]
         let keys = None;
         let main_open = matches!(self.windows.main, WindowState::Open(_));
-        // One start-aligned ticker while an entry runs; otherwise the window
-        // ticks every minute for "now" and the day labels.
-        let running_tick = self
-            .running_tick()
-            .zip(self.core_state.running.as_ref())
-            .map(|(period, e)| {
-                Subscription::run_with((e.start, period, self.snapshots), |&(start, period, _)| {
+        // One aligned status ticker while an entry runs or a phase counts
+        // down; the window also ticks every minute for "now" and the day
+        // labels while no entry runs.
+        let status_tick = self
+            .status_tick()
+            .zip(self.tick_anchor())
+            .map(|(period, anchor)| {
+                Subscription::run_with((anchor, period, self.snapshots), |&(start, period, _)| {
                     status::ticks(Arc::new(SystemClock), start, period)
                 })
-                .map(Message::RunningTick)
+                .map(Message::StatusTick)
             });
         let idle_poll = self
             .idle_poll_interval()
@@ -1356,16 +1404,11 @@ impl App {
                 )
             })
             .flatten()
-            .map(|due| {
-                Subscription::run_with(due, |&due| {
-                    let wait = due.duration_since(jiff::Timestamp::now());
-                    futures::stream::once(async move {
-                        tokio::time::sleep(wait.max(jiff::SignedDuration::ZERO).unsigned_abs())
-                            .await;
-                        Message::BreakDue
-                    })
-                })
-            });
+            .map(|due| wake_at(due).map(|()| Message::BreakDue));
+        let pomodoro_due = self
+            .pomodoro
+            .due()
+            .map(|due| wake_at(due).map(|()| Message::PomodoroDue));
         let tick = (main_open && self.core_state.running.is_none())
             .then(|| iced::time::every(status::MINUTE).map(|_| Message::Tick));
         Subscription::batch(
@@ -1373,9 +1416,10 @@ impl App {
                 .into_iter()
                 .chain(windows)
                 .chain(keys)
-                .chain(running_tick)
+                .chain(status_tick)
                 .chain(idle_poll)
                 .chain(break_due)
+                .chain(pomodoro_due)
                 .chain(tick),
         )
     }
@@ -1428,6 +1472,7 @@ impl App {
                     .map(|(_, label)| label.as_str()),
                 now: self.now,
                 time: self.options.time_format,
+                pomodoro: self.pomodoro_view(),
             }),
         }
     }
@@ -1440,6 +1485,25 @@ impl App {
             _ => ui::APP_NAME.to_owned(),
         }
     }
+}
+
+/// The break type the app records breaks with: the first available one,
+/// only with "Use breaks" on.
+fn break_type_in_use<'a>(core: &'a AppState, settings: &Settings) -> Option<&'a str> {
+    settings
+        .use_breaks
+        .then(|| tt_core::breaks::first_available(&core.capabilities, &core.catalog))
+        .flatten()
+}
+
+/// Fires once at `due` (at once when it passed).
+fn wake_at(due: jiff::Timestamp) -> Subscription<()> {
+    Subscription::run_with(due, |&due| {
+        let wait = due.duration_since(jiff::Timestamp::now());
+        futures::stream::once(tokio::time::sleep(
+            wait.max(jiff::SignedDuration::ZERO).unsigned_abs(),
+        ))
+    })
 }
 
 fn window_settings(kind: WindowKind) -> window::Settings {
@@ -1498,5 +1562,6 @@ pub fn is_quit_shortcut(
 }
 
 mod idle;
+mod pomodoro;
 #[cfg(test)]
 mod tests;
