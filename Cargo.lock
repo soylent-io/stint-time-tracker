@@ -4955,6 +4955,7 @@ dependencies = [
  "tt-provider-clockify",
  "tt-provider-jibble",
  "tt-provider-solidtime",
+ "tt-provider-toggl",
 ]
 
 [[package]]
@@ -5048,6 +5049,22 @@ dependencies = [
 
 [[package]]
 name = "tt-provider-solidtime"
+version = "26.11.0-rc1"
+dependencies = [
+ "async-trait",
+ "jiff",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tt-core",
+ "wiremock",
+]
+
+[[package]]
+name = "tt-provider-toggl"
 version = "26.11.0-rc1"
 dependencies = [
  "async-trait",

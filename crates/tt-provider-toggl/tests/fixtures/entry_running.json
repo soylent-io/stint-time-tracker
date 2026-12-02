@@ -1,0 +1,22 @@
+{
+  "id": 3100001,
+  "workspace_id": 7100001,
+  "wid": 7100001,
+  "project_id": 5100001,
+  "pid": 5100001,
+  "task_id": 4100001,
+  "tid": 4100001,
+  "billable": false,
+  "start": "2026-11-30T08:00:00+00:00",
+  "stop": null,
+  "duration": -1,
+  "description": "Design review",
+  "tags": null,
+  "tag_ids": null,
+  "duronly": true,
+  "at": "2026-11-30T08:00:01+00:00",
+  "server_deleted_at": null,
+  "user_id": 9100001,
+  "uid": 9100001,
+  "permissions": null
+}

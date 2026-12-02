@@ -1040,7 +1040,7 @@ fn clockify_connect_asks_for_the_key_and_a_workspace_without_a_mode_picker() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
-    click(&mut app, id, "Connect Clockify");
+    pick_provider(&mut app, id, "Clockify");
     assert!(find(&app, id, "API key"));
     app.update(Message::Connect(
         Owner::Welcome,
@@ -1088,6 +1088,70 @@ fn clockify_connect_asks_for_the_key_and_a_workspace_without_a_mode_picker() {
     );
     assert_eq!(identity.organization, "Acme");
     assert_eq!(default_sync_mode, tt_core::model::SyncMode::Timer);
+}
+
+#[test]
+fn toggl_connect_asks_for_the_workspace_before_saving() {
+    use tt_core::model::{ORGANIZATION_KEY, OrganizationChoice};
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    core_state(
+        &mut app,
+        AppState {
+            providers: crate::providers().providers(),
+            ..AppState::default()
+        },
+    );
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    pick_provider(&mut app, id, "Toggl Track");
+    assert!(find(&app, id, "API token"));
+    assert!(find(
+        &app,
+        id,
+        "2. Under \"API Token\", reveal the token and copy it."
+    ));
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Field("token".into(), "t".into()),
+    ));
+    click(&mut app, id, "Verify");
+    assert!(
+        matches!(next_command(&mut rx), Command::VerifyCredentials { kind, .. } if kind.as_str() == "toggl")
+    );
+    let workspace = |id: &str, name: &str| OrganizationChoice {
+        id: id.into(),
+        name: name.into(),
+        warnings: Vec::new(),
+    };
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("toggl"),
+        result: Ok(Identity {
+            person: "Ada".into(),
+            organizations: vec![workspace("71", "Acme"), workspace("72", "Side Projects")],
+            ..Identity::default()
+        }),
+    }));
+    assert!(find(&app, id, "Connected as Ada"));
+    click(&mut app, id, "Finish");
+    assert!(rx.try_recv().is_err(), "not saved without a workspace");
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Organization(workspace("72", "Side Projects")),
+    ));
+    click(&mut app, id, "Finish");
+    let Command::AddAccount {
+        credentials,
+        identity,
+        ..
+    } = next_command(&mut rx)
+    else {
+        panic!("account not added");
+    };
+    assert_eq!(
+        credentials.get(ORGANIZATION_KEY).map(String::as_str),
+        Some("72")
+    );
+    assert_eq!(identity.organization, "Side Projects");
 }
 
 #[test]
