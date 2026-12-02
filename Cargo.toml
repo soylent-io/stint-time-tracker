@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "26.11.0-rc1"
+version = "26.11.0-rc2"
 authors = ["Maxim Khon, soylent.io"]
 edition = "2024"
 rust-version = "1.100"
