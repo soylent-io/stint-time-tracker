@@ -100,5 +100,7 @@ wix build "$ROOT/packaging/windows/main.wxs" -arch x64 \
   -d "Binary=$(cygpath -w "$work/$APP_SHORT_NAME.exe")" \
   -d "Icon=$(cygpath -w "$ROOT/packaging/icons/stint.ico")" \
   -o "$(cygpath -w "$MSI")"
+# WiX writes a debug .wixpdb next to the MSI; keep it out of dist/ and the release.
+rm -f "${MSI%.msi}.wixpdb"
 sign "$MSI"
 echo "$MSI"
