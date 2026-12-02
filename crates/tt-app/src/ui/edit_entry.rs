@@ -377,10 +377,20 @@ mod tests {
         }
     }
 
-    /// A finished entry 3 to 2 hours ago, with seconds.
+    /// A finished entry yesterday 10:00:20–11:00:20 local time: in the past and
+    /// clear of midnight whatever time the tests run.
     fn entry() -> TimeEntry {
-        let start = now().round(jiff::Unit::Minute).unwrap() - SignedDuration::from_hours(3)
-            + SignedDuration::from_secs(20);
+        let tz = jiff::tz::TimeZone::system();
+        let ten = jiff::civil::Time::strptime("%H:%M:%S", "10:00:20").unwrap();
+        let start = now()
+            .to_zoned_datetime(tz.clone())
+            .date()
+            .yesterday()
+            .unwrap()
+            .to_datetime(ten)
+            .to_zoned_datetime(tz)
+            .unwrap()
+            .timestamp();
         let mut e = TimeEntry::started(start);
         e.end = Some(start + SignedDuration::from_hours(1));
         e.project = Some("Web".into());
