@@ -13,15 +13,15 @@ REPO="soylent-io/stint-time-tracker"
 SECRETS=(
   JIBBLE_CLIENT_ID JIBBLE_CLIENT_SECRET CLOCKIFY_API_KEY
   SOLIDTIME_API_TOKEN SOLIDTIME_EMPLOYEE_API_TOKEN KIMAI_API_TOKEN TOGGL_API_TOKEN
-  APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID
-  APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_API_KEY_P8
-  AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET
-  AZURE_TRUSTED_SIGNING_ENDPOINT AZURE_TRUSTED_SIGNING_ACCOUNT AZURE_CERTIFICATE_PROFILE
-  WINDOWS_PFX_BASE64 WINDOWS_PFX_PASSWORD
+  APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8
+  AZURE_CLIENT_SECRET WINDOWS_PFX_BASE64 WINDOWS_PFX_PASSWORD
 )
-# Read in workflows as `vars.NAME`.
+# Read in workflows as `vars.NAME`. Signing identifiers are useless without
+# the matching secret, so they stay readable here.
 VARIABLES=(
   JIBBLE_ENV CLOCKIFY_WORKSPACE_ID KIMAI_URL SOLIDTIME_URL TOGGL_WORKSPACE_ID
+  APPLE_TEAM_ID APPLE_API_KEY_ID APPLE_API_ISSUER AZURE_TENANT_ID AZURE_CLIENT_ID
+  AZURE_TRUSTED_SIGNING_ENDPOINT AZURE_TRUSTED_SIGNING_ACCOUNT AZURE_CERTIFICATE_PROFILE
 )
 
 DRY_RUN=0
@@ -41,6 +41,10 @@ done
 [[ -f "$ENV_FILE" ]] || { echo "No .env at $ENV_FILE (cp dot.env .env and fill it in)" >&2; exit 1; }
 [[ $DRY_RUN -eq 1 ]] || command -v gh >/dev/null || { echo "gh not found" >&2; exit 1; }
 
+# Secrets that exist now, so a name moved to VARIABLES loses its old secret.
+EXISTING_SECRETS=""
+[[ $DRY_RUN -eq 1 ]] || EXISTING_SECRETS=" $(gh secret list --repo "$REPO" --json name --jq '.[].name' | tr '\n' ' ')"
+
 # push KIND NAME...: sets each non-empty NAME as a `gh KIND` (secret or variable).
 push() {
   local kind="$1" count=0 name val
@@ -53,6 +57,10 @@ push() {
     else
       printf '%s' "$val" | gh "$kind" set "$name" --repo "$REPO"
       echo "set $kind $name"
+      if [[ $kind == variable && $EXISTING_SECRETS == *" $name "* ]]; then
+        gh secret delete "$name" --repo "$REPO"
+        echo "deleted secret $name (now a variable)"
+      fi
     fi
     count=$((count + 1))
   done

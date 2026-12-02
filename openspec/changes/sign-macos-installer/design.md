@@ -53,7 +53,7 @@ Rotation (documented): Account Holder creates a new G2 Developer ID Application 
 | Name | Kind |
 |---|---|
 | `APPLE_CERTIFICATE_P12` (base64, one line), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_P8` (base64, one line) | secret |
-| `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | secret (identifiers, kept as secrets; see Open Questions) |
+| `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | repository variable (identifiers, useless without the `.p8`) |
 | `APPLE_TEAM_ID` | removed; `packaging/macos/team-id` |
 
 ### Platform differences
@@ -71,5 +71,4 @@ macOS only; the two architectures are signed, notarized and verified separately 
 ## Open Questions
 
 - Enroll as an organization (needs a D-U-N-S number and a legal entity; the organization name shows as the developer) or as an individual (personal name shows)?
-- Keep `APPLE_API_KEY_ID`/`APPLE_API_ISSUER` as secrets, or make them repository variables?
 - Should add-auto-update (change 13) embed `packaging/macos/team-id` as described here instead of comparing with the running app's signature?

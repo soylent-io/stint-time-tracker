@@ -20,14 +20,16 @@ A failed run leaves no release. Fix the cause, delete the tag (`git push --delet
 
 Push the tag with git; don't create the release on GitHub's Releases page. A tag made there also starts the workflow, whose last step then fails because the release already exists.
 
-## Signing secrets
+## Signing settings
 
 Signing is optional. Without credentials the workflow still succeeds and produces `-unsigned` artifacts.
 
-| Platform | GitHub Actions secrets (names from `dot.env`) | Effect |
+Secrets are GitHub Actions secrets; identifiers (*italic*) are repository variables, since they are useless without the secrets. All names come from `dot.env`.
+
+| Platform | Settings (all needed) | Effect |
 |---|---|---|
-| macOS | `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_API_KEY_P8` (all six) | Developer ID signature with hardened runtime, notarization, stapled `.dmg` |
-| Windows, preferred | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE` (all six) | `stint.exe` and `.msi` signed with Azure Artifact Signing (formerly Trusted Signing) |
+| macOS | `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_P8`, *`APPLE_TEAM_ID`*, *`APPLE_API_KEY_ID`*, *`APPLE_API_ISSUER`* | Developer ID signature with hardened runtime, notarization, stapled `.dmg` |
+| Windows, preferred | `AZURE_CLIENT_SECRET`, *`AZURE_TENANT_ID`*, *`AZURE_CLIENT_ID`*, *`AZURE_TRUSTED_SIGNING_ENDPOINT`*, *`AZURE_TRUSTED_SIGNING_ACCOUNT`*, *`AZURE_CERTIFICATE_PROFILE`* | `stint.exe` and `.msi` signed with Azure Artifact Signing (formerly Trusted Signing) |
 | Windows, fallback | `WINDOWS_PFX_BASE64`, `WINDOWS_PFX_PASSWORD` | Same, with a `.pfx` code-signing certificate |
 
 Fill them in the main clone's `.env` (`cp dot.env .env`) and upload with:

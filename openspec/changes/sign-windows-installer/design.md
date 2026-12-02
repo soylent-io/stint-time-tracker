@@ -49,7 +49,7 @@ Artifact Signing certificates are valid for about three days; without an RFC 316
 ### Settings: variables vs. secrets
 | Name | Kind | Reason |
 |---|---|---|
-| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` | secret | identifiers, not credentials; kept as secrets (no change, see Open Questions) |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` | variable | identifiers, not credentials |
 | `AZURE_CLIENT_SECRET` | secret | credential |
 | `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE` | **variable** | not sensitive; as secrets GitHub masks them, which hides them in logs and error messages |
 | `AZURE_CLIENT_SECRET_EXPIRES` (new, `YYYY-MM-DD`) | variable | drives the expiry check |
@@ -82,6 +82,5 @@ Windows only. macOS signing, notarization and its release gate: sign-macos-insta
 ## Open Questions
 
 - Is the maintainer's signing identity an organization in an eligible country, or an individual in the US/Canada? If neither, Artifact Signing is unavailable and the decision on a fallback provider is needed.
-- Keep `AZURE_TENANT_ID`/`AZURE_CLIENT_ID` as secrets, or make them variables too?
 - Later: replace the client secret with a GitHub OIDC federated credential (no expiry, no stored secret; local builds would then use `az login`)?
 - Restrict all signing secrets to a GitHub Environment `release` limited to `v*` tags (affects push-ci-settings.sh and the update-signing key from add-auto-update too)?
