@@ -69,7 +69,7 @@ impl TimeFormat {
 }
 
 /// Full app name: window title, About dialog.
-pub const APP_NAME: &str = "Stint - Time Tracking";
+pub const APP_NAME: &str = "Stint - Time Tracker";
 /// Short name where space is tight.
 pub const SHORT_NAME: &str = "stint";
 

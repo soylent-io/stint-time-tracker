@@ -45,7 +45,7 @@ workspace = true
 # Kept in sync with the code and packaging files by tests/packaging.rs.
 [package.metadata.app]
 id = "io.soylent.stint"
-name = "Stint - Time Tracking"
+name = "Stint - Time Tracker"
 short-name = "stint"
 
 [package.metadata.deb]

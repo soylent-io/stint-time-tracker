@@ -22,7 +22,7 @@ The project SHALL produce a per-user `.msi` for Windows x64 that installs withou
 
 #### Scenario: Install on Windows
 - **WHEN** a non-admin user runs the `.msi`
-- **THEN** the app is installed under the user's local programs folder and a "Stint - Time Tracking" Start-menu entry launches it
+- **THEN** the app is installed under the user's local programs folder and a "Stint - Time Tracker" Start-menu entry launches it
 
 #### Scenario: Upgrade on Windows
 - **WHEN** the user runs a newer `.msi` over an installed older version
@@ -37,11 +37,11 @@ The project SHALL produce `.deb` and `.rpm` packages for x86_64 that install the
 
 #### Scenario: Install deb
 - **WHEN** the user installs the `.deb` with `apt install ./<file>.deb` on a supported Debian/Ubuntu release
-- **THEN** dependencies are installed and "Stint - Time Tracking" appears in the application launcher with its icon
+- **THEN** dependencies are installed and "Stint - Time Tracker" appears in the application launcher with its icon
 
 #### Scenario: Install rpm
 - **WHEN** the user installs the `.rpm` with `dnf install ./<file>.rpm` on a supported Fedora release
-- **THEN** dependencies are installed and "Stint - Time Tracking" appears in the application launcher with its icon
+- **THEN** dependencies are installed and "Stint - Time Tracker" appears in the application launcher with its icon
 
 #### Scenario: Remove package
 - **WHEN** the user removes the package with the package manager
