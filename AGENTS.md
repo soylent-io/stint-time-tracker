@@ -31,11 +31,11 @@ Native Rust desktop time tracker (iced UI, SQLite, Jibble/Clockify providers). P
 
 ## Secrets
 
-Test API keys and code-signing credentials use the variable names in `dot.env`. `scripts/push-secrets.sh` copies filled-in values to GitHub Actions secrets; `scripts/gen-update-key.sh` creates the update-signing key outside the repo. Never put secret values in the repo, logs or messages.
+Test API keys and code-signing credentials use the variable names in `dot.env`. `scripts/push-secrets.sh` copies filled-in values to GitHub Actions secrets (non-secret settings such as URLs to repository variables); `scripts/gen-update-key.sh` creates the update-signing key outside the repo. Never put secret values in the repo, logs or messages.
 
 ### API keys for tests
 
-Secrets live only in `.env` in the **main clone** (git-ignored; template: `dot.env`, copied with `cp dot.env .env`). Worktree sessions do not copy it: the test helper finds it via `git rev-parse --path-format=absolute --git-common-dir` (its parent directory is the main clone), falling back to a `.env` in the current worktree. Only API spikes and `#[ignore]`d contract tests use these keys (`cargo test -- --ignored`); they skip with a message when keys are missing. Never print, log, commit or copy the values. In CI they come from GitHub Actions secrets, only in the manual contract-test job.
+Secrets live only in `.env` in the **main clone** (git-ignored; template: `dot.env`, copied with `cp dot.env .env`). Worktree sessions do not copy it: the test helper finds it via `git rev-parse --path-format=absolute --git-common-dir` (its parent directory is the main clone), falling back to a `.env` in the current worktree. Only API spikes and `#[ignore]`d contract tests use these keys (`cargo test -- --ignored`); they skip with a message when keys are missing. Never print, log, commit or copy the values. In CI they come from GitHub Actions secrets and variables, only in the manual contract-test job.
 
 ## Testing
 
