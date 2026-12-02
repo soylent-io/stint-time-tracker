@@ -1,0 +1,4 @@
+[
+  {"id": 8100001, "wid": 7100001, "archived": false, "name": "Globex", "at": "2026-10-01T08:00:00+00:00", "creator_id": 9100001, "notes": null, "permissions": null},
+  {"id": 8100002, "wid": 7100001, "archived": true, "name": "Initech", "at": "2026-10-02T08:00:00+00:00", "creator_id": 9100001, "notes": null, "permissions": null}
+]

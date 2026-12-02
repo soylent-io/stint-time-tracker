@@ -22,6 +22,7 @@ tt-core.workspace = true
 tt-platform.workspace = true
 tt-provider-jibble.workspace = true
 tt-provider-solidtime.workspace = true
+tt-provider-toggl.workspace = true
 jiff.workspace = true
 dark-light.workspace = true
 futures.workspace = true

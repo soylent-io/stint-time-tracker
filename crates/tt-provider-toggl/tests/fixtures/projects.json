@@ -1,0 +1,5 @@
+[
+  {"id": 5100001, "workspace_id": 7100001, "wid": 7100001, "client_id": 8100001, "cid": 8100001, "name": "Website", "is_private": false, "active": true, "status": "active", "billable": true, "color": "#06aaf5", "at": "2026-10-03T08:00:00+00:00", "created_at": "2026-10-03T08:00:00+00:00", "server_deleted_at": null},
+  {"id": 5100002, "workspace_id": 7100001, "wid": 7100001, "client_id": null, "cid": null, "name": "Internal", "is_private": true, "active": true, "status": "active", "billable": false, "color": "#c56bff", "at": "2026-10-04T08:00:00+00:00", "created_at": "2026-10-04T08:00:00+00:00", "server_deleted_at": null},
+  {"id": 5100003, "workspace_id": 7100001, "wid": 7100001, "client_id": 8100002, "cid": 8100002, "name": "Old Project", "is_private": false, "active": false, "status": "archived", "billable": false, "color": "#e36a00", "at": "2026-10-05T08:00:00+00:00", "created_at": "2026-01-05T08:00:00+00:00", "server_deleted_at": null}
+]
