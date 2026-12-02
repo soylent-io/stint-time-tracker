@@ -38,6 +38,8 @@ Each lane session implements its changes in order, commits each finished change 
 | 13 | ⬜ | [add-auto-update](../changes/add-auto-update/proposal.md) | Signed update manifest, periodic check, install per platform | 3, 9 | ↗ |
 | 14 | ✅ | [add-clockify-provider](../changes/archive/2026-12-02-add-clockify-provider/proposal.md) | Second provider; proves the abstraction | 4 |  |
 | 15 | ✅ | [add-pomodoro](../changes/archive/2026-12-02-add-pomodoro/proposal.md) | Optional Pomodoro cycles tied to tracking | 10, 11, 12 |  |
+| 22 | ⬜ | [sign-windows-installer](../changes/sign-windows-installer/proposal.md) | Real Windows signing: Azure Artifact Signing setup (`.pfx` fallback), signature + timestamp verification in CI, final tags fail unsigned, secret-expiry check, PR smoke job | 3 | ↗ |
+| 23 | ⬜ | [sign-macos-installer](../changes/sign-macos-installer/proposal.md) | Real macOS signing: Developer ID setup, notarized and stapled `.app` and `.dmg`, Gatekeeper checks in CI, final tags fail unsigned, published Team ID, certificate expiry | 3 | ↗ |
 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.
 
@@ -49,20 +51,21 @@ Ported together with the ↗ change that introduces or uses them (common infra):
 - **10 Tray status:** status text/icon rendering and the aligned ticker; time-tracking text replaced by a sample counter.
 - **11 Idle detection:** OS idle sources and sleep/lock events with their tests; actions on time entries are not ported.
 - **13 Auto-update:** updater module, manifest signing in `release.yml`, `scripts/gen-update-key.sh`.
+- **22/23 Signing:** `scripts/lib/{windows,macos}-signing.sh`, `scripts/verify-{windows,macos}.sh`, the `--require-signed` gate and verification steps in `release.yml`, `packaging.yml` smoke job, `cargo xtask secret-expiry`, signing setup guides in `docs/release.md` (Lurky's own Team ID file, no Stint identity).
 - Not ported: anything provider-, time-tracking- or Stint-specific.
 
 ## Parallel lanes
 
 After 1, two lanes can run independently:
 
-- **Delivery lane:** 2 → 3 → (13 once 9 is done)
+- **Delivery lane:** 2 → 3 → (13 once 9 is done); 22 and 23 after 3, independent of each other and of 13
 - **Product lane:** 4 → 5 → 6 → 7 → 8 → 16 → 17 → 14, with 9 → 10 → 11 → 12 → 15 branching off after 6
 
 ## Milestones
 
 - **M1 — Usable on Jibble (1–8):** start, stop, list and edit Jibble time from the window.
 - **M2 — Menu bar app (9–12):** status in the menu bar, idle handling, breaks.
-- **M3 — Shippable (3, 13):** signed installers and self-update.
+- **M3 — Shippable (3, 13, 22, 23):** signed installers and self-update.
 - **M4 — More providers and extras (14–17):** Kimai and solidtime (free, self-hostable), Clockify, Pomodoro.
 
 ## Workflow per change
