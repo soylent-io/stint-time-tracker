@@ -23,8 +23,8 @@ docker compose -f dev/kimai/docker-compose.yml down -v       # stop and delete d
    customer), activities Meeting (global), Design (Website), Legacy (global, hidden) and
    Cleanup (Archive). Kimai refuses items under hidden parents, so it creates all visible
    and hides them afterwards. Run it once on a fresh database.
-4. Run the contract test as ada (writes one entry dated 2001 and deletes it; only against
-   localhost):
+4. Run the contract test as ada (writes one entry dated 2001 and deletes it, on any
+   server):
 
    ```bash
    set -a; . dev/kimai/tokens.env; set +a

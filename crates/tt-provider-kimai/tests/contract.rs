@@ -3,9 +3,9 @@
 //!
 //! `cargo test -p tt-provider-kimai --test contract -- --ignored --nocapture`
 //!
-//! Needs `KIMAI_URL` and `KIMAI_API_TOKEN`. Writes (start, stop, edit, delete
-//! of one entry dated 2001) only against `localhost`. Prints counts only,
-//! never data or secrets.
+//! Needs `KIMAI_URL` and `KIMAI_API_TOKEN`. Writes one entry dated 2001
+//! (start, stop, edit, delete) on any server. Prints counts only, never data
+//! or secrets.
 
 use jiff::{SignedDuration, Timestamp};
 use tt_core::model::{AccountId, SyncMode, SyncTarget, TimeEntry};
@@ -58,12 +58,6 @@ async fn contract() {
         .expect("list");
     println!("list: {} entries in 14 days", entries.len());
 
-    let local = tt_provider_kimai::client::api_base(&url)
-        .is_some_and(|u| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
-    if !local {
-        println!("writes skipped: not a localhost server");
-        return;
-    }
     let active = catalog.active();
     let project = active.projects.first().expect("a visible project");
     let activity = active
