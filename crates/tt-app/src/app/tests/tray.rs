@@ -119,7 +119,8 @@ fn menu_follows_state_and_skips_identical_updates() {
     core_state(&mut s.app, running.clone());
     let menu = last_menu(&s);
     assert!(menu.items[0].label.starts_with("Website — since "));
-    assert!(menu.items[1].enabled, "Stop enabled");
+    let stop = menu.items.iter().find(|i| i.label == "Stop").unwrap();
+    assert!(stop.enabled, "Stop enabled");
     core_state(&mut s.app, running);
     assert_eq!(s.menus.lock().unwrap().len(), count + 1, "no repeat");
 }
@@ -168,7 +169,15 @@ fn menu_actions_send_commands_and_open_windows() {
     // Linux opens the main window at launch; it is still opening.
     assert_eq!(pick(&mut s.app, "start-form"), []);
     let id = open_kind(&mut s.app, WindowKind::Main);
+    s.app.dialog = None;
     assert_eq!(pick(&mut s.app, "start-form"), [Effect::FocusWindow(id)]);
+    assert_eq!(
+        s.app.dialog,
+        Some(ui::MainDialog::Start),
+        "Start… opens the Start dialog"
+    );
+    assert_eq!(pick(&mut s.app, "about"), [Effect::FocusWindow(id)]);
+    assert_eq!(s.app.dialog, Some(ui::MainDialog::About));
     assert_eq!(pick(&mut s.app, "open"), [Effect::FocusWindow(id)]);
     assert_eq!(
         s.app.update(Message::Tray(TrayEvent::Activate)),
@@ -533,4 +542,28 @@ fn status_settings_only_where_the_title_shows() {
     s.app.update(Message::OpenSettings);
     let id = open_kind(&mut s.app, WindowKind::Settings);
     assert!(!find(&s.app, id, ui::settings::SHOW_TIME));
+}
+
+#[test]
+fn app_commands_are_in_the_footer_only_without_a_tray() {
+    let mut s = linux();
+    let id = open_kind(&mut s.app, WindowKind::Main);
+    for label in ["Settings", "About", "Quit"] {
+        assert!(!find(&s.app, id, label), "no {label} with a tray");
+    }
+
+    let mut s = tray_app(
+        Os::Linux,
+        Err(Unavailable::NoHost("no watcher".into())),
+        Settings::default(),
+    );
+    s.app.update(Message::CreateTray);
+    let id = open_kind(&mut s.app, WindowKind::Main);
+    for label in ["Settings", "About", "Quit"] {
+        assert!(find(&s.app, id, label), "{label} without a tray");
+    }
+    let mut ui = iced_test::simulator(s.app.view(id));
+    ui.click("Settings").unwrap();
+    let messages: Vec<_> = ui.into_messages().collect();
+    assert!(matches!(messages.as_slice(), [Message::OpenSettings]));
 }

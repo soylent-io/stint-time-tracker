@@ -1,7 +1,7 @@
 //! Settings window: general settings and accounts.
 
 use iced::widget::{
-    Row, button, checkbox, column, container, pick_list, row, rule, scrollable, text_input,
+    button, checkbox, column, container, pick_list, row, rule, scrollable, text_input,
 };
 use iced::{Alignment, Element, Length};
 use tt_core::idle::{IdleAction, Trigger};
@@ -260,27 +260,38 @@ fn accounts<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         col = col.push(rule::horizontal(1)).push(account_row(view, a));
     }
     col = col.push(rule::horizontal(1));
-    match view.flow {
-        Some(flow) if flow.step == connect::Step::Choose => {
-            col = col
-                .push(body("Add account"))
-                .push(
-                    Row::with_children(connect::choices(&core.providers, settings_connect))
-                        .spacing(STYLE.spacing),
-                )
-                .push(button(small("Cancel")).on_press(Message::CancelConnect));
-        }
-        Some(flow) => {
-            col = col
-                .push(connect::view(flow, &core.providers, settings_connect))
-                .push(button(small("Cancel")).on_press(Message::CancelConnect));
-        }
-        None if core.providers.is_empty() => {
-            col = col.push(small("No online providers are available in this version."));
-        }
-        None => col = col.push(button(body("Add account")).on_press(Message::AddAccount)),
-    }
+    col = col.push(if core.providers.is_empty() {
+        Element::from(small("No online providers are available in this version."))
+    } else {
+        button(body("Add account"))
+            .on_press(Message::AddAccount)
+            .into()
+    });
     col.into()
+}
+
+/// "Add account" / re-enter credentials as a dialog: the provider drop-down
+/// or the connect steps, with Cancel.
+fn connect_dialog<'a>(flow: &'a Flow, core: &'a AppState) -> Element<'a, Message> {
+    let steps = if flow.step == connect::Step::Choose {
+        column![
+            title("Add account"),
+            connect::picker(&core.providers, settings_connect)
+        ]
+        .spacing(STYLE.spacing)
+        .into()
+    } else {
+        connect::view(flow, &core.providers, settings_connect)
+    };
+    super::style::form_dialog(scrollable(
+        column![
+            steps,
+            button(small("Cancel")).on_press(Message::CancelConnect)
+        ]
+        .spacing(STYLE.spacing)
+        .padding([0.0, STYLE.spacing]),
+    ))
+    .into()
 }
 
 /// Threshold choices in minutes (range 1–120).
@@ -354,5 +365,6 @@ pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     if let Some(notice) = view.notice {
         col = col.push(super::notice_row(notice));
     }
-    container(scrollable(col.padding(STYLE.padding)).height(Length::Fill)).into()
+    let content = container(scrollable(col.padding(STYLE.padding)).height(Length::Fill));
+    super::style::modal(content, view.flow.map(|f| connect_dialog(f, view.core)))
 }

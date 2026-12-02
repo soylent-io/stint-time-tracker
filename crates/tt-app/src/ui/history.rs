@@ -15,7 +15,7 @@ use tt_core::timer::{self, format_duration};
 use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
-use super::style::{STYLE, body, small, title};
+use super::style::{STYLE, body, small};
 
 /// Estimated row height, for "within 10 rows of the end".
 const ROW_HEIGHT: f32 = 44.0;
@@ -30,7 +30,6 @@ pub enum Msg {
     },
     /// Load the next page (button at the end of the list).
     More,
-    Refresh,
     StartAgain(EntryId),
     /// Open the edit dialog (handled by the app).
     Edit(EntryId),
@@ -240,7 +239,6 @@ impl HistoryView {
                 None
             }
             Msg::More => self.load_more(core),
-            Msg::Refresh => Some(Command::Refresh),
             Msg::StartAgain(id) => Some(Command::StartAgain(id)),
             Msg::Edit(_) | Msg::Delete(_) => None,
             Msg::Retry(id) => Some(Command::RetryEntry(id)),
@@ -403,27 +401,17 @@ pub fn view<'a, M: Clone + 'static>(
             .on_press(wrap(Msg::More))
             .into(),
     });
-    column![
-        row![
-            title("History"),
-            space::horizontal(),
-            button(small("Refresh")).on_press(wrap(Msg::Refresh)),
-        ]
-        .align_y(Alignment::Center),
-        scrollable(container(list).padding([0.0, STYLE.spacing]))
-            .on_scroll(move |v| {
-                wrap(Msg::Scrolled {
-                    offset: v.absolute_offset().y,
-                    height: v.bounds().height,
-                    content: v.content_bounds().height,
-                })
+    scrollable(container(list).padding([0.0, STYLE.spacing]))
+        .on_scroll(move |v| {
+            wrap(Msg::Scrolled {
+                offset: v.absolute_offset().y,
+                height: v.bounds().height,
+                content: v.content_bounds().height,
             })
-            .width(Length::Fill)
-            .height(Length::Fill),
-    ]
-    .spacing(STYLE.spacing / 2.0)
-    .height(Length::Fill)
-    .into()
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 #[cfg(test)]
@@ -583,23 +571,20 @@ mod tests {
     }
 
     #[test]
-    fn refresh_and_start_again() {
+    fn start_again_without_heading_or_refresh() {
         let e = finished("again", today_at(0, 0), 30);
         let id = e.id;
         let core = core(vec![e]);
         let mut state = shown(&core);
         let mut ui = iced_test::simulator(view(&state, &core, |m| m));
+        assert!(ui.find("History").is_err(), "no heading");
+        assert!(ui.find("Refresh").is_err(), "Refresh is in the toolbar");
         ui.click("Start again").unwrap();
-        ui.click("Refresh").unwrap();
         let msgs: Vec<Msg> = ui.into_messages().collect();
-        assert_eq!(msgs, [Msg::StartAgain(id), Msg::Refresh]);
+        assert_eq!(msgs, [Msg::StartAgain(id)]);
         assert_eq!(
             state.update(Msg::StartAgain(id), &core, now(), H24),
             Some(Command::StartAgain(id))
-        );
-        assert_eq!(
-            state.update(Msg::Refresh, &core, now(), H24),
-            Some(Command::Refresh)
         );
     }
 

@@ -95,15 +95,15 @@ Entries and queued changes SHALL survive app restarts and crashes. The store MUS
 - **THEN** it shows an error and does not modify the store
 
 ### Requirement: Connection status in the main window
-The main window SHALL show the current account's connection status at its top, as text with an icon (never color alone): Online; Syncing with the number of pending changes; Offline with the time it went offline and the number of waiting changes; Provider error (rejected credentials or service failure); or Local only for the `LocalOnly` provider.
+The main window SHALL show the current account's connection status in a status bar at its bottom, as text with an icon (never color alone): Online; Syncing with the number of pending changes; Offline with the time it went offline and the number of waiting changes; Provider error (rejected credentials or service failure); or Local only for the `LocalOnly` provider.
 
 #### Scenario: Online and synced
 - **WHEN** the last provider request succeeded and no changes are pending
-- **THEN** the top of the main window shows "Online"
+- **THEN** the status bar at the bottom of the main window shows "Online"
 
 #### Scenario: Offline with pending changes
 - **WHEN** the network dropped at 10:42 and three changes are waiting
-- **THEN** the top of the main window shows "Offline since 10:42 · 3 changes waiting"
+- **THEN** the status bar at the bottom of the main window shows "Offline since 10:42 · 3 changes waiting"
 
 #### Scenario: Service error is not offline
 - **WHEN** the provider answers with a server error or rejects the credentials

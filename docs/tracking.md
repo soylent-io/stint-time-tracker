@@ -1,6 +1,6 @@
 # Tracking time
 
-The main window shows the running entry (if any) at the top and the start form below it.
+The main window has **Start…** and **Refresh** at the top, then the running entry (if any) and the history. **Start…** (or **Start…** in the tray menu) opens the Start dialog with the form below; **Cancel** closes it without starting.
 
 ## Starting
 
@@ -11,7 +11,7 @@ The main window shows the running entry (if any) at the top and the start form b
    - Picking a project that belongs to a client fills in the client.
    - The project defaults to the one you used last.
 2. Optionally type a **Description**.
-3. Press **Start** (or Enter in the description). The entry starts now.
+3. Press **Start** (or Enter in the description). The entry starts now and the dialog closes.
 
 Every field is optional unless your provider requires it; the form then says which
 one is missing.
@@ -23,7 +23,7 @@ Press **Set time** next to "Start: now" and enter the date (`YYYY-MM-DD`) and ti
 
 - A start in the future is not allowed; Start stays disabled and the form says why.
 - If the start is before the end of your previous entry, the form warns and offers
-  **Start at <previous end>** or **Cancel**. Entries never overlap silently.
+  **Start at <previous end>** or **Use now**. Entries never overlap silently.
 - If the provider cannot start entries in the past, **Set time** is disabled and the
   form says so (e.g. "Jibble only starts entries now.").
 

@@ -68,7 +68,10 @@ pub enum Message {
     ThemeChanged(ThemePreference),
     Quit,
     QuitTimedOut,
-    ShowAbout(bool),
+    /// Open a main-window dialog, or close it (`None`).
+    ShowDialog(Option<ui::MainDialog>),
+    /// Re-fetch the loaded history.
+    Refresh,
     StartForm(ui::start_form::Msg),
     Running(ui::running_entry::Msg),
     History(ui::history::Msg),
@@ -311,7 +314,8 @@ pub struct App {
     unsaved: bool,
     start_at_login_error: Option<String>,
     save_error: Option<String>,
-    show_about: bool,
+    /// About or Start over the main window.
+    dialog: Option<ui::MainDialog>,
     /// Detected OS theme; `None` until detected.
     os_theme: Option<Theme>,
     options: Options,
@@ -376,7 +380,7 @@ impl App {
             unsaved: false,
             start_at_login_error: None,
             save_error: None,
-            show_about: false,
+            dialog: None,
             os_theme: None,
             options: deps.options,
             instance: deps.instance,
@@ -551,8 +555,12 @@ impl App {
                 }
                 self.finish_quit()
             }
-            Message::ShowAbout(show) => {
-                self.show_about = show;
+            Message::ShowDialog(dialog) => {
+                self.dialog = dialog;
+                vec![]
+            }
+            Message::Refresh => {
+                self.send(Command::Refresh);
                 vec![]
             }
             Message::StartAtLoginToggled(enabled) => {
@@ -709,6 +717,7 @@ impl App {
                 self.now = jiff::Timestamp::now();
                 if let Some(command) = self.start_form.update(msg, &self.core_state, self.now) {
                     self.send(command);
+                    self.dialog = None;
                 }
                 vec![]
             }
@@ -807,7 +816,7 @@ impl App {
     }
 
     /// Any exit of the welcome dialog marks onboarding as done; finishing a
-    /// connection opens the main window (start form).
+    /// connection opens the main window with the Start dialog.
     fn finish_onboarding(&mut self, connected: bool) -> Vec<Effect> {
         if !self.settings.onboarding_done {
             self.settings.onboarding_done = true;
@@ -818,6 +827,7 @@ impl App {
             effects.extend(self.close_window(id));
         }
         if connected {
+            self.dialog = Some(ui::MainDialog::Start);
             effects.extend(self.show(WindowKind::Main));
         }
         effects
@@ -1015,7 +1025,15 @@ impl App {
                 }
                 vec![]
             }
-            MenuAction::StartForm | MenuAction::OpenWindow => self.show(WindowKind::Main),
+            MenuAction::StartForm => {
+                self.dialog = Some(ui::MainDialog::Start);
+                self.show(WindowKind::Main)
+            }
+            MenuAction::About => {
+                self.dialog = Some(ui::MainDialog::About);
+                self.show(WindowKind::Main)
+            }
+            MenuAction::OpenWindow => self.show(WindowKind::Main),
             MenuAction::Settings => self.show(WindowKind::Settings),
             MenuAction::Quit => self.quit(),
         }
@@ -1072,7 +1090,7 @@ impl App {
         match self.windows.kind_of(id) {
             Some(WindowKind::Main) => {
                 self.windows.main = WindowState::Closed;
-                self.show_about = false;
+                self.dialog = None;
                 self.send(Command::WindowClosed);
                 if quit_without_tray && matches!(self.tray, TrayState::Absent(_)) {
                     return self.quit();
@@ -1305,7 +1323,8 @@ impl App {
             },
             Some(WindowKind::Main) | None => ui::main_window(&ui::MainView {
                 core: &self.core_state,
-                show_about: self.show_about,
+                dialog: self.dialog,
+                app_commands: matches!(self.tray, TrayState::Absent(_)),
                 catch_up_details: self.catch_up_details,
                 include_unmatched: self.include_unmatched,
                 notice: self.notice.as_deref(),

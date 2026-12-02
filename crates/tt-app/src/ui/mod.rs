@@ -15,8 +15,8 @@ pub mod style;
 pub mod time_input;
 pub mod welcome;
 
-use iced::Element;
-use iced::widget::{button, center, column, opaque, row, rule, space, stack, text};
+use iced::widget::{button, column, row, rule, space, text};
+use iced::{Alignment, Element};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tt_core::worker::AppState;
@@ -73,9 +73,18 @@ pub const APP_NAME: &str = "Stint - Time Tracker";
 /// Short name where space is tight.
 pub const SHORT_NAME: &str = "stint";
 
+/// A dialog opened from the main window or the tray menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainDialog {
+    About,
+    Start,
+}
+
 pub struct MainView<'a> {
     pub core: &'a AppState,
-    pub show_about: bool,
+    pub dialog: Option<MainDialog>,
+    /// Settings, About and Quit in the footer (no tray menu to offer them).
+    pub app_commands: bool,
     pub catch_up_details: bool,
     pub include_unmatched: bool,
     pub notice: Option<&'a str>,
@@ -117,18 +126,72 @@ pub fn notice_row(notice: &str) -> Element<'_, Message> {
     .into()
 }
 
+/// Toolbar button that opens the Start dialog.
+pub const START_BUTTON: &str = "Start…";
+
+/// Start at the left, Refresh at the right.
+/// Start… is off while the store is unreadable.
+fn toolbar<'a>(core: &AppState) -> Element<'a, Message> {
+    row![
+        button(style::body(START_BUTTON)).on_press_maybe(
+            core.store_error
+                .is_none()
+                .then_some(Message::ShowDialog(Some(MainDialog::Start)))
+        ),
+        space::horizontal(),
+        button(style::body("Refresh")).on_press(Message::Refresh),
+    ]
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Connection status; Settings, About and Quit only when there is no tray menu.
+fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
+    let mut footer = row![status::bar(&view.core.connectivity, view.time)]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center);
+    if view.app_commands {
+        footer = footer.extend([
+            button(style::small("Settings"))
+                .on_press(Message::OpenSettings)
+                .into(),
+            button(style::small("About"))
+                .on_press(Message::ShowDialog(Some(MainDialog::About)))
+                .into(),
+            button(style::small("Quit")).on_press(Message::Quit).into(),
+        ]);
+    }
+    footer.into()
+}
+
+/// The start form with Cancel, as a dialog.
+fn start_dialog<'a>(view: &MainView<'a>) -> Element<'a, Message> {
+    style::form_dialog(
+        column![
+            start_form::view(
+                view.start_form,
+                view.core,
+                view.now,
+                view.time,
+                Message::StartForm,
+            ),
+            button(style::body("Cancel")).on_press(Message::ShowDialog(None)),
+        ]
+        .spacing(STYLE.spacing),
+    )
+    .into()
+}
+
 pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
-    let mut content =
-        column![status::bar(&view.core.connectivity, view.time)].spacing(STYLE.spacing);
+    let mut content = column![toolbar(view.core)].spacing(STYLE.spacing);
     if let Some(error) = &view.core.store_error {
         content = content.push(text(format!("⚠ {error}")).size(STYLE.text_size));
     }
     if let Some(notice) = view.notice {
         content = content.push(notice_row(notice));
     }
-    let mut tracking = column![].spacing(STYLE.spacing);
     if let Some(entry) = &view.core.running {
-        tracking = tracking
+        content = content
             .push(running_entry::view(
                 view.running_view,
                 entry,
@@ -138,29 +201,13 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
             ))
             .push(rule::horizontal(1));
     }
-    tracking = tracking.push(start_form::view(
-        view.start_form,
-        view.core,
-        view.now,
-        view.time,
-        Message::StartForm,
-    ));
     let content = content
-        .push(tracking)
-        .push(rule::horizontal(1))
         .push(history::view(view.history, view.core, Message::History))
-        .push(
-            row![
-                space::horizontal(),
-                button(text("Settings").size(STYLE.text_size)).on_press(Message::OpenSettings),
-                button(text("About").size(STYLE.text_size)).on_press(Message::ShowAbout(true)),
-                button(text("Quit").size(STYLE.text_size)).on_press(Message::Quit),
-            ]
-            .spacing(STYLE.spacing),
-        )
+        .push(rule::horizontal(1))
+        .push(footer(view))
         .padding(STYLE.padding);
 
-    let dialog: Option<Element<'a, Message>> = if view.show_about {
+    let dialog: Option<Element<'a, Message>> = if view.dialog == Some(MainDialog::About) {
         Some(about::dialog())
     } else if let Some(dialog) = view.edit {
         Some(edit_entry::view(
@@ -172,6 +219,8 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
         ))
     } else if let Some(label) = view.confirm_delete {
         Some(confirm_delete(label))
+    } else if view.dialog == Some(MainDialog::Start) {
+        Some(start_dialog(view))
     } else {
         view.core.catch_up.as_ref().map(|offer| {
             catch_up::dialog(
@@ -182,8 +231,5 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
             )
         })
     };
-    match dialog {
-        Some(dialog) => stack![content, opaque(center(dialog))].into(),
-        None => content.into(),
-    }
+    style::modal(content, dialog)
 }

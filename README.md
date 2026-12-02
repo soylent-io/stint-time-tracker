@@ -103,7 +103,9 @@ cargo build --release -p tt-app
 
 The release binary is `target/release/stint` (`stint.exe` on Windows).
 
-Closing the window keeps the app running; launch it again (or click the Dock icon on macOS) to reopen the window. Quit with the Quit button, Cmd+Q (macOS) or Ctrl+Q (Windows, Linux).
+The main window has Start and Refresh at the top, the entry history, and the connection status at the bottom. Settings, About and Quit are in the tray / menu bar menu; without a tray icon (Linux with no tray host) they are at the bottom of the main window.
+
+Closing the window keeps the app running; launch it again (or click the Dock icon on macOS) to reopen the window. Quit from the tray menu, with Cmd+Q (macOS) or Ctrl+Q (Windows, Linux).
 
 ### Checks
 

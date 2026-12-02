@@ -35,7 +35,7 @@ pub fn dialog<'a>() -> Element<'a, Message> {
             text(VERSION_LABEL).size(STYLE.text_size),
             text(COPYRIGHT).size(STYLE.small_text_size),
             licenses,
-            button(text("Close").size(STYLE.text_size)).on_press(Message::ShowAbout(false)),
+            button(text("Close").size(STYLE.text_size)).on_press(Message::ShowDialog(None)),
         ]
         .spacing(STYLE.spacing),
     )
