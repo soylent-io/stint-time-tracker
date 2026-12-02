@@ -48,6 +48,8 @@ pub struct Flow {
     /// The replaced account's organization: the only one offered, since its
     /// synced entries belong to it.
     keep_organization: Option<String>,
+    /// The provider's warnings about the credentials as typed.
+    warnings: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -104,6 +106,7 @@ impl Flow {
             values: Credentials::new(),
             replace,
             keep_organization: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -122,6 +125,7 @@ impl Flow {
         match (msg, &mut self.step) {
             (Msg::Choose(kind), _) => {
                 self.values.clear();
+                self.warnings.clear();
                 self.step = Step::Credentials {
                     kind,
                     verifying: false,
@@ -129,10 +133,12 @@ impl Flow {
                 };
             }
             (Msg::Field(key, value), step) => {
-                if let Step::Credentials { error, .. } = step {
-                    *error = None;
-                }
                 self.values.insert(key, value);
+                if let Step::Credentials { kind, error, .. } = step {
+                    *error = None;
+                    self.warnings = ProviderInfo::find(providers, kind)
+                        .map_or_default(|p| p.credential_warnings.warnings(&self.values));
+                }
             }
             (
                 Msg::Verify,
@@ -154,6 +160,7 @@ impl Flow {
             }
             (Msg::Back, _) if self.replace.is_none() => {
                 self.values.clear();
+                self.warnings.clear();
                 self.step = Step::Choose;
             }
             (Msg::Mode(m), Step::Verified { mode, .. }) => *mode = m,
@@ -339,7 +346,7 @@ fn chosen_identity(
     Some(Identity {
         person: identity.person.clone(),
         organization: org.name.clone(),
-        warnings: org.warnings.clone(),
+        warnings: [identity.warnings.as_slice(), &org.warnings].concat(),
         organizations: Vec::new(),
     })
 }
@@ -408,6 +415,9 @@ pub fn view<'a, M: Clone + 'a>(
                     input = input.on_submit(wrap(Msg::Verify));
                 }
                 col = col.push(column![small(field.label.as_str()), input].spacing(2));
+            }
+            for warning in &flow.warnings {
+                col = col.push(body(format!("⚠ {warning}")));
             }
             if let Some(failure) = error {
                 col = col.push(body(failure_text(&p.setup.display_name, failure)));
@@ -499,7 +509,32 @@ mod tests {
                 sync_modes: modes,
                 ..Capabilities::default()
             },
+            credential_warnings: tt_core::registry::CredentialCheck(|c| {
+                c.get("id")
+                    .filter(|id| id.starts_with("http://"))
+                    .map(|_| "plain http".to_owned())
+                    .into_iter()
+                    .collect()
+            }),
         }]
+    }
+
+    #[test]
+    fn credential_warnings_follow_the_typed_values() {
+        let p = providers(vec![SyncMode::Timer]);
+        let mut flow = Flow::new();
+        flow.update(Msg::Choose(kind()), &p);
+        flow.update(Msg::Field("id".into(), "http://x".into()), &p);
+        assert_eq!(flow.warnings, ["plain http"]);
+        flow.update(Msg::Field("id".into(), "https://x".into()), &p);
+        assert_eq!(flow.warnings, Vec::<String>::new());
+        flow.update(Msg::Field("id".into(), "http://x".into()), &p);
+        flow.update(Msg::Back, &p);
+        assert_eq!(
+            flow.warnings,
+            Vec::<String>::new(),
+            "cleared with the values"
+        );
     }
 
     fn kind() -> ProviderKind {
@@ -634,6 +669,9 @@ mod tests {
         let p = providers(vec![SyncMode::Timer]);
         let side = org("o2", "Side", &["Your role is Employee"]);
         let mut flow = verified_with(&p, vec![org("o1", "Acme", &[]), side.clone()]);
+        if let Step::Verified { identity, .. } = &mut flow.step {
+            identity.warnings = vec!["Unencrypted".into()];
+        }
         assert_eq!(flow.update(Msg::Finish, &p), Output::None, "no choice yet");
         flow.update(Msg::Organization(side), &p);
         let (credentials, identity) = saved(flow.update(Msg::Finish, &p));
@@ -642,7 +680,7 @@ mod tests {
             Some("o2")
         );
         assert_eq!(identity.organization, "Side");
-        assert_eq!(identity.warnings, ["Your role is Employee"]);
+        assert_eq!(identity.warnings, ["Unencrypted", "Your role is Employee"]);
         assert_eq!(identity.organizations, []);
     }
 

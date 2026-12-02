@@ -503,6 +503,7 @@ fn fake_info() -> ProviderInfo {
             sync_modes: vec![SyncMode::ClockInOut, SyncMode::HourEntry],
             ..Capabilities::default()
         },
+        credential_warnings: tt_core::registry::CredentialCheck::default(),
     }
 }
 
@@ -1178,6 +1179,11 @@ fn kimai_connect_takes_url_and_token_and_warns_about_plain_http() {
         Owner::Welcome,
         connect::Msg::Field("server".into(), "http://kimai.lan".into()),
     ));
+    let warning = format!("⚠ {}", tt_core::http::UNENCRYPTED_WARNING);
+    assert!(
+        find(&app, id, &warning),
+        "warned while typing, before Verify"
+    );
     click(&mut app, id, "Verify");
     assert!(rx.try_recv().is_err(), "not verified without a token");
     app.update(Message::Connect(
@@ -1193,7 +1199,7 @@ fn kimai_connect_takes_url_and_token_and_warns_about_plain_http() {
         result: Ok(Identity {
             person: "Ada".into(),
             organization: "kimai.lan".into(),
-            warnings: vec![tt_provider_kimai::provider::UNENCRYPTED_WARNING.into()],
+            warnings: vec![tt_core::http::UNENCRYPTED_WARNING.into()],
             ..Identity::default()
         }),
     }));
@@ -1202,7 +1208,7 @@ fn kimai_connect_takes_url_and_token_and_warns_about_plain_http() {
     assert!(find(
         &app,
         id,
-        &format!("⚠ {}", tt_provider_kimai::provider::UNENCRYPTED_WARNING)
+        &format!("⚠ {}", tt_core::http::UNENCRYPTED_WARNING)
     ));
     click(&mut app, id, "Finish");
     let Command::AddAccount { credentials, .. } = next_command(&mut rx) else {

@@ -6,6 +6,8 @@ pub mod clock;
 pub mod dirs;
 pub mod edit;
 pub mod history;
+#[cfg(feature = "http")]
+pub mod http;
 pub mod idle;
 pub mod launch;
 pub mod local_only;

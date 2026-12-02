@@ -716,3 +716,23 @@ fn start_and_edit_forms_require_project_and_activity() {
         Err(TimeError::Required(RequiredField::Activity))
     );
 }
+
+#[tokio::test]
+async fn too_many_requests_is_a_rate_limit() {
+    let (server, kimai) = setup().await;
+    mock(
+        &server,
+        "GET",
+        SHEETS,
+        ResponseTemplate::new(429).insert_header("Retry-After", "90"),
+    )
+    .await;
+    let e = kimai.list(monday()).await.unwrap_err();
+    assert_eq!(
+        e,
+        ProviderError::RateLimited {
+            retry_after: Some(jiff::SignedDuration::from_secs(90)),
+            message: "Rate limited by Kimai".into()
+        }
+    );
+}

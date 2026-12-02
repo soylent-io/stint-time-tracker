@@ -718,10 +718,15 @@ async fn retried_create_looks_up_the_whole_entry_span() {
         .mount(&server)
         .await;
     let mut t = target(None);
-    t.request_key = "op-3".into();
     let e = entry(at(30, 8, 0), Some(at(30, 9, 30)));
-    assert!(p.create(&e, &t).await.is_err());
-    assert_eq!(p.create(&e, &t).await.unwrap(), RemoteRef::new(ENTRY));
+    assert!(p.create(&e, &t).await.unwrap_err().outcome_unknown());
+    // The engine marks the retry, also after a restart (a new provider).
+    t.outcome_unknown = true;
+    let restarted = provider(&server, Some(&format!("global:{WS}")));
+    assert_eq!(
+        restarted.create(&e, &t).await.unwrap(),
+        RemoteRef::new(ENTRY)
+    );
     assert_eq!(posts(&server).await, 1);
 }
 
@@ -756,9 +761,9 @@ async fn retried_start_adopts_the_timer_of_the_lost_attempt() {
         .mount(&server)
         .await;
     let mut t = target(None);
-    t.request_key = "op-1".into();
     let e = entry(at(30, 8, 0), None);
     assert!(p.start(&e, &t).await.is_err());
+    t.outcome_unknown = true;
     assert_eq!(
         p.start(&e, &t).await.unwrap(),
         RemoteRef::new(ENTRY)
@@ -781,12 +786,13 @@ async fn retried_create_posts_when_nothing_matches() {
     )
     .await;
     let mut t = target(None);
-    t.request_key = "op-2".into();
     let e = entry(at(30, 8, 0), Some(at(30, 9, 30)));
     assert!(p.create(&e, &t).await.is_err());
+    t.outcome_unknown = true;
     p.create(&e, &t).await.unwrap();
     assert_eq!(posts(&server).await, 2);
-    // Done: the same key is no longer a retry (no lookup).
+    // Without the flag there is nothing to check (no lookup).
+    t.outcome_unknown = false;
     p.create(&e, &t).await.unwrap();
     let lookups = server
         .received_requests()
@@ -848,7 +854,7 @@ async fn rate_limited_create_is_retried_then_succeeds() {
 }
 
 #[tokio::test]
-async fn persistent_rate_limit_is_a_retryable_error() {
+async fn persistent_rate_limit_delays_sync() {
     let (server, p) = setup().await;
     mock(
         &server,
@@ -862,7 +868,8 @@ async fn persistent_rate_limit_is_a_retryable_error() {
         .await
         .unwrap_err();
     assert_eq!(e.message(), RATE_LIMITED);
-    assert_eq!(e.class(), tt_core::provider::ErrorClass::Retryable);
+    assert!(matches!(e, ProviderError::RateLimited { .. }), "{e:?}");
+    assert!(!e.outcome_unknown(), "a 429 means nothing was created");
 }
 
 // --- list ---

@@ -19,7 +19,7 @@ The system SHALL connect a Kimai account using the server URL and a personal API
 
 #### Scenario: Plain HTTP
 - **WHEN** the user enters an `http://` URL that is not `localhost`
-- **THEN** the app warns that the token would be sent unencrypted and requires confirmation
+- **THEN** the app warns that the token would be sent unencrypted as soon as the URL is entered, before verification, and requires confirmation by finishing after the warning
 
 ### Requirement: Kimai catalog
 The system SHALL provide Kimai customers as clients, projects with their customer, and activities, excluding hidden or inactive ones. Project-specific activities SHALL be offered only for their project; global activities SHALL be offered for every project.

@@ -1,43 +1,25 @@
 //! HTTP client: base URL, Bearer token, error mapping to [`ProviderError`]
 //! (403 names the refused operation), paging.
 
-use std::time::Duration;
-
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tt_core::http;
 use tt_core::provider::{ProviderError, Result};
 
 use crate::wire::{ErrorBody, Page};
 
-/// Request timeout; a timeout counts as a network failure.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// The service name in shared messages.
+const SERVICE: &str = "solidtime";
 
 /// The API root (`…/api/v1/`) for what the user typed: a scheme is added
 /// when missing (`https`), and a pasted `/api/v1` suffix is accepted.
 pub fn api_base(server: &str) -> Option<Url> {
-    let server = server.trim();
-    let (scheme, rest) = server.split_once("://").unwrap_or(("https", server));
-    let scheme = scheme.to_ascii_lowercase();
-    let rest = rest.trim_end_matches('/');
-    let rest = rest.strip_suffix("/api/v1").unwrap_or(rest);
-    if !matches!(scheme.as_str(), "http" | "https") || rest.is_empty() {
-        return None;
-    }
-    let url = Url::parse(&format!("{scheme}://{rest}/api/v1/")).ok()?;
-    url.host_str().is_some_and(|h| !h.is_empty()).then_some(url)
+    http::api_base(server, "api/v1")
 }
 
-/// No HTTP response: DNS, connect, TLS, timeout.
 fn network(e: &reqwest::Error) -> ProviderError {
-    let what = if e.is_timeout() {
-        "timed out"
-    } else if e.is_connect() {
-        "could not connect"
-    } else {
-        "request failed"
-    };
-    ProviderError::Network(format!("solidtime {what}"))
+    http::network_error(SERVICE, e)
 }
 
 /// A failed request, with solidtime's error key when it sent one.
@@ -90,10 +72,11 @@ fn failure(op: &str, status: StatusCode, location: Option<&str>, body: &str) -> 
 }
 
 fn parse<T: DeserializeOwned>(status: StatusCode, text: &str) -> Result<T> {
-    serde_json::from_str(text).map_err(|e| ProviderError::Service {
-        status: status.as_u16(),
-        message: format!("unexpected response (is this a solidtime server?): {e}"),
-    })
+    http::parse_json(
+        status,
+        text,
+        "unexpected response (is this a solidtime server?)",
+    )
 }
 
 pub struct Client {
@@ -105,21 +88,16 @@ pub struct Client {
 
 impl Client {
     pub fn new(server: &str, token: impl Into<String>) -> Self {
-        // Process-wide rustls provider (ring); a second install is a no-op error.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .user_agent(concat!("stint/", env!("CARGO_PKG_VERSION")))
-            // A redirect means a wrong URL (e.g. the login page); following it
-            // would also turn writes into GETs.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("HTTP client");
         Self {
-            http,
+            http: http::client(),
             base: api_base(server),
             token: token.into(),
         }
+    }
+
+    /// The API root (`None`: the server URL is not usable).
+    pub fn base(&self) -> Option<&Url> {
+        self.base.as_ref()
     }
 
     /// `path` (relative, e.g. `users/me`) under the API root.
@@ -154,6 +132,9 @@ impl Client {
         }
         let resp = req.send().await.map_err(|e| network(&e))?;
         let status = resp.status();
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(http::rate_limited(SERVICE, resp.headers()).into());
+        }
         let location = resp
             .headers()
             .get(reqwest::header::LOCATION)

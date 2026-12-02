@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use crate::model::{Catalog, Identity, RemoteRef, SyncTarget, TimeEntry};
 use crate::provider::{
     Capabilities, CredentialField, DateRange, EntryChange, Provider, ProviderError, RemoteEntry,
-    Result, SetupInfo,
+    Result, SetupInfo, same_entry,
 };
 
 /// A recorded provider call: method name and entry description (or id).
@@ -20,6 +20,7 @@ pub struct Call {
 }
 
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // independent switches of a test double
 pub struct FakeState {
     pub calls: Vec<Call>,
     /// Errors returned by the next calls of a method, in order.
@@ -45,6 +46,17 @@ pub struct FakeState {
     pub listed: Vec<DateRange>,
     /// No sync mode allows overlapping entries.
     pub no_overlap: bool,
+    /// New entries get ids chosen by the "service" (`s-1`, `s-2` …) instead of
+    /// ids derived from the entry, so a repeated create makes a duplicate,
+    /// unless the target says the outcome is unknown: then a matching entry
+    /// is adopted first.
+    pub server_ids: bool,
+    next_server_id: u32,
+    /// Errors returned after the next calls of a method were carried out
+    /// (a lost answer), in order.
+    pub lost: BTreeMap<&'static str, VecDeque<ProviderError>>,
+    /// `SyncTarget::outcome_unknown` of every `start`/`create` call, in order.
+    pub outcome_unknown_seen: Vec<bool>,
 }
 
 /// Fake provider: records calls, returns scripted errors and keeps remote
@@ -83,6 +95,17 @@ impl FakeProvider {
             .lock()
             .unwrap()
             .errors
+            .entry(method)
+            .or_default()
+            .push_back(error);
+    }
+
+    /// The next call of `method` is carried out, but its answer is `error`.
+    pub fn lose_next_answer(&self, method: &'static str, error: ProviderError) {
+        self.state
+            .lock()
+            .unwrap()
+            .lost
             .entry(method)
             .or_default()
             .push_back(error);
@@ -128,12 +151,53 @@ impl FakeProvider {
     }
 
     fn store(&self, entry: &TimeEntry, target: &SyncTarget) -> RemoteRef {
-        let remote = target
-            .remote
-            .clone()
-            .unwrap_or_else(|| RemoteRef::new(format!("r-{}", entry.id)));
+        let remote = target.remote.clone().unwrap_or_else(|| {
+            let mut s = self.state.lock().unwrap();
+            if s.server_ids {
+                s.next_server_id += 1;
+                RemoteRef::new(format!("s-{}", s.next_server_id))
+            } else {
+                RemoteRef::new(format!("r-{}", entry.id))
+            }
+        });
         self.put_remote(RemoteEntry::from_local(entry, target, remote.clone()));
         remote
+    }
+
+    /// A new entry, as a service without client-chosen ids handles it: an
+    /// attempt after a lost answer adopts the matching entry; the answer of
+    /// this call may be lost after it was carried out.
+    fn add(
+        &self,
+        method: &'static str,
+        entry: &TimeEntry,
+        target: &SyncTarget,
+    ) -> Result<RemoteRef> {
+        self.state
+            .lock()
+            .unwrap()
+            .outcome_unknown_seen
+            .push(target.outcome_unknown);
+        self.call(method, Some(entry))?;
+        let existing = if target.remote.is_none() && target.outcome_unknown {
+            self.remote()
+                .into_values()
+                .find(|r| !r.deleted && same_entry(entry, target, r))
+        } else {
+            None
+        };
+        let remote = match existing {
+            Some(r) => r.remote,
+            None => self.store(entry, target),
+        };
+        let lost = self
+            .state
+            .lock()
+            .unwrap()
+            .lost
+            .get_mut(method)
+            .and_then(VecDeque::pop_front);
+        lost.map_or(Ok(remote), Err)
     }
 }
 
@@ -174,8 +238,7 @@ impl Provider for FakeProvider {
     }
 
     async fn start(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
-        self.call("start", Some(entry))?;
-        Ok(self.store(entry, target))
+        self.add("start", entry, target)
     }
 
     async fn stop(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef> {
@@ -206,8 +269,7 @@ impl Provider for FakeProvider {
         if let Some(gate) = hold {
             gate.notified().await;
         }
-        self.call("create", Some(entry))?;
-        Ok(self.store(entry, target))
+        self.add("create", entry, target)
     }
 
     async fn update(

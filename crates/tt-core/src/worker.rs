@@ -18,6 +18,7 @@ use jiff::Timestamp;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use crate::catalog;
 use crate::clock::{SharedClock, SystemClock};
 use crate::edit::{self, EditPreview, LinkedChange};
 use crate::history;
@@ -718,13 +719,20 @@ impl Worker {
         }
     }
 
-    /// The current provider's name and what it supports (local-only: everything).
+    /// The current provider's name and what it supports given its cached
+    /// catalog (local-only: everything).
     fn provider_capabilities(&self, account: Option<&Account>) -> (String, Capabilities) {
         let Some(account) = account else {
             return (local_only::DISPLAY_NAME.to_owned(), Capabilities::default());
         };
-        let caps = self
-            .live
+        let caps =
+            catalog::effective_capabilities(self.declared_capabilities(account), &self.catalog);
+        (account.display_name.clone(), caps)
+    }
+
+    /// What the account's provider declares, without the catalog.
+    fn declared_capabilities(&self, account: &Account) -> Capabilities {
+        self.live
             .as_ref()
             .filter(|l| l.account.id == account.id)
             .map_or_else(
@@ -733,8 +741,7 @@ impl Worker {
                         .map_or_default(|p| p.capabilities.clone())
                 },
                 |l| l.provider.capabilities(),
-            );
-        (account.display_name.clone(), caps)
+            )
     }
 
     fn try_start(
@@ -745,7 +752,18 @@ impl Worker {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let now = self.now();
         let start = request.start.unwrap_or(now);
-        let (provider, caps) = self.provider_capabilities(store.current_account_record()?.as_ref());
+        let account = store.current_account_record()?;
+        let (provider, caps) = self.provider_capabilities(account.as_ref());
+        let mut request = request;
+        // An activity only the cached catalog hides (start again, a form
+        // filled before a catalog refresh) is left out rather than refused.
+        if !caps.activities
+            && account
+                .as_ref()
+                .is_some_and(|a| self.declared_capabilities(a).activities)
+        {
+            request.activity = None;
+        }
         let running = store.running_entry()?;
         timer::check_start(
             &request,
@@ -1138,10 +1156,25 @@ impl Worker {
             .map(|l| (l.provider.clone(), l.account.id))
     }
 
+    /// `at` as a timer deadline.
+    fn deadline(&self, at: Timestamp) -> Instant {
+        Instant::now() + Duration::try_from(at - self.now()).unwrap_or_default()
+    }
+
+    /// When a running rate limit ends; requests wait until then.
+    fn rate_limit_end(&self) -> Option<Instant> {
+        let until = self.tracker.delayed_until(self.now())?;
+        Some(self.deadline(until))
+    }
+
     fn spawn_push(&mut self) {
         let Some((provider, account)) = self.syncing_allowed() else {
             return;
         };
+        if let Some(end) = self.rate_limit_end() {
+            self.timers.push = Some(end);
+            return;
+        }
         if !self.jobs.push.request() {
             return;
         }
@@ -1192,6 +1225,11 @@ impl Worker {
         if self.jobs.push.running || self.jobs.pull.running {
             return;
         }
+        if let Some(end) = self.rate_limit_end() {
+            // The pending range waits for the timer.
+            self.timers.pull = Some(end);
+            return;
+        }
         let Some(range) = self.jobs.pull_pending.take() else {
             return;
         };
@@ -1211,6 +1249,10 @@ impl Worker {
         let Some((provider, _)) = self.syncing_allowed() else {
             return;
         };
+        if let Some(end) = self.rate_limit_end() {
+            self.timers.catalog = Some(end);
+            return;
+        }
         if !self.jobs.catalog.request() {
             return;
         }
@@ -1222,6 +1264,11 @@ impl Worker {
         let Some(provider) = self.live.as_ref().map(|l| l.provider.clone()) else {
             return;
         };
+        // A rate limit proved the service reachable; a ping would spend quota.
+        if self.rate_limit_end().is_some() {
+            self.tracker.skip_visible_check();
+            return;
+        }
         if !self.jobs.check.request() {
             return;
         }
@@ -1370,8 +1417,7 @@ impl Worker {
                     self.observe(error.as_ref(), false);
                 }
                 if let Some(due) = report.next_due {
-                    let wait = Duration::try_from(due - self.now()).unwrap_or_default();
-                    self.timers.push = Some(Instant::now() + wait);
+                    self.timers.push = Some(self.deadline(due));
                 }
                 if report.pushed > 0 {
                     self.spawn_pull();
@@ -1577,9 +1623,11 @@ impl Worker {
                     provider: account.display_name.clone(),
                     message: reason.clone(),
                 },
-                _ => self
-                    .tracker
-                    .status(&account.display_name, s.waiting_count(account.id)?),
+                _ => self.tracker.status(
+                    &account.display_name,
+                    s.waiting_count(account.id)?,
+                    self.now(),
+                ),
             },
         };
         // Entry-derived parts change only when the store is written.

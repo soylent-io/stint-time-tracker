@@ -66,11 +66,15 @@ The app SHALL cache the current account's clients, projects and activities local
 - **THEN** the previously cached catalog stays usable and the refresh is retried at the next interval
 
 ### Requirement: Capabilities drive the UI
-Each provider SHALL declare which features it supports (backdated start, running timers, editing, deleting, clients, activities, sync modes). The app MUST hide or disable controls for unsupported features and MUST reject unsupported operations.
+Each provider SHALL declare which features it supports (backdated start, running timers, editing, deleting, clients, activities, sync modes). The app MUST hide or disable controls for unsupported features and MUST reject unsupported operations. The activity field SHALL be shown only when the provider supports activities and its cached catalog has an active activity, or the provider requires an activity.
 
 #### Scenario: Provider without activities
 - **WHEN** the current provider does not support activities
 - **THEN** no activity field is shown in the start and edit forms
+
+#### Scenario: Workspace without activities
+- **WHEN** the current provider supports activities but its cached catalog has none that are active, and none is required
+- **THEN** no activity field is shown in the start and edit forms, and it appears once a catalog refresh brings activities
 
 ### Requirement: Local-only provider
 The app SHALL offer a local-only provider that needs no credentials, keeps entries on this computer and lets the user manage clients, projects and activities locally.
@@ -95,7 +99,7 @@ On the first launch with no account configured, the app SHALL show a welcome dia
 - **THEN** the app uses the local-only provider and the dialog does not appear again
 
 ### Requirement: Guided account connection
-When the user connects a provider from onboarding, the dialog SHALL show that provider's setup steps with a link to where credentials are created, the credential fields, the verification result (person and organization), and the provider's default sync mode choice and policy warnings. Finishing SHALL open the start form.
+When the user connects a provider from onboarding, the dialog SHALL show that provider's setup steps with a link to where credentials are created, the credential fields, the verification result (person and organization), and the provider's default sync mode choice and policy warnings. Warnings about the credentials as typed (for example an unencrypted server URL) SHALL appear under the fields while they are entered, before verification. Finishing SHALL open the start form.
 
 #### Scenario: Connect Jibble
 - **WHEN** the user chooses "Connect Jibble", follows the steps and enters valid credentials
@@ -104,6 +108,10 @@ When the user connects a provider from onboarding, the dialog SHALL show that pr
 #### Scenario: Back to choices
 - **WHEN** verification fails and the user goes back
 - **THEN** the welcome choices are shown again and nothing is saved
+
+#### Scenario: Warning while typing
+- **WHEN** the user types a credential the provider warns about
+- **THEN** the warning appears under the fields at once, without a request to the provider, and disappears when the value is corrected
 
 ### Requirement: Catch-up sync when a provider becomes current
 When a provider becomes current (login, added, or switched to), and it is missing entries, has outdated entries or has pending deletes, the app SHALL ask once "Sync N entries to <provider>?", where N counts all three. Confirming SHALL send them. A Details view SHALL show the counts and the new entries whose client, project or activity names have no match in that provider (matched by name, ignoring case), which sync without those fields unless excluded.

@@ -14,7 +14,7 @@ use tt_core::model::{
 };
 use tt_core::provider::{
     Capabilities, CredentialField, Credentials, DateRange, Provider, ProviderError, RemoteEntry,
-    Result, SetupInfo,
+    Result, SetupInfo, whole_seconds, wire_time,
 };
 
 use crate::client::{Client, Failure};
@@ -39,14 +39,11 @@ const LOOKBACK: SignedDuration = SignedDuration::from_hours(24);
 /// Error key when a timer already runs for the user (in any organization).
 const STILL_RUNNING: &str = "time_entry_still_running";
 
-/// Time entry times: whole seconds, UTC.
-fn wire_time(t: Timestamp) -> String {
-    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-/// `t` as solidtime stores it (whole seconds).
-fn whole_seconds(t: Timestamp) -> Timestamp {
-    Timestamp::from_second(t.as_second()).unwrap_or(t)
+/// Warnings about the credentials as typed (connect dialog): a plain-http
+/// server on another computer would get the token unencrypted.
+pub fn credential_warnings(credentials: &Credentials) -> Vec<String> {
+    let server = credentials.get(SERVER).map_or("", String::as_str);
+    tt_core::http::unencrypted_warnings(crate::client::api_base(server).as_ref())
 }
 
 /// Credentials from the setup fields.
@@ -314,13 +311,6 @@ fn is_entry_gone(e: &ProviderError) -> bool {
     matches!(e, ProviderError::Rejected { status: 404, message } if !message.contains("Organization"))
 }
 
-fn without_remote(target: &SyncTarget) -> SyncTarget {
-    SyncTarget {
-        remote: None,
-        ..target.clone()
-    }
-}
-
 fn no_organization() -> ProviderError {
     ProviderError::Rejected {
         status: 404,
@@ -381,12 +371,15 @@ impl Provider for Solidtime {
             return Err(no_organization());
         }
         let person = user.data.name;
+        // Repeated next to Finish (the dialog shows it while typing too).
+        let mut warnings = tt_core::http::unencrypted_warnings(self.client.base());
         if self.organization.is_some() {
             let m = self.pick(&memberships)?;
+            warnings.extend(role_warnings(&m.role));
             return Ok(Identity {
                 person,
                 organization: m.organization.name.clone(),
-                warnings: role_warnings(&m.role),
+                warnings,
                 ..Identity::default()
             });
         }
@@ -394,6 +387,7 @@ impl Provider for Solidtime {
         Ok(Identity {
             person,
             organizations: memberships.iter().map(choice).collect(),
+            warnings,
             ..Identity::default()
         })
     }
@@ -513,7 +507,7 @@ impl Provider for Solidtime {
         match sent.map_err(ProviderError::from) {
             Ok(_) => Ok(remote),
             // Deleted in solidtime meanwhile: local data wins.
-            Err(e) if is_entry_gone(&e) => self.create(entry, &without_remote(target)).await,
+            Err(e) if is_entry_gone(&e) => self.create(entry, &target.without_remote()).await,
             Err(e) => Err(e),
         }
     }
@@ -558,7 +552,7 @@ impl Provider for Solidtime {
         match sent.map_err(ProviderError::from) {
             Ok(_) => Ok(remote),
             // Deleted in solidtime meanwhile: local data wins.
-            Err(e) if is_entry_gone(&e) => self.create(after, &without_remote(target)).await,
+            Err(e) if is_entry_gone(&e) => self.create(after, &target.without_remote()).await,
             Err(e) => Err(e),
         }
     }

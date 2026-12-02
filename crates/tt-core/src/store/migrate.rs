@@ -5,7 +5,10 @@ use rusqlite::{Connection, OptionalExtension};
 use super::{Result, StoreError};
 
 /// Migration `n` (1-based) is `MIGRATIONS[n - 1]`.
-pub(super) const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_init.sql")];
+pub(super) const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_init.sql"),
+    include_str!("migrations/0002_queue_outcome_unknown.sql"),
+];
 
 /// Schema version this build creates and understands.
 #[allow(clippy::cast_possible_truncation)] // a handful of migrations

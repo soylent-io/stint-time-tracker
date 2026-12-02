@@ -4,7 +4,10 @@
 //! an earlier one for the same entry is failed or backing off. Retryable errors
 //! stop the batch (the next ones would most likely fail the same way); a
 //! non-retryable error marks only that entry failed; an auth error stops the
-//! batch and is reported (the worker marks the account).
+//! batch and is reported (the worker marks the account). A rate limit defers
+//! the operation until the quota resets without counting an attempt. An
+//! operation whose attempt got no definite answer is marked in the queue, so
+//! every later attempt (also after a restart) tells the provider to check first.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -245,11 +248,21 @@ fn handle_failure(
     let s = store.lock().unwrap();
     match error.class() {
         ErrorClass::Retryable => {
-            // Back off from when the request ended (it may have timed out).
+            // Back off from when the request ended (it may have timed out). A
+            // rate limit waits for the reset and is not the operation's
+            // fault: no attempt counted.
             let now = clock.now();
-            let attempts = item.attempts + 1;
-            let delay = backoff::random_delay(attempts);
-            s.defer_queue_item(item.id, attempts, now + delay, &error.to_string())?;
+            let (attempts, delay) = match error.rate_limit_wait() {
+                Some(wait) => (item.attempts, wait.unsigned_abs()),
+                None => (item.attempts + 1, backoff::random_delay(item.attempts + 1)),
+            };
+            s.defer_queue_item(
+                item.id,
+                attempts,
+                now + delay,
+                &error.to_string(),
+                error.outcome_unknown(),
+            )?;
             report.next_due = next_retry(&s.queue_heads(account)?, now);
             report.stopped_on = Some(error);
             Ok(true)
@@ -275,11 +288,12 @@ fn handle_failure(
 /// The entry's target for the operation's account, with a request key that
 /// is stable across retries of this queued operation and different for any
 /// other (the entry id keeps it unique even when queue ids restart in a new
-/// database).
+/// database), and whether an earlier attempt's outcome is unknown.
 fn keyed_target(item: &QueueItem, entry: &TimeEntry) -> Option<SyncTarget> {
     let target = entry.target(item.account_id)?;
     Some(SyncTarget {
         request_key: format!("{}:{}", entry.id, item.id),
+        outcome_unknown: item.outcome_unknown,
         ..target.clone()
     })
 }
@@ -355,7 +369,10 @@ mod tests {
 
     impl Env {
         fn new() -> Self {
-            let store = Store::open_in_memory().unwrap();
+            Self::with_store(Store::open_in_memory().unwrap())
+        }
+
+        fn with_store(store: Store) -> Self {
             let a = account("Fake");
             store.insert_account(&a).unwrap();
             Self {
@@ -449,6 +466,144 @@ mod tests {
         assert_eq!(env.fake.methods(), ["start", "stop"]);
         assert_eq!(env.state(&e), SyncState::Synced);
         assert_eq!(env.pending(), 0);
+    }
+
+    /// A create whose answer was lost, retried after the app restarted (new
+    /// store connection, new provider instance): the provider is told to check
+    /// first and the entry exists once.
+    #[tokio::test(start_paused = true)]
+    async fn lost_create_is_adopted_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stint.db");
+        let env = Env::with_store(Store::open(&path).unwrap());
+        env.fake.state.lock().unwrap().server_ids = true;
+        let e = env.start("a");
+        env.fake
+            .lose_next_answer("start", ProviderError::Network("timed out".into()));
+        let report = env.push().await;
+        assert!(
+            report
+                .stopped_on
+                .as_ref()
+                .is_some_and(ProviderError::is_network)
+        );
+        assert_eq!(
+            env.fake.remote().len(),
+            1,
+            "the lost attempt was carried out"
+        );
+
+        // Restart: the store is reopened, the provider remembers nothing.
+        let remote_state = std::mem::take(&mut env.fake.state.lock().unwrap().remote);
+        let account = env.account;
+        drop(env);
+        let store = Store::open(&path).unwrap();
+        let restarted = FakeProvider::new();
+        {
+            let mut s = restarted.state.lock().unwrap();
+            s.server_ids = true;
+            s.remote = remote_state;
+        }
+        let store = Arc::new(Mutex::new(store));
+        store.lock().unwrap().make_due(account).unwrap();
+        let clock = TokioClock::starting_at(at(9, 1));
+        let report = push(&store, &restarted, account, &clock).await.unwrap();
+        assert_eq!(report.pushed, 1);
+        assert_eq!(restarted.state.lock().unwrap().outcome_unknown_seen, [true]);
+        assert_eq!(restarted.remote().len(), 1, "no duplicate");
+        let saved = store.lock().unwrap().entry(e.id).unwrap().unwrap();
+        let target = saved.target(account).unwrap();
+        assert_eq!(target.state, SyncState::Synced);
+        assert_eq!(target.remote, Some(RemoteRef::new("s-1")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_definite_answer_does_not_mark_the_outcome_unknown() {
+        let env = Env::new();
+        env.fake.state.lock().unwrap().server_ids = true;
+        let e = env.start("a");
+        env.fake
+            .fail_next("start", ProviderError::from_status(409, "conflict"));
+        env.push().await;
+        env.store
+            .lock()
+            .unwrap()
+            .retry_entry(e.id, env.account)
+            .unwrap();
+        env.push().await;
+        assert_eq!(
+            env.fake.state.lock().unwrap().outcome_unknown_seen,
+            [false, false]
+        );
+        assert_eq!(env.state(&e), SyncState::Synced);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unknown_outcome_survives_a_later_rate_limit() {
+        let env = Env::new();
+        env.fake.state.lock().unwrap().server_ids = true;
+        env.start("a");
+        env.fake
+            .lose_next_answer("start", ProviderError::from_status(502, "bad gateway"));
+        env.push().await;
+        env.fake
+            .fail_next("start", ProviderError::from_status(429, "slow down"));
+        for _ in 0..2 {
+            env.store.lock().unwrap().make_due(env.account).unwrap();
+            env.push().await;
+        }
+        assert_eq!(
+            env.fake.state.lock().unwrap().outcome_unknown_seen,
+            [false, true, true]
+        );
+        assert_eq!(env.fake.remote().len(), 1);
+        assert_eq!(env.pending(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rate_limit_defers_until_the_reset_without_an_attempt() {
+        let env = Env::new();
+        let e = env.start("a");
+        let other = TimeEntry {
+            end: Some(at(8, 30)),
+            ..TimeEntry::started(at(8, 0))
+        };
+        local::record_new(
+            &env.store.lock().unwrap(),
+            Some(&env.current()),
+            other,
+            None,
+        )
+        .unwrap();
+        env.fake.fail_next(
+            "start",
+            ProviderError::RateLimited {
+                retry_after: Some(jiff::SignedDuration::from_mins(10)),
+                message: "quota".into(),
+            },
+        );
+        let report = env.push().await;
+        assert!(matches!(
+            report.stopped_on,
+            Some(ProviderError::RateLimited { .. })
+        ));
+        assert_eq!(env.fake.methods(), ["start"], "the batch stops");
+        assert_eq!(report.next_due, Some(at(9, 10)));
+        let item = env.store.lock().unwrap().queue(env.account).unwrap()[0].clone();
+        assert_eq!((item.entry_id, item.attempts), (e.id, 0));
+        assert!(!item.outcome_unknown);
+        assert_eq!(env.state(&e), SyncState::Pending);
+
+        env.fake.fail_next(
+            "start",
+            ProviderError::RateLimited {
+                retry_after: None,
+                message: "quota".into(),
+            },
+        );
+        env.store.lock().unwrap().make_due(env.account).unwrap();
+        let report = env.push().await;
+        assert_eq!(report.next_due, Some(at(9, 1)), "one minute by default");
     }
 
     #[tokio::test(start_paused = true)]

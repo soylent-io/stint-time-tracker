@@ -124,6 +124,8 @@ pub struct QueueItem {
     pub last_error: Option<String>,
     /// Rejected by the provider; skipped until retried.
     pub failed: bool,
+    /// An attempt got no definite answer; it may have been carried out.
+    pub outcome_unknown: bool,
 }
 
 /// Scheduling fields of a queue row, without its payload.
@@ -183,8 +185,7 @@ const ACCOUNT_COLS: &str =
     "id, kind, display_name, identity, default_sync_mode, needs_attention, created_ms";
 const ENTRY_COLS: &str =
     "id, kind, start_ms, end_ms, client, project, activity, description, deleted, updated_ms";
-const QUEUE_COLS: &str =
-    "id, entry_id, account_id, op, payload, attempts, next_attempt_ms, last_error, failed";
+const QUEUE_COLS: &str = "id, entry_id, account_id, op, payload, attempts, next_attempt_ms, last_error, failed, outcome_unknown";
 const CATALOG_TABLES: [&str; 4] = ["clients", "projects", "activities", "break_types"];
 
 fn account_row(r: &Row<'_>) -> rusqlite::Result<Account> {
@@ -228,6 +229,7 @@ fn target_row(r: &Row<'_>) -> rusqlite::Result<(EntryId, SyncTarget)> {
             activity_id: r.get(6)?,
             state: SyncState::from_code(&r.get::<_, String>(7)?, r.get(8)?),
             request_key: String::new(),
+            outcome_unknown: false,
         },
     ))
 }
@@ -251,6 +253,7 @@ fn queue_row(r: &Row<'_>) -> rusqlite::Result<QueueItem> {
         next_attempt_at: from_ms(r.get(6)?),
         last_error: r.get(7)?,
         failed: r.get(8)?,
+        outcome_unknown: r.get(9)?,
     })
 }
 
@@ -856,17 +859,20 @@ impl Store {
         Ok(())
     }
 
-    /// Records a retryable failure.
+    /// Records a retryable failure. `outcome_unknown`: the attempt got no
+    /// definite answer; kept until the operation is removed, since a later
+    /// answer does not tell whether this attempt was carried out.
     pub fn defer_queue_item(
         &self,
         id: i64,
         attempts: u32,
         next: Timestamp,
         error: &str,
+        outcome_unknown: bool,
     ) -> Result<()> {
         self.exec(
-            "UPDATE sync_queue SET attempts = ?2, next_attempt_ms = ?3, last_error = ?4 WHERE id = ?1",
-            params![id, attempts, ms(next), error],
+            "UPDATE sync_queue SET attempts = ?2, next_attempt_ms = ?3, last_error = ?4, outcome_unknown = outcome_unknown OR ?5 WHERE id = ?1",
+            params![id, attempts, ms(next), error, outcome_unknown],
         )?;
         Ok(())
     }
