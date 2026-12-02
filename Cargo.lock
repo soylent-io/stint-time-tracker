@@ -4953,6 +4953,7 @@ dependencies = [
  "tt-core",
  "tt-platform",
  "tt-provider-jibble",
+ "tt-provider-kimai",
  "tt-provider-solidtime",
 ]
 
@@ -5028,6 +5029,22 @@ dependencies = [
  "tracing",
  "tt-core",
  "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "tt-provider-kimai"
+version = "26.11.0-rc1"
+dependencies = [
+ "async-trait",
+ "jiff",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tt-core",
  "wiremock",
 ]
 

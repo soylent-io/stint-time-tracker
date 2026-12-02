@@ -8,3 +8,4 @@
 .env
 .env.*
 /dist/
+dev/kimai/tokens.env

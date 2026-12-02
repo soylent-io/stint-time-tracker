@@ -934,6 +934,66 @@ fn solidtime_connect_asks_for_the_organization_before_saving() {
 }
 
 #[test]
+fn kimai_connect_takes_url_and_token_and_warns_about_plain_http() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    core_state(
+        &mut app,
+        AppState {
+            providers: crate::providers().providers(),
+            ..AppState::default()
+        },
+    );
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    click(&mut app, id, "Connect Kimai");
+    assert!(find(&app, id, "Server URL"));
+    assert!(find(&app, id, "API token"));
+    assert!(find(
+        &app,
+        id,
+        "3. Copy the token right away: Kimai shows it only once."
+    ));
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Field("server".into(), "http://kimai.lan".into()),
+    ));
+    click(&mut app, id, "Verify");
+    assert!(rx.try_recv().is_err(), "not verified without a token");
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Field("token".into(), "t".into()),
+    ));
+    click(&mut app, id, "Verify");
+    assert!(
+        matches!(next_command(&mut rx), Command::VerifyCredentials { kind, .. } if kind.as_str() == "kimai")
+    );
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("kimai"),
+        result: Ok(Identity {
+            person: "Ada".into(),
+            organization: "kimai.lan".into(),
+            warnings: vec![tt_provider_kimai::provider::UNENCRYPTED_WARNING.into()],
+            ..Identity::default()
+        }),
+    }));
+    assert!(find(&app, id, "Connected as Ada · kimai.lan"));
+    // Shown before Finish: saving confirms it.
+    assert!(find(
+        &app,
+        id,
+        &format!("⚠ {}", tt_provider_kimai::provider::UNENCRYPTED_WARNING)
+    ));
+    click(&mut app, id, "Finish");
+    let Command::AddAccount { credentials, .. } = next_command(&mut rx) else {
+        panic!("account not added");
+    };
+    assert_eq!(
+        credentials.get("server").map(String::as_str),
+        Some("http://kimai.lan")
+    );
+}
+
+#[test]
 fn start_and_stop_from_the_main_window_reach_core() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);

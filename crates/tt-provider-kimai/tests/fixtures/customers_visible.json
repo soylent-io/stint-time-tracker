@@ -1,0 +1,23 @@
+[
+    {
+        "color-safe": "#041fd1",
+        "id": 1,
+        "name": "Acme",
+        "number": "0002",
+        "comment": null,
+        "visible": true,
+        "billable": true,
+        "company": null,
+        "country": "DE",
+        "language": "en",
+        "currency": "EUR",
+        "phone": null,
+        "fax": null,
+        "mobile": null,
+        "homepage": null,
+        "timezone": "Europe/Berlin",
+        "metaFields": [],
+        "teams": [],
+        "color": null
+    }
+]

@@ -25,7 +25,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 6 | ✅ | [add-time-tracking](../changes/archive/2026-12-01-add-time-tracking/proposal.md) | Start (client, project, activity, start time, description) and stop | 5 |  |
 | 7 | ✅ | [add-time-entry-list](../changes/archive/2026-12-01-add-time-entry-list/proposal.md) | Scrollable history, newest end time first, sync state | 6 |  |
 | 8 | ✅ | [add-time-entry-editing](../changes/archive/2026-12-01-add-time-entry-editing/proposal.md) | Edit every attribute, delete, sync-mode change | 7 |  |
-| 16 | ⬜ | [add-kimai-provider](../changes/add-kimai-provider/proposal.md) | Kimai (free, self-hostable, unlimited users): token auth, catalog, timesheets, time-zone conversion | 4 |  |
+| 16 | ✅ | [add-kimai-provider](../changes/archive/2026-12-02-add-kimai-provider/proposal.md) | Kimai (free, self-hostable, unlimited users): token auth, catalog, timesheets, time-zone conversion | 4 |  |
 | 17 | ✅ | [add-solidtime-provider](../changes/archive/2026-12-01-add-solidtime-provider/proposal.md) | solidtime (free, self-hostable, unlimited users): token auth, organization, catalog, time entries | 4 |  |
 | 18 | ⬜ | [verify-jibble-api](../changes/verify-jibble-api/proposal.md) | Live check of the Jibble API assumptions (spike, recorded fixtures, contract run, manual checks); enables hour entries and editor-based foreign changes if confirmed | 5 |  |
 | 19 | ⬜ | [add-toggl-provider](../changes/add-toggl-provider/proposal.md) | Toggl Track (API on all plans, free plan 5 users): token auth, workspace, catalog, time entries, request budget | 4 |  |

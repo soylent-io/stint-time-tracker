@@ -1,0 +1,18 @@
+{
+    "code": 400,
+    "message": "Validation Failed",
+    "errors": {
+        "errors": [
+            "The end date must not be earlier than the start date.",
+            "Duration cannot be negative."
+        ],
+        "children": {
+            "begin": {},
+            "end": {},
+            "project": {},
+            "activity": {},
+            "description": {},
+            "tags": {}
+        }
+    }
+}

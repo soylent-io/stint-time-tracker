@@ -1,0 +1,80 @@
+{
+    "apiToken": false,
+    "preferences": [
+        {
+            "name": "favorite_routes",
+            "value": ""
+        },
+        {
+            "name": "first_weekday",
+            "value": "monday"
+        },
+        {
+            "name": "holidays",
+            "value": "0"
+        },
+        {
+            "name": "public_holiday_group",
+            "value": null
+        },
+        {
+            "name": "work_contract_type",
+            "value": "none"
+        },
+        {
+            "name": "work_friday",
+            "value": "0"
+        },
+        {
+            "name": "work_last_day",
+            "value": null
+        },
+        {
+            "name": "work_monday",
+            "value": "0"
+        },
+        {
+            "name": "work_saturday",
+            "value": "0"
+        },
+        {
+            "name": "work_start_day",
+            "value": null
+        },
+        {
+            "name": "work_sunday",
+            "value": "0"
+        },
+        {
+            "name": "work_thursday",
+            "value": "0"
+        },
+        {
+            "name": "work_tuesday",
+            "value": "0"
+        },
+        {
+            "name": "work_wednesday",
+            "value": "0"
+        }
+    ],
+    "locale": "en",
+    "timezone": "Europe/Berlin",
+    "language": "en",
+    "teams": [],
+    "initials": "AD",
+    "color-safe": "#3F51B5",
+    "id": 2,
+    "alias": null,
+    "title": null,
+    "avatar": null,
+    "memberships": [],
+    "username": "ada",
+    "email": "ada@example.test",
+    "accountNumber": null,
+    "enabled": true,
+    "roles": [],
+    "systemAccount": false,
+    "supervisor": null,
+    "color": null
+}

@@ -1,0 +1,22 @@
+[
+    {
+        "parentTitle": "Acme",
+        "customer": 1,
+        "color-safe": "#FF9800",
+        "id": 1,
+        "name": "Website",
+        "orderNumber": null,
+        "orderDate": null,
+        "start": null,
+        "end": null,
+        "lockedUntil": null,
+        "comment": null,
+        "visible": true,
+        "billable": true,
+        "metaFields": [],
+        "teams": [],
+        "globalActivities": true,
+        "number": "0002",
+        "color": null
+    }
+]
