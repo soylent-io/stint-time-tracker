@@ -31,7 +31,7 @@ Native Rust desktop time tracker (iced UI, SQLite, Jibble/Clockify providers). P
 
 ## Secrets
 
-Test API keys and code-signing credentials use the variable names in `dot.env`. `scripts/push-secrets.sh` copies filled-in values to GitHub Actions secrets (non-secret settings such as URLs to repository variables); `scripts/gen-update-key.sh` creates the update-signing key outside the repo. Never put secret values in the repo, logs or messages.
+Test API keys and code-signing credentials use the variable names in `dot.env`. `scripts/push-ci-settings.sh` copies filled-in values to GitHub Actions secrets (non-secret settings such as URLs to repository variables); `scripts/gen-update-key.sh` creates the update-signing key outside the repo. Never put secret values in the repo, logs or messages.
 
 ### API keys for tests
 

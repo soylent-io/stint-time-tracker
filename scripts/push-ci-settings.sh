@@ -2,7 +2,7 @@
 # Copy filled-in values from the main clone's .env to GitHub Actions secrets
 # (keys, tokens) and repository variables (non-secret settings such as URLs).
 #
-#   scripts/push-secrets.sh [--dry-run] [--env FILE]
+#   scripts/push-ci-settings.sh [--dry-run] [--env FILE]
 #
 # Only known variable names (see dot.env) are pushed, and only when non-empty.
 # Secret values are never printed; --dry-run lists the names that would be set.
