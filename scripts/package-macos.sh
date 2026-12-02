@@ -96,8 +96,9 @@ if [[ $SIGNED -eq 1 ]]; then
   sign "$DMG"
   base64 --decode <<<"$APPLE_API_KEY_P8" >"$work/api-key.p8"
   result="$(xcrun notarytool submit "$DMG" --key "$work/api-key.p8" --key-id "$APPLE_API_KEY_ID" \
-    --issuer "$APPLE_API_ISSUER" --wait --timeout 30m --output-format plist)"
-  status="$(plutil -extract status raw -o - - <<<"$result")"
+    --issuer "$APPLE_API_ISSUER" --wait --timeout 30m --output-format plist)" || true
+  status="$(plutil -extract status raw -o - - <<<"$result" 2>/dev/null)" ||
+    { echo "notarization did not finish: $result" >&2; exit 1; }
   if [[ "$status" != "Accepted" ]]; then
     id="$(plutil -extract id raw -o - - <<<"$result")"
     echo "notarization $status (submission $id):" >&2

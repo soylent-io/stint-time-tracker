@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --package xtask --"
+
+# Link the C runtime statically: the installed exe then runs without the VC++ redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
