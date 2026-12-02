@@ -56,13 +56,16 @@ fn page_of(date: Date, today: Date) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Day<'a> {
     pub date: Date,
-    /// Tracked time inside this day (entries split at midnight).
+    /// Work time inside this day (entries split at midnight).
     pub total: SignedDuration,
+    /// Break time inside this day, never part of `total`.
+    pub breaks: SignedDuration,
     pub entries: Vec<&'a TimeEntry>,
 }
 
 /// Groups finished entries, given newest end first, by the local day of
-/// their end. Totals count only each entry's time inside the day.
+/// their end. Totals count only each entry's time inside the day; work and
+/// break time are summed separately.
 pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone) -> Vec<Day<'a>> {
     // Days with their bounds, and each entry's start date and day index.
     let mut days: Vec<(Day<'a>, Timestamp, Timestamp)> = Vec::new();
@@ -76,6 +79,7 @@ pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone) -> Vec<Day<'a>> {
                 Day {
                     date,
                     total: SignedDuration::ZERO,
+                    breaks: SignedDuration::ZERO,
                     entries: vec![entry],
                 },
                 start_of_day(date, tz),
@@ -83,13 +87,14 @@ pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone) -> Vec<Day<'a>> {
             )),
         }
         spans.push((
+            entry.is_break(),
             entry.start,
             end,
             local_date(entry.start, tz),
             days.len() - 1,
         ));
     }
-    for (start, end, start_date, index) in spans {
+    for (is_break, start, end, start_date, index) in spans {
         // From the end day toward older days with a header.
         for (day, day_start, day_end) in &mut days[index..] {
             if day.date < start_date {
@@ -97,7 +102,12 @@ pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone) -> Vec<Day<'a>> {
             }
             let (from, to) = (start.max(*day_start), end.min(*day_end));
             if to > from {
-                day.total += to.duration_since(from);
+                let sum = if is_break {
+                    &mut day.breaks
+                } else {
+                    &mut day.total
+                };
+                *sum += to.duration_since(from);
             }
         }
     }
@@ -202,6 +212,25 @@ mod tests {
         assert_eq!(format_duration(days[0].total), "3:30");
         assert_eq!(format_duration(days[1].total), "1:00");
         assert_eq!(rows_per_page(&days, 1, jiff::civil::date(2026, 11, 2)), [5]);
+    }
+
+    #[test]
+    fn day_with_lunch_sums_work_and_breaks_separately() {
+        let tz = TimeZone::UTC;
+        let mut lunch = entry(t(2, 12, 30), t(2, 13, 5));
+        lunch.kind = crate::model::EntryKind::Break {
+            break_type: Some("Lunch".into()),
+        };
+        let entries = [
+            entry(t(2, 13, 5), t(2, 17, 0)),
+            lunch,
+            entry(t(2, 9, 0), t(2, 12, 30)),
+        ];
+        let days = days(&entries, &tz);
+        assert_eq!(days.len(), 1);
+        assert_eq!(days[0].entries.len(), 3);
+        assert_eq!(format_duration(days[0].total), "7:25");
+        assert_eq!(format_duration(days[0].breaks), "0:35");
     }
 
     #[test]

@@ -30,6 +30,7 @@ fn settings(inactivity: IdleAction, sleep: IdleAction, lock: IdleAction) -> Idle
         inactivity,
         sleep,
         lock,
+        record_as_break: false,
     }
 }
 
@@ -38,7 +39,19 @@ fn ctx<'a>(running: Option<&'a TimeEntry>, settings: &'a IdleSettings) -> Contex
         running,
         settings,
         backdated_start: true,
+        idle_break: None,
     }
+}
+
+fn break_ctx<'a>(running: Option<&'a TimeEntry>, settings: &'a IdleSettings) -> Context<'a> {
+    Context {
+        idle_break: Some("Break"),
+        ..ctx(running, settings)
+    }
+}
+
+fn idle_break(from: &str) -> TimeEntry {
+    crate::breaks::entry("Break", t(from), t(from))
 }
 
 fn copy_at(start: Option<Timestamp>) -> Output {
@@ -622,4 +635,124 @@ fn an_entry_started_elsewhere_drops_the_pending_decision() {
         "no prompt open yet"
     );
     assert_eq!(m.paused(), None);
+}
+
+#[test]
+fn pause_with_breaks_records_the_idle_time_as_a_break() {
+    let s = settings(IdleAction::Pause, IdleAction::Ask, IdleAction::Ask);
+    let e = entry();
+    let mut m = Machine::default();
+    assert_eq!(
+        m.poll(t("10:20"), mins(8), &break_ctx(Some(&e), &s)),
+        [Output::TakeBreak {
+            break_type: "Break".into(),
+            at: t("10:12")
+        }]
+    );
+    assert_eq!(m.paused(), None, "the tray shows the break, not paused");
+    let b = idle_break("10:12");
+    // Idle while the break runs changes nothing.
+    assert_eq!(m.poll(t("10:40"), mins(28), &break_ctx(Some(&b), &s)), []);
+    assert_eq!(
+        m.poll(t("10:59"), Duration::ZERO, &break_ctx(Some(&b), &s)),
+        [Output::EndBreak {
+            at: Some(t("10:59"))
+        }]
+    );
+}
+
+#[test]
+fn ask_with_breaks_maps_every_answer() {
+    let s = settings(IdleAction::Ask, IdleAction::Ask, IdleAction::Ask);
+    let e = entry();
+    let b = idle_break("10:12");
+    let away = |m: &mut Machine| {
+        assert_eq!(
+            m.poll(t("10:20"), mins(8), &break_ctx(Some(&e), &s)),
+            [Output::TakeBreak {
+                break_type: "Break".into(),
+                at: t("10:12")
+            }]
+        );
+        let out = m.poll(t("10:59"), Duration::ZERO, &break_ctx(Some(&b), &s));
+        assert!(matches!(out[..], [Output::ShowPrompt(_)]), "{out:?}");
+    };
+    let c = break_ctx(Some(&b), &s);
+    // Resume: end the break now.
+    let mut m = Machine::default();
+    away(&mut m);
+    assert_eq!(
+        m.answer(Answer::Resume, t("11:00"), &c),
+        [Output::EndBreak { at: None }]
+    );
+    // Keep the idle time: no break, A continues from idle start.
+    let mut m = Machine::default();
+    away(&mut m);
+    assert_eq!(
+        m.answer(Answer::KeepIdleTime, t("11:00"), &c),
+        [Output::DiscardBreak(b.id), copy_at(Some(t("10:12")))]
+    );
+    // Stay stopped: no break, A ended at idle start.
+    let mut m = Machine::default();
+    away(&mut m);
+    assert_eq!(
+        m.answer(Answer::StayStopped, t("11:00"), &c),
+        [Output::DiscardBreak(b.id)]
+    );
+    // Assign: the break is replaced by an entry for the chosen task.
+    let mut m = Machine::default();
+    away(&mut m);
+    let names = StartRequest {
+        project: Some("Support".into()),
+        ..StartRequest::default()
+    };
+    let out = m.answer(
+        Answer::Assign {
+            names,
+            then_resume: false,
+        },
+        t("11:00"),
+        &c,
+    );
+    assert!(
+        matches!(&out[..], [Output::DiscardBreak(id), Output::Create(x)]
+            if *id == b.id && x.start == t("10:12") && x.end == Some(t("10:59"))),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn stop_action_ignores_breaks() {
+    let s = settings(IdleAction::Stop, IdleAction::Ask, IdleAction::Ask);
+    let e = entry();
+    let mut m = Machine::default();
+    assert_eq!(
+        m.poll(t("10:20"), mins(8), &break_ctx(Some(&e), &s)),
+        [Output::StopAt(t("10:12"))]
+    );
+}
+
+#[test]
+fn answer_after_the_break_ended_elsewhere_resumes_normally() {
+    let s = settings(IdleAction::Ask, IdleAction::Ask, IdleAction::Ask);
+    let e = entry();
+    let b = idle_break("10:12");
+    let mut m = Machine::default();
+    m.poll(t("10:20"), mins(8), &break_ctx(Some(&e), &s));
+    m.poll(t("10:59"), Duration::ZERO, &break_ctx(Some(&b), &s));
+    // The break was stopped from the tray before the answer.
+    assert_eq!(
+        m.answer(Answer::Resume, t("11:00"), &break_ctx(None, &s)),
+        [copy_at(None)]
+    );
+}
+
+#[test]
+fn break_ended_elsewhere_while_away_is_left_alone() {
+    let s = settings(IdleAction::Pause, IdleAction::Ask, IdleAction::Ask);
+    let e = entry();
+    let mut m = Machine::default();
+    m.poll(t("10:20"), mins(8), &break_ctx(Some(&e), &s));
+    // The user stopped the break from another device: nothing runs.
+    assert_eq!(m.poll(t("10:59"), Duration::ZERO, &break_ctx(None, &s)), []);
 }

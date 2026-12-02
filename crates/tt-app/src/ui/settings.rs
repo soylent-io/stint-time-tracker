@@ -17,6 +17,8 @@ use crate::app::{Message, Owner, StatusSetting};
 pub const SHOW_TIME: &str = "Show time in menu bar";
 pub const SHOW_SECONDS: &str = "Show seconds";
 pub const SHOW_PROJECT: &str = "Show project name";
+pub const USE_BREAKS: &str = "Use breaks";
+pub const IDLE_AS_BREAK: &str = "Record idle time as break (Ask and Pause)";
 
 pub struct SettingsView<'a> {
     pub settings: &'a Settings,
@@ -26,6 +28,8 @@ pub struct SettingsView<'a> {
     pub status_settings: bool,
     /// Why input idle time cannot be read, if it cannot.
     pub idle_unavailable: Option<&'a str>,
+    /// The current provider records breaks: offer "Use breaks".
+    pub breaks_supported: bool,
     /// No tray icon: why, and how to get one.
     pub tray_hint: Option<String>,
     pub start_at_login_error: Option<&'a str>,
@@ -68,6 +72,14 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
             checkbox(view.settings.menu_bar_only)
                 .label("Menu bar only (no Dock icon while windows are closed)")
                 .on_toggle(Message::MenuBarOnlyToggled)
+                .text_size(STYLE.text_size),
+        );
+    }
+    if view.breaks_supported {
+        col = col.push(
+            checkbox(view.settings.use_breaks)
+                .label(USE_BREAKS)
+                .on_toggle(Message::UseBreaks)
                 .text_size(STYLE.text_size),
         );
     }
@@ -345,6 +357,19 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         ),
     ]
     .spacing(STYLE.spacing);
+    if view.breaks_supported && view.settings.use_breaks {
+        col = col.push(
+            checkbox(settings.record_as_break)
+                .label(IDLE_AS_BREAK)
+                .on_toggle(Message::IdleAsBreak)
+                .text_size(STYLE.text_size),
+        );
+        if settings.record_as_break {
+            col = col.push(small(
+                "Idle time becomes a break instead of a gap. Unpaid breaks are not paid time.",
+            ));
+        }
+    }
     if let Some(reason) = view.idle_unavailable {
         col = col.push(small(format!(
             "{IDLE_UNAVAILABLE}: {reason}. Sleep and screen lock still apply."

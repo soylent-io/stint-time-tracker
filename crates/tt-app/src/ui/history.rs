@@ -104,6 +104,8 @@ struct RowData {
     description: String,
     mark: SyncMark,
     selected: bool,
+    /// A break: no "Start again".
+    is_break: bool,
 }
 
 #[derive(Debug, Default)]
@@ -163,7 +165,7 @@ impl HistoryView {
                 .iter()
                 .map(|day| DayRows {
                     label: day_label(day.date, inputs.today),
-                    total: format_duration(day.total),
+                    total: day_total(day),
                     rows: day
                         .entries
                         .iter()
@@ -261,6 +263,19 @@ pub fn time_range(entry: &TimeEntry, tz: &TimeZone, time: TimeFormat) -> String 
     }
 }
 
+/// "7:25", or "7:25 · break 0:35" when the day has breaks.
+fn day_total(day: &history::Day<'_>) -> String {
+    if day.breaks.is_zero() {
+        format_duration(day.total)
+    } else {
+        format!(
+            "{} · break {}",
+            format_duration(day.total),
+            format_duration(day.breaks)
+        )
+    }
+}
+
 fn row_data(entry: &TimeEntry, inputs: &Inputs, tz: &TimeZone) -> RowData {
     RowData {
         id: entry.id,
@@ -268,10 +283,15 @@ fn row_data(entry: &TimeEntry, inputs: &Inputs, tz: &TimeZone) -> RowData {
         duration: entry.end.map_or_else(String::new, |end| {
             format_duration(end.duration_since(entry.start))
         }),
-        names: tt_core::edit::entry_names(entry, inputs.activities),
+        names: if entry.is_break() {
+            tt_core::edit::entry_label(entry)
+        } else {
+            tt_core::edit::entry_names(entry, inputs.activities)
+        },
         description: entry.description.clone(),
         mark: history::sync_mark(entry, inputs.current),
         selected: inputs.selected == Some(entry.id),
+        is_break: entry.is_break(),
     }
 }
 
@@ -313,7 +333,8 @@ fn entry_row<M: Clone + 'static>(
         column![body(d.times.clone()), small(d.duration.clone())].width(Length::Fixed(150.0)),
         column![body(d.names.clone()), small(d.description.clone())].width(Length::Fill),
         mark,
-        button(small("Start again")).on_press(wrap(Msg::StartAgain(d.id))),
+        button(small("Start again"))
+            .on_press_maybe((!d.is_break).then(|| wrap(Msg::StartAgain(d.id)))),
         action("Edit", model.edit_blocked.as_deref(), wrap(Msg::Edit(d.id))),
         action(
             "Delete",
@@ -476,6 +497,32 @@ mod tests {
         let first = ui.find("first").unwrap().bounds().y;
         let second = ui.find("second").unwrap().bounds().y;
         assert!(first < second, "newest end first");
+    }
+
+    #[test]
+    fn day_with_lunch_shows_three_rows_and_separate_totals() {
+        let mut lunch = finished("", today_at(12, 30), 35);
+        lunch.kind = tt_core::model::EntryKind::Break {
+            break_type: Some("Lunch".into()),
+        };
+        let core = core(vec![
+            finished("morning", today_at(9, 0), 210),
+            lunch,
+            finished("afternoon", today_at(13, 5), 235),
+        ]);
+        let state = shown(&core);
+        let mut ui = iced_test::simulator(view(&state, &core, |m| m));
+        assert!(ui.find("7:25 · break 0:35").is_ok());
+        assert!(ui.find("Break: Lunch").is_ok());
+        let rows = [
+            ui.find("afternoon").unwrap().bounds().y,
+            ui.find("Break: Lunch").unwrap().bounds().y,
+            ui.find("morning").unwrap().bounds().y,
+        ];
+        assert!(
+            rows[0] < rows[1] && rows[1] < rows[2],
+            "three rows, newest first"
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@ use iced::{Element, Size, Subscription, Task, Theme, window};
 use tokio::sync::mpsc::UnboundedSender;
 use tt_core::clock::SystemClock;
 use tt_core::local_only::LocalItem;
-use tt_core::model::{AccountId, EntryId, SyncMode};
+use tt_core::model::{AccountId, BreakType, EntryId, SyncMode};
 use tt_core::onboarding;
 use tt_core::os::Os;
 use tt_core::registry::ProviderRegistry;
@@ -96,6 +96,12 @@ pub enum Message {
     IdlePrompt(ui::idle_prompt::Msg),
     IdleThreshold(u32),
     IdleAction(tt_core::idle::Trigger, tt_core::idle::IdleAction),
+    /// "Use breaks".
+    UseBreaks(bool),
+    /// "Record idle time as break".
+    IdleAsBreak(bool),
+    /// The running break may have reached its planned duration.
+    BreakDue,
     Tray(TrayEvent),
     StartAtLoginApplied(Result<(), String>),
     OpenSettings,
@@ -360,6 +366,8 @@ pub struct App {
     tick_written: Option<jiff::Timestamp>,
     idle_tick_file: Option<std::path::PathBuf>,
     _session_watch: Option<tt_platform::idle::SessionWatch>,
+    /// One notice when a break runs past its planned duration.
+    overrun: tt_core::breaks::Overrun,
 }
 
 impl App {
@@ -414,6 +422,7 @@ impl App {
             tick_written: None,
             idle_tick_file: deps.idle_tick_file,
             _session_watch: deps.session_watch,
+            overrun: tt_core::breaks::Overrun::default(),
         }
     }
 
@@ -437,6 +446,35 @@ impl App {
 
     pub fn window(&self) -> WindowState {
         self.windows.main
+    }
+
+    /// Break types to offer: none unless "Use breaks" is on.
+    pub(crate) fn break_types(&self) -> Vec<BreakType> {
+        if self.settings.use_breaks {
+            tt_core::breaks::available(&self.core_state.capabilities, &self.core_state.catalog)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The notice for a break that reached its planned duration, once (only
+    /// with "Use breaks" on).
+    fn check_overrun(&mut self) -> Vec<Effect> {
+        if !self.settings.use_breaks {
+            return vec![];
+        }
+        self.overrun
+            .check(
+                self.core_state.running.as_ref(),
+                &self.core_state.catalog.break_types,
+                jiff::Timestamp::now(),
+            )
+            .map(|n| Effect::Notify {
+                title: n.title,
+                body: n.body,
+            })
+            .into_iter()
+            .collect()
     }
 
     pub fn window_state(&self, kind: WindowKind) -> WindowState {
@@ -614,6 +652,18 @@ impl App {
                 self.save_settings();
                 vec![]
             }
+            Message::UseBreaks(on) => {
+                self.settings.use_breaks = on;
+                self.save_settings();
+                self.refresh_tray();
+                vec![]
+            }
+            Message::IdleAsBreak(on) => {
+                self.settings.idle.record_as_break = on;
+                self.save_settings();
+                vec![]
+            }
+            Message::BreakDue => self.check_overrun(),
             Message::Tray(event) => self.on_tray(&event),
             Message::StartAtLoginApplied(result) => {
                 if let Err(e) = &result {
@@ -861,6 +911,7 @@ impl App {
                 self.now = jiff::Timestamp::now();
                 self.start_form.refresh(&self.core_state);
                 let mut effects = self.idle_on_snapshot();
+                effects.extend(self.check_overrun());
                 self.refresh_tray();
                 self.history
                     .refresh(&self.core_state, self.now, self.options.time_format);
@@ -957,8 +1008,9 @@ impl App {
 
     /// Gives the tray the menu and status for the current state.
     fn refresh_tray(&mut self) {
+        let breaks = self.break_types();
         if let TrayState::Present(tray) = &mut self.tray {
-            let menu = tray::menu(&self.core_state, self.options.time_format);
+            let menu = tray::menu(&self.core_state, self.options.time_format, &breaks);
             if self.tray_menu.as_ref() != Some(&menu) {
                 tray.set_menu(&menu);
                 self.tray_menu = Some(menu);
@@ -1012,6 +1064,21 @@ impl App {
         match action {
             MenuAction::Stop => {
                 self.send(Command::Stop { end: None });
+                vec![]
+            }
+            MenuAction::TakeBreak(key) => {
+                let types = self.break_types();
+                if let Some(t) = types.iter().find(|t| tray::break_key(&t.name) == key) {
+                    let break_type = t.name.clone();
+                    self.send(Command::TakeBreak {
+                        break_type,
+                        at: None,
+                    });
+                }
+                vec![]
+            }
+            MenuAction::EndBreak => {
+                self.send(Command::EndBreak { at: None });
                 vec![]
             }
             MenuAction::StartRecent(key) => {
@@ -1279,6 +1346,26 @@ impl App {
                     idle::polls(source.clone(), *every)
                 })
             });
+        let break_due = self
+            .settings
+            .use_breaks
+            .then(|| {
+                self.overrun.due(
+                    self.core_state.running.as_ref(),
+                    &self.core_state.catalog.break_types,
+                )
+            })
+            .flatten()
+            .map(|due| {
+                Subscription::run_with(due, |&due| {
+                    let wait = due.duration_since(jiff::Timestamp::now());
+                    futures::stream::once(async move {
+                        tokio::time::sleep(wait.max(jiff::SignedDuration::ZERO).unsigned_abs())
+                            .await;
+                        Message::BreakDue
+                    })
+                })
+            });
         let tick = (main_open && self.core_state.running.is_none())
             .then(|| iced::time::every(status::MINUTE).map(|_| Message::Tick));
         Subscription::batch(
@@ -1288,6 +1375,7 @@ impl App {
                 .chain(keys)
                 .chain(running_tick)
                 .chain(idle_poll)
+                .chain(break_due)
                 .chain(tick),
         )
     }
@@ -1299,6 +1387,7 @@ impl App {
                 menu_bar_only_setting: self.os == Os::MacOs,
                 status_settings: self.tray_shows_title(),
                 idle_unavailable: self.idle_unavailable(),
+                breaks_supported: self.core_state.capabilities.breaks,
                 tray_hint: match &self.tray {
                     TrayState::Absent(reason) => Some(tray::no_tray_hint(reason)),
                     _ => None,
@@ -1330,6 +1419,7 @@ impl App {
                 notice: self.notice.as_deref(),
                 start_form: &self.start_form,
                 running_view: &self.running_view,
+                break_types: self.break_types(),
                 history: &self.history,
                 edit: self.edit.as_ref(),
                 confirm_delete: self

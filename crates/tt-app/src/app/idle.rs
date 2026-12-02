@@ -64,10 +64,14 @@ pub(super) async fn open_source(threshold: Duration) -> Result<SharedSource, Str
 const TICK_EVERY: SignedDuration = SignedDuration::from_mins(2);
 
 fn context<'a>(core: &'a AppState, settings: &'a Settings) -> Context<'a> {
+    let idle_break = (settings.use_breaks && settings.idle.record_as_break)
+        .then(|| tt_core::breaks::first_available(&core.capabilities, &core.catalog))
+        .flatten();
     Context {
         running: core.running.as_ref(),
         settings: &settings.idle,
         backdated_start: core.capabilities.backdated_start,
+        idle_break,
     }
 }
 
@@ -203,6 +207,12 @@ impl App {
                 Output::Create(entry) => {
                     self.send(Command::Change(Change::New { entry, mode: None }));
                 }
+                Output::TakeBreak { break_type, at } => self.send(Command::TakeBreak {
+                    break_type,
+                    at: Some(at),
+                }),
+                Output::EndBreak { at } => self.send(Command::EndBreak { at }),
+                Output::DiscardBreak(id) => self.send(Command::Change(Change::Delete(id))),
                 Output::Notify(n) => effects.push(Effect::Notify {
                     title: format!("Idle since {}", self.options.time_format.clock(n.since)),
                     body: "The timer is still running.".to_owned(),

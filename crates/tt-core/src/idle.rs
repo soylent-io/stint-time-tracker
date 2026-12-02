@@ -58,6 +58,9 @@ pub struct IdleSettings {
     pub sleep: IdleAction,
     #[serde(deserialize_with = "crate::settings::lenient")]
     pub lock: IdleAction,
+    /// With `ask` or `pause`, idle time becomes a break instead of a gap
+    /// (only while breaks are in use and supported).
+    pub record_as_break: bool,
 }
 
 impl Default for IdleSettings {
@@ -67,6 +70,7 @@ impl Default for IdleSettings {
             inactivity: IdleAction::Ask,
             sleep: IdleAction::Ask,
             lock: IdleAction::Ask,
+            record_as_break: false,
         }
     }
 }
@@ -171,6 +175,17 @@ pub enum Output {
     Create(TimeEntry),
     Notify(NotifyIdle),
     ShowPrompt(Period),
+    /// Switch from the running work entry to a break of this type at `at`.
+    TakeBreak {
+        break_type: String,
+        at: Timestamp,
+    },
+    /// End the running break and resume the work before it; `None` = now.
+    EndBreak {
+        at: Option<Timestamp>,
+    },
+    /// Delete this running break (its time is accounted otherwise).
+    DiscardBreak(EntryId),
 }
 
 /// "Idle since …, the timer is still running."
@@ -197,8 +212,13 @@ enum State {
         since: Timestamp,
         entry: TimeEntry,
         locked: bool,
+        /// A break runs since `since` instead of a gap.
+        on_break: bool,
     },
-    AwaitingDecision(Period),
+    AwaitingDecision {
+        period: Period,
+        on_break: bool,
+    },
 }
 
 /// What the machine needs to know about the world for one step.
@@ -208,6 +228,9 @@ pub struct Context<'a> {
     pub settings: &'a IdleSettings,
     /// The provider accepts a start in the past.
     pub backdated_start: bool,
+    /// Record idle time as a break of this type (`ask` and `pause`); set
+    /// only while breaks are in use and supported.
+    pub idle_break: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,13 +261,15 @@ impl Machine {
         }
     }
 
-    /// Entry ended by `pause` or `ask`, and when, while the user is away.
+    /// Entry ended by `pause` or `ask`, and when, while the user is away
+    /// (not when a break covers the time).
     pub fn paused(&self) -> Option<(&TimeEntry, Timestamp)> {
         match &self.state {
             State::Idle {
                 action: IdleAction::Pause | IdleAction::Ask,
                 since,
                 entry,
+                on_break: false,
                 ..
             } => Some((entry, *since)),
             _ => None,
@@ -254,7 +279,7 @@ impl Machine {
     #[cfg(test)]
     fn awaiting(&self) -> Option<&Period> {
         match &self.state {
-            State::AwaitingDecision(period) => Some(period),
+            State::AwaitingDecision { period, .. } => Some(period),
             _ => None,
         }
     }
@@ -402,7 +427,7 @@ impl Machine {
     pub fn entry_started_elsewhere(&mut self, ctx: &Context<'_>) -> bool {
         let pending = matches!(
             self.state,
-            State::AwaitingDecision(_)
+            State::AwaitingDecision { .. }
                 | State::Idle {
                     action: IdleAction::Ask | IdleAction::Pause,
                     ..
@@ -411,14 +436,16 @@ impl Machine {
         if !pending || self.running(ctx).is_none() {
             return false;
         }
-        let prompt = matches!(self.state, State::AwaitingDecision(_));
+        let prompt = matches!(self.state, State::AwaitingDecision { .. });
         self.state = State::Active { baseline: None };
         prompt
     }
 
-    /// The running entry, unless this machine already ended it.
+    /// The running work entry, unless this machine already ended it. Idle
+    /// during a break is ignored: being away is the point.
     fn running<'a>(&self, ctx: &Context<'a>) -> Option<&'a TimeEntry> {
-        ctx.running.filter(|e| Some(e.id) != self.ended)
+        ctx.running
+            .filter(|e| Some(e.id) != self.ended && !e.is_break())
     }
 
     fn idle_started(
@@ -432,12 +459,20 @@ impl Machine {
         };
         let action = ctx.settings.action(trigger);
         let since = since.max(entry.start);
+        // Stop ends the entry for good; Pause and Ask may hold a break.
+        let idle_break = ctx.idle_break.filter(|_| action != IdleAction::Stop);
         let out = match action {
             IdleAction::None => return vec![],
             IdleAction::Notify => Output::Notify(NotifyIdle { since }),
             IdleAction::Stop | IdleAction::Pause | IdleAction::Ask => {
                 self.ended = Some(entry.id);
-                Output::StopAt(since)
+                match idle_break {
+                    Some(break_type) => Output::TakeBreak {
+                        break_type: break_type.to_owned(),
+                        at: since,
+                    },
+                    None => Output::StopAt(since),
+                }
             }
         };
         self.state = if action == IdleAction::Stop {
@@ -449,6 +484,7 @@ impl Machine {
                 since,
                 entry: entry.clone(),
                 locked: trigger == Trigger::Lock,
+                on_break: idle_break.is_some(),
             }
         };
         vec![out]
@@ -459,12 +495,24 @@ impl Machine {
             action,
             since,
             entry,
+            on_break,
             ..
         } = std::mem::replace(&mut self.state, State::Active { baseline: Some(at) })
         else {
             return vec![];
         };
+        // The break still runs unless something else replaced it.
+        let break_runs = ctx.running.is_some_and(TimeEntry::is_break);
         match action {
+            IdleAction::Pause if on_break => {
+                if break_runs {
+                    vec![Output::EndBreak {
+                        at: ctx.backdated_start.then_some(at),
+                    }]
+                } else {
+                    vec![]
+                }
+            }
             // Something else started meanwhile (another device, the tray):
             // leave it alone.
             IdleAction::Pause if self.running(ctx).is_some() => vec![],
@@ -478,7 +526,10 @@ impl Machine {
                     until: at.max(since),
                     entry,
                 };
-                self.state = State::AwaitingDecision(period.clone());
+                self.state = State::AwaitingDecision {
+                    period: period.clone(),
+                    on_break: on_break && break_runs,
+                };
                 vec![Output::ShowPrompt(period)]
             }
             _ => vec![],
@@ -487,7 +538,7 @@ impl Machine {
 
     /// The user's answer at `now`; ignored unless a prompt is open.
     pub fn answer(&mut self, answer: Answer, now: Timestamp, ctx: &Context<'_>) -> Vec<Output> {
-        let State::AwaitingDecision(period) = std::mem::replace(
+        let State::AwaitingDecision { period, on_break } = std::mem::replace(
             &mut self.state,
             State::Active {
                 baseline: Some(now),
@@ -495,6 +546,25 @@ impl Machine {
         ) else {
             return vec![];
         };
+        // The break may have ended elsewhere since the prompt opened.
+        if on_break && ctx.running.is_some_and(TimeEntry::is_break) {
+            // Resuming ends the break; any other answer removes it first.
+            if answer == Answer::Resume {
+                return vec![Output::EndBreak { at: None }];
+            }
+            let mut out: Vec<Output> = ctx
+                .running
+                .map(|e| Output::DiscardBreak(e.id))
+                .into_iter()
+                .collect();
+            out.extend(Self::answered(answer, &period, now, ctx));
+            return out;
+        }
+        Self::answered(answer, &period, now, ctx)
+    }
+
+    /// The outputs for an answer once no break covers the idle period.
+    fn answered(answer: Answer, period: &Period, now: Timestamp, ctx: &Context<'_>) -> Vec<Output> {
         let copy = StartRequest::again(&period.entry);
         match answer {
             Answer::Resume => vec![Output::Start(copy)],

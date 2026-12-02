@@ -17,8 +17,8 @@ use uuid::Uuid;
 pub use migrate::LATEST_VERSION;
 
 use crate::model::{
-    Account, AccountId, Activity, BreakType, Catalog, Client, EntryId, Project, ProviderKind,
-    SyncMode, SyncState, SyncTarget, TimeEntry,
+    Account, AccountId, Activity, BreakType, Catalog, Client, EntryId, EntryKind, Project,
+    ProviderKind, SyncMode, SyncState, SyncTarget, TimeEntry,
 };
 use crate::provider::DateRange;
 use crate::timer::RecentProject;
@@ -721,6 +721,18 @@ impl Store {
             "end_ms IS NOT NULL AND end_ms >= ?1 AND deleted = 0 ORDER BY end_ms DESC, start_ms DESC",
             [ms(from)],
         )
+    }
+
+    /// The work entry that ended last at or before `t` (what a break
+    /// starting at `t` interrupted).
+    pub fn last_work_before(&self, t: Timestamp) -> Result<Option<TimeEntry>> {
+        Ok(self
+            .query_entries(
+                "deleted = 0 AND end_ms IS NOT NULL AND end_ms <= ?1 AND kind = ?2
+                 ORDER BY end_ms DESC, start_ms DESC LIMIT 1",
+                rusqlite::params![ms(t), to_json(&EntryKind::Work)],
+            )?
+            .pop())
     }
 
     /// End of the latest finished entry.

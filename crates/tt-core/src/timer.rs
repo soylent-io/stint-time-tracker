@@ -232,6 +232,10 @@ pub fn check_edit(
         (_, Some(end)) if end <= after.start => return Err(TimeError::EndBeforeStart),
         _ => {}
     }
+    // Breaks carry no names, so required fields do not apply.
+    if after.is_break() {
+        return Ok(());
+    }
     // An activity the entry already had stays allowed while the activity
     // field is hidden (e.g. the catalog no longer has active activities).
     let caps = if after.activity.is_some() && after.activity == before.activity {

@@ -18,6 +18,7 @@ use jiff::Timestamp;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use crate::breaks;
 use crate::catalog;
 use crate::clock::{SharedClock, SystemClock};
 use crate::edit::{self, EditPreview, LinkedChange};
@@ -143,6 +144,17 @@ pub enum Command {
     },
     /// Start a new entry now with an earlier entry's names and description.
     StartAgain(EntryId),
+    /// Switch from the running work entry to a break of this type at `at`
+    /// (`None` = now).
+    TakeBreak {
+        break_type: String,
+        at: Option<Timestamp>,
+    },
+    /// End the running break at `at` (`None` = now) and resume the work
+    /// entry that ended last before it.
+    EndBreak {
+        at: Option<Timestamp>,
+    },
     /// What saving this edit would do; answered with [`Event::EditPreview`].
     PreviewEdit {
         entry: TimeEntry,
@@ -167,6 +179,8 @@ impl Command {
                 | Self::Start { .. }
                 | Self::Stop { .. }
                 | Self::StartAgain(_)
+                | Self::TakeBreak { .. }
+                | Self::EndBreak { .. }
                 | Self::RetryEntry(_)
         )
     }
@@ -703,7 +717,18 @@ impl Worker {
             }
             Command::Start { request, mode } => self.start(request, mode),
             Command::Stop { end } => self.stop(end),
+            Command::TakeBreak { break_type, at } => {
+                let result = self.try_take_break(&self.store.lock().unwrap(), &break_type, at);
+                self.after_change(result);
+            }
+            Command::EndBreak { at } => {
+                let result = self.try_end_break(&self.store.lock().unwrap(), at);
+                self.after_change(result);
+            }
             Command::StartAgain(id) => match self.with_store(|s| s.entry(id)) {
+                Ok(Some(e)) if !e.deleted && e.is_break() => {
+                    self.notice("Use Take a break to start a break.");
+                }
                 Ok(Some(e)) if !e.deleted => self.start(StartRequest::again(&e), None),
                 Ok(_) => self.notice(ENTRY_GONE),
                 Err(e) => self.notice(e.to_string()),
@@ -906,6 +931,66 @@ impl Worker {
         Ok(())
     }
 
+    fn try_take_break(
+        &self,
+        store: &Store,
+        break_type: &str,
+        at: Option<Timestamp>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let now = self.now();
+        let start = at.unwrap_or(now);
+        let (provider, caps) = self.provider_capabilities(store.current_account_record()?.as_ref());
+        if !caps.breaks {
+            return Err(format!("{provider} does not record breaks.").into());
+        }
+        let running = store.running_entry()?.ok_or("Nothing is running.")?;
+        if running.is_break() {
+            return Err("A break is already running.".into());
+        }
+        timer::validate_start(start, now, Some(running.start), None)?;
+        let current = Current::load(store)?;
+        local::record_start(
+            store,
+            current.as_ref(),
+            breaks::entry(break_type, start, now),
+            None,
+            now,
+        )?;
+        Ok(())
+    }
+
+    fn try_end_break(
+        &self,
+        store: &Store,
+        at: Option<Timestamp>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let now = self.now();
+        let end = at.unwrap_or(now);
+        let running = store
+            .running_entry()?
+            .filter(TimeEntry::is_break)
+            .ok_or("No break is running.")?;
+        timer::validate_stop(running.start, end, now)?;
+        let current = Current::load(store)?;
+        match store.last_work_before(running.start)? {
+            Some(work) => {
+                let mode = current
+                    .as_ref()
+                    .and_then(|c| work.target(c.account))
+                    .map(|t| t.sync_mode);
+                let request = StartRequest {
+                    start: Some(end),
+                    ..StartRequest::again(&work)
+                };
+                self.try_start(store, request, mode)?;
+            }
+            None => {
+                local::record_stop(store, current.as_ref(), running.id, end, now)?;
+            }
+        }
+        Ok(())
+    }
+
     fn start(&mut self, request: StartRequest, mode: Option<SyncMode>) {
         let result = self.try_start(&self.store.lock().unwrap(), request, mode);
         self.after_change(result);
@@ -1055,10 +1140,11 @@ impl Worker {
         let mode = live
             .provider
             .backfill_sync_mode(live.account.default_sync_mode);
+        let breaks = live.provider.capabilities().breaks;
         let result = self.with_store(|s| {
             let catalog = s.catalog(account)?;
             // Re-planned: entries may have changed since the question.
-            let plan = catchup::plan(s, account, &catalog)?;
+            let plan = catchup::plan(s, account, &catalog, breaks)?;
             catchup::apply(s, &plan, &catalog, mode, include_unmatched)
         });
         match result {
@@ -1561,7 +1647,8 @@ impl Worker {
     fn offer_catch_up(&mut self, account: AccountId) {
         let Some(live) = &self.live else { return };
         let provider = live.account.display_name.clone();
-        match self.with_store(|s| catchup::plan(s, account, &s.catalog(account)?)) {
+        let breaks = live.provider.capabilities().breaks;
+        match self.with_store(|s| catchup::plan(s, account, &s.catalog(account)?, breaks)) {
             Ok(plan) if !plan.is_empty() => self.catch_up = Some(CatchUpOffer { provider, plan }),
             Ok(_) => self.catch_up = None,
             Err(e) => tracing::error!(error = %e, "planning catch-up sync failed"),

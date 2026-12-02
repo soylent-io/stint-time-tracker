@@ -25,6 +25,9 @@ pub struct Settings {
     pub show_seconds: bool,
     /// `<project> · <elapsed>` in that text.
     pub show_project: bool,
+    /// Break controls, idle time as break and Pomodoro breaks as provider
+    /// breaks (imported breaks show either way).
+    pub use_breaks: bool,
     pub idle: crate::idle::IdleSettings,
 }
 
@@ -38,6 +41,7 @@ impl Default for Settings {
             show_time: true,
             show_seconds: true,
             show_project: false,
+            use_breaks: false,
             idle: crate::idle::IdleSettings::default(),
         }
     }
@@ -194,6 +198,8 @@ mod tests {
         let loaded = store.load();
         assert!(loaded.menu_bar_only);
         assert!(loaded.show_time && loaded.show_seconds && !loaded.show_project);
+        assert!(!loaded.use_breaks, "breaks are off by default");
+        assert!(!loaded.idle.record_as_break);
     }
 
     #[test]
@@ -214,11 +220,13 @@ mod tests {
             show_time: false,
             show_seconds: false,
             show_project: true,
+            use_breaks: true,
             idle: crate::idle::IdleSettings {
                 threshold_minutes: 12,
                 inactivity: crate::idle::IdleAction::Pause,
                 sleep: crate::idle::IdleAction::Stop,
                 lock: crate::idle::IdleAction::None,
+                record_as_break: true,
             },
         };
         store.save(&settings).unwrap();
@@ -240,7 +248,7 @@ mod tests {
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert_eq!(
             text,
-            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\n\n[idle]\nthreshold_minutes = 5\ninactivity = \"ask\"\nsleep = \"ask\"\nlock = \"ask\"\n"
+            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\n\n[idle]\nthreshold_minutes = 5\ninactivity = \"ask\"\nsleep = \"ask\"\nlock = \"ask\"\nrecord_as_break = false\n"
         );
     }
 

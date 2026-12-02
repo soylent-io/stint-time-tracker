@@ -31,7 +31,7 @@ pub fn is_archived(status: Option<&str>) -> bool {
 pub enum PunchType {
     In,
     Out,
-    /// Break punches and future types; ignored for entries.
+    /// Unknown types (none seen live); ignored for entries.
     #[serde(other)]
     Other,
 }
@@ -48,6 +48,10 @@ pub struct Punch {
     pub activity_id: Option<String>,
     pub note: Option<String>,
     pub status: Option<String>,
+    /// Set on an `Out` that starts a break (live: every punch has the field;
+    /// its use is assumed, B1).
+    #[serde(default)]
+    pub break_id: Option<String>,
     /// Jibble locked it (e.g. approved timesheet): changes are refused.
     #[serde(default)]
     pub is_locked: bool,

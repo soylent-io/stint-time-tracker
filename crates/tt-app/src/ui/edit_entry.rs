@@ -6,7 +6,7 @@ use iced::widget::{Column, button, column, pick_list, row, text_input};
 use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use tt_core::edit::{self, EditPreview, LinkedChange, Overlap};
-use tt_core::model::{SyncMode, TimeEntry};
+use tt_core::model::{EntryKind, SyncMode, TimeEntry};
 use tt_core::timer;
 use tt_core::worker::{AppState, Change, Command};
 
@@ -22,6 +22,8 @@ pub enum Msg {
     Start(time_input::Msg),
     End(time_input::Msg),
     Mode(SyncMode),
+    /// A break's type.
+    BreakType(String),
     /// Move the times to the overlapping entry's boundary.
     Adjust,
     /// Save although the entry overlaps another one.
@@ -64,6 +66,8 @@ type PreviewKey = (Timestamp, Option<Timestamp>, Option<SyncMode>);
 pub struct EditDialog {
     original: TimeEntry,
     names: Names,
+    /// A break's type name; `None` for work entries.
+    break_type: Option<String>,
     description: String,
     start: TimeField,
     /// `None` for the running entry.
@@ -99,6 +103,9 @@ impl EditDialog {
                 entry.activity.clone(),
                 core,
             ),
+            break_type: entry
+                .is_break()
+                .then(|| tt_core::breaks::name(entry).to_owned()),
             description: entry.description.clone(),
             start: TimeField::at(entry.start),
             end: entry.end.map(TimeField::at),
@@ -116,6 +123,16 @@ impl EditDialog {
     fn edited(&self) -> Result<TimeEntry, String> {
         let start = self.start.parse("start")?;
         let end = self.end.as_ref().map(|f| f.parse("end")).transpose()?;
+        if let Some(name) = &self.break_type {
+            return Ok(TimeEntry {
+                start,
+                end,
+                kind: EntryKind::Break {
+                    break_type: Some(name.clone()),
+                },
+                ..self.original.clone()
+            });
+        }
         Ok(TimeEntry {
             start,
             end,
@@ -208,6 +225,7 @@ impl EditDialog {
                 }
             }
             Msg::Mode(m) => self.mode = Some(m),
+            Msg::BreakType(name) => self.break_type = Some(name),
             Msg::Adjust => {
                 let adjusted = self.edited().ok().and_then(|e| {
                     self.fresh_preview(&e)
@@ -282,8 +300,13 @@ pub fn view<'a, M: Clone + 'a>(
     time: TimeFormat,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
+    let heading = if dialog.break_type.is_some() {
+        "Edit break"
+    } else {
+        "Edit entry"
+    };
     let mut col: Column<'a, M> = column![
-        title("Edit entry"),
+        title(heading),
         time_input::view(&dialog.start.input, "Start", move |m| wrap(Msg::Start(m))),
     ]
     .spacing(STYLE.spacing);
@@ -292,17 +315,39 @@ pub fn view<'a, M: Clone + 'a>(
             wrap(Msg::End(m))
         }));
     }
-    col = col
-        .push(
-            dialog
-                .names
-                .view(core.capabilities.activities, move |m| wrap(Msg::Names(m))),
-        )
-        .push(
-            text_input("Description", &dialog.description)
-                .size(STYLE.text_size)
-                .on_input(move |d| wrap(Msg::Description(d))),
+    if let Some(current) = &dialog.break_type {
+        // The provider's types, plus the break's own when it is not listed.
+        let mut types: Vec<String> = tt_core::breaks::available(&core.capabilities, &core.catalog)
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        if !types.contains(current) {
+            types.insert(0, current.clone());
+        }
+        col = col.push(
+            row![
+                small("Break type"),
+                pick_list(types, Some(current.clone()), move |t| {
+                    wrap(Msg::BreakType(t))
+                })
+                .text_size(STYLE.text_size),
+            ]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center),
         );
+    } else {
+        col = col
+            .push(
+                dialog
+                    .names
+                    .view(core.capabilities.activities, move |m| wrap(Msg::Names(m))),
+            )
+            .push(
+                text_input("Description", &dialog.description)
+                    .size(STYLE.text_size)
+                    .on_input(move |d| wrap(Msg::Description(d))),
+            );
+    }
     if core.capabilities.sync_modes.len() > 1 {
         col = col.push(
             row![
@@ -625,6 +670,69 @@ mod tests {
         }
         let (_, _, linked) = edit_of(d.update(Msg::Save, &core, now()));
         assert_eq!(linked, [change], "the shown changes go with the save");
+    }
+
+    #[test]
+    fn shorten_a_break_shows_the_moved_work_entry_and_saves_the_type() {
+        let mut lunch = entry();
+        lunch.project = None;
+        lunch.description.clear();
+        lunch.kind = EntryKind::Break {
+            break_type: Some("Lunch".into()),
+        };
+        let mut core = core();
+        core.catalog = Arc::new(Catalog {
+            break_types: vec![tt_core::model::BreakType {
+                id: "b-coffee".into(),
+                name: "Coffee".into(),
+                planned_minutes: Some(15),
+                paid: true,
+            }],
+            ..Catalog::default()
+        });
+        let (mut d, _) = EditDialog::open(&lunch, &core);
+        let end = lunch.end.unwrap();
+        d.update(
+            Msg::End(time_input::Msg::Time(
+                H24.clock(end - SignedDuration::from_mins(10)),
+            )),
+            &core,
+            now(),
+        );
+        let earlier = d.edited().unwrap().end.unwrap();
+        assert!(earlier < end);
+        // Core reports that the following work entry moves with the break.
+        let after = LinkedChange {
+            id: tt_core::model::EntryId::new(),
+            label: "Project A".into(),
+            start: (end, earlier),
+            end: (
+                Some(end + SignedDuration::from_hours(4)),
+                Some(end + SignedDuration::from_hours(4)),
+            ),
+        };
+        d.answer(vec![after.clone()], None);
+        let line = format!(
+            "Project A will start at {} instead of {}.",
+            H24.clock(earlier),
+            H24.clock(end)
+        );
+        {
+            let mut ui = iced_test::simulator(view(&d, &core, now(), H24, |m| m));
+            assert!(ui.find("Edit break").is_ok());
+            assert!(ui.find(line.as_str()).is_ok(), "the edit view shows it");
+            assert!(ui.find("Description").is_err(), "breaks have no names");
+        }
+        d.update(Msg::BreakType("Coffee".into()), &core, now());
+        let (saved, _, linked) = edit_of(d.update(Msg::Save, &core, now()));
+        assert_eq!(saved.end, Some(earlier));
+        assert_eq!(
+            saved.kind,
+            EntryKind::Break {
+                break_type: Some("Coffee".into())
+            }
+        );
+        assert_eq!(linked, [after]);
     }
 
     #[test]

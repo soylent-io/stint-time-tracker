@@ -19,8 +19,12 @@ pub fn entry_names(entry: &TimeEntry, activities: bool) -> String {
         .join(" · ")
 }
 
-/// A short name for an entry in messages: its names and description.
+/// A short name for an entry in messages: its names and description, or
+/// "Break: Lunch".
 pub fn entry_label(entry: &TimeEntry) -> String {
+    if entry.is_break() {
+        return format!("Break: {}", crate::breaks::name(entry));
+    }
     let names = entry_names(entry, true);
     let parts: Vec<&str> = [names.as_str(), entry.description.trim()]
         .into_iter()

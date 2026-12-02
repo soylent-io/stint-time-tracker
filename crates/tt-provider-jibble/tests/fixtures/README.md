@@ -11,3 +11,9 @@ server stack trace in `error.innererror` removed).
 
 `pay_periods.json` is still based on the docs: the test organization has no pay
 periods, so `PayPeriodSummary` returned an empty list.
+
+Breaks (change `add-breaks`, also from docs and guesses, see `API_NOTES.md` B1–B4):
+`schedules.json` (`Schedules`; break fields guessed), `person_schedule.json`
+(`People({id})?$select=id,scheduleId`), `punches_with_break.json` (an `Out` punch
+with `breakId`) and `break_rule_rejection.json` (error body guessed).
+
