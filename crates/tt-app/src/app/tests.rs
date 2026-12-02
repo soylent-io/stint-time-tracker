@@ -934,6 +934,69 @@ fn solidtime_connect_asks_for_the_organization_before_saving() {
 }
 
 #[test]
+fn clockify_connect_asks_for_the_key_and_a_workspace_without_a_mode_picker() {
+    use tt_core::model::{ORGANIZATION_KEY, OrganizationChoice};
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    core_state(
+        &mut app,
+        AppState {
+            providers: crate::providers().providers(),
+            ..AppState::default()
+        },
+    );
+    let id = open_kind(&mut app, WindowKind::Welcome);
+    click(&mut app, id, "Connect Clockify");
+    assert!(find(&app, id, "API key"));
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Field("api_key".into(), "k".into()),
+    ));
+    click(&mut app, id, "Verify");
+    assert!(
+        matches!(next_command(&mut rx), Command::VerifyCredentials { kind, .. } if kind.as_str() == "clockify")
+    );
+    let ws = |id: &str, name: &str| OrganizationChoice {
+        id: id.into(),
+        name: name.into(),
+        warnings: Vec::new(),
+    };
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("clockify"),
+        result: Ok(Identity {
+            person: "Ada".into(),
+            organizations: vec![ws("global:w1", "Acme"), ws("global:w2", "Side Project")],
+            ..Identity::default()
+        }),
+    }));
+    assert!(find(&app, id, "Connected as Ada"));
+    assert!(
+        !find(&app, id, "Default sync mode"),
+        "one sync mode: no picker"
+    );
+    app.update(Message::Connect(
+        Owner::Welcome,
+        connect::Msg::Organization(ws("global:w1", "Acme")),
+    ));
+    click(&mut app, id, "Finish");
+    let Command::AddAccount {
+        credentials,
+        identity,
+        default_sync_mode,
+        ..
+    } = next_command(&mut rx)
+    else {
+        panic!("account not added");
+    };
+    assert_eq!(
+        credentials.get(ORGANIZATION_KEY).map(String::as_str),
+        Some("global:w1")
+    );
+    assert_eq!(identity.organization, "Acme");
+    assert_eq!(default_sync_mode, tt_core::model::SyncMode::Timer);
+}
+
+#[test]
 fn start_and_stop_from_the_main_window_reach_core() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);

@@ -25,7 +25,7 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux, built
 | Local only | Track on this computer without an account |
 | [solidtime](https://www.solidtime.io) | Implemented (cloud or self-hosted, free with unlimited users): timers with project, task and description; tested against solidtime v0.23.0 |
 | [Kimai](https://www.kimai.org) | Planned: free and self-hostable, unlimited users |
-| [Clockify](https://clockify.me) | Planned (free plan limited to 5 users) |
+| [Clockify](https://clockify.me) | Implemented from the API docs, not tested against the live API yet (free plan limited to 5 users and 30 API requests/hour): timers with project, task and description |
 | [Toggl Track](https://toggl.com/track/) | Planned (free plan limited to 5 users, ~30 API requests/hour) |
 | [Jibble](https://www.jibble.io) | Implemented, not tested against the live API yet (API access needs a paid plan): clock in/out or hour entries; breaks planned |
 
@@ -47,7 +47,7 @@ Planning lives in `openspec/` (architecture: `openspec/references/architecture.m
 | `crates/tt-platform` | OS integrations: single instance, start at login, OS credential store, macOS app hooks. |
 | `crates/tt-provider-jibble` | Jibble provider (clock in/out punches, hour entries). |
 | `crates/tt-provider-solidtime` | solidtime provider (time entries as timers); local test server in `dev/solidtime/`. |
-| `crates/tt-provider-clockify` | Clockify provider (stub for now); a Kimai provider is planned. |
+| `crates/tt-provider-clockify` | Clockify provider (time entries as timers, all data regions); a Kimai provider is planned. |
 | `crates/tt-app` | The `stint` binary: iced UI and app lifecycle. |
 | `xtask` | Developer tasks (`cargo xtask footprint`). |
 
@@ -127,7 +127,7 @@ Footprint against the targets (binary size, memory, idle CPU; runs the app for a
 cargo xtask footprint
 ```
 
-Tracking: `docs/tracking.md`; history: `docs/history.md`; editing: `docs/editing.md`. Menu bar / tray (and the GNOME extension on Linux): `docs/menu-bar.md`. Idle detection: `docs/idle-detection.md`. Accounts, local-only mode and syncing: `docs/accounts.md`; Jibble: `docs/providers/jibble.md`; solidtime: `docs/providers/solidtime.md`. Logs, settings and development environment variables: `docs/troubleshooting.md`. Measured footprint: `docs/footprint.md`. CI jobs and their local equivalents: `docs/ci.md`.
+Tracking: `docs/tracking.md`; history: `docs/history.md`; editing: `docs/editing.md`. Menu bar / tray (and the GNOME extension on Linux): `docs/menu-bar.md`. Idle detection: `docs/idle-detection.md`. Accounts, local-only mode and syncing: `docs/accounts.md`; Jibble: `docs/providers/jibble.md`; solidtime: `docs/providers/solidtime.md`; Clockify: `docs/providers/clockify.md`. Logs, settings and development environment variables: `docs/troubleshooting.md`. Measured footprint: `docs/footprint.md`. CI jobs and their local equivalents: `docs/ci.md`.
 
 ## Contributing
 
