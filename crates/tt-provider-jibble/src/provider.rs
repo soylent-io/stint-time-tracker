@@ -21,7 +21,7 @@ use tt_core::model::{
 };
 use tt_core::provider::{
     Capabilities, CredentialField, Credentials, DateRange, EntryChange, Provider, ProviderError,
-    RemoteEntry, RequiredField, Result, SetupInfo,
+    RemoteEntry, RequiredField, Result, SetupInfo, wire_time,
 };
 use uuid::Uuid;
 
@@ -54,11 +54,6 @@ pub const SWITCH: Switch = Switch::SingleIn;
 const PAY_PERIODS_TTL: std::time::Duration = std::time::Duration::from_hours(1);
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x5f1e_2c4a_7b3d_4e8f_9a10_b2c3_d4e5_f607);
-
-/// Punch and hour-entry times: whole seconds, UTC.
-fn wire_time(t: Timestamp) -> String {
-    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
 
 /// A new punch or hour entry: its id, the person, and the device info Jibble
 /// requires (`platform`). Punches add `clientType`, which hour entries need not
