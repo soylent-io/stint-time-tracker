@@ -18,8 +18,9 @@ allows only about **30 API requests per hour** per user and organization (see
 
 1. **API token.** In Toggl Track, open **Profile settings** (your avatar, bottom left;
    or <https://track.toggl.com/profile>). Under **API Token**, reveal the token and copy it.
-2. In Stint, choose **Connect Toggl Track** (welcome dialog or **Settings → Accounts → Add
-   account**), paste the token into **API token** and press **Verify**.
+2. In Stint, pick **Toggl Track** in the **Provider** drop-down (welcome dialog or
+   **Settings → Accounts → Add account**), paste the token into **API token** and press
+   **Verify**.
 3. **Workspace.** If you belong to several Toggl workspaces, pick one (shown as
    **Organization**) before **Finish**; your default workspace is listed first. With one
    workspace Stint uses it. To sync with another workspace, add a second account.
