@@ -1,6 +1,7 @@
 name: Release
 
-# Builds all installers for a v<version> tag and creates a draft GitHub Release.
+# Builds all installers for a v<version> tag and creates a draft GitHub Release
+# (marked pre-release for v<X.Y.Z>-rcN).
 # Procedure and secrets: docs/release.md.
 on:
   push:
@@ -121,3 +122,4 @@ jobs:
         run: >
           gh release create "$GITHUB_REF_NAME" dist/*
           --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}

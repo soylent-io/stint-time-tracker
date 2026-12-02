@@ -96,7 +96,7 @@ fi
 sign "$work/$APP_SHORT_NAME.exe"
 MSI="$OUT/$(artifact_name windows x86_64 "$SUFFIX" msi)"
 wix build "$ROOT/packaging/windows/main.wxs" -arch x64 \
-  -d "Name=$APP_NAME" -d "ShortName=$APP_SHORT_NAME" -d "Version=$APP_VERSION" \
+  -d "Name=$APP_NAME" -d "ShortName=$APP_SHORT_NAME" -d "Version=$APP_NUMERIC_VERSION" \
   -d "Binary=$(cygpath -w "$work/$APP_SHORT_NAME.exe")" \
   -d "Icon=$(cygpath -w "$ROOT/packaging/icons/stint.ico")" \
   -o "$(cygpath -w "$MSI")"

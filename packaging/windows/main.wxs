@@ -7,7 +7,8 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="$(var.Name)" Manufacturer="soylent.io" Version="$(var.Version)"
            UpgradeCode="{9F7D9DDB-C591-4AF0-819B-C2B0C29646C2}" Scope="perUser" Language="1033">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!-- Same-version upgrades: X.Y.Z-rcN and X.Y.Z share the MSI version X.Y.Z. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="stint.ico" SourceFile="$(var.Icon)" />

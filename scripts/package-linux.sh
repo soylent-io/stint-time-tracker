@@ -29,7 +29,7 @@ fi
 # Debian changelog (lintian wants one); cargo-deb reads it from this path.
 mkdir -p target/packaging
 cat >target/packaging/changelog <<CHANGELOG
-$APP_SHORT_NAME ($APP_VERSION-1) unstable; urgency=medium
+$APP_SHORT_NAME ($APP_PKG_VERSION-1) unstable; urgency=medium
 
   * Release $APP_VERSION.
 
@@ -38,7 +38,7 @@ CHANGELOG
 
 DEB="$OUT/$(artifact_name linux x86_64 "" deb)"
 RPM="$OUT/$(artifact_name linux x86_64 "" rpm)"
-cargo deb -p tt-app --no-build -o "$DEB" >/dev/null
-cargo generate-rpm -p crates/tt-app --target-dir "${CARGO_TARGET_DIR:-$ROOT/target}" -o "$RPM"
+cargo deb -p tt-app --no-build --deb-version "$APP_PKG_VERSION-1" -o "$DEB" >/dev/null
+cargo generate-rpm -p crates/tt-app -s "version = \"$APP_PKG_VERSION\"" --target-dir "${CARGO_TARGET_DIR:-$ROOT/target}" -o "$RPM"
 echo "$DEB"
 echo "$RPM"

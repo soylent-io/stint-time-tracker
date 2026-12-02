@@ -1,7 +1,9 @@
 # shellcheck shell=bash
 # Shared by the packaging scripts. Source after setting ROOT (repository root).
 # Changes to ROOT (so rustup picks the pinned toolchain) and sets APP_ID, APP_NAME,
-# APP_SHORT_NAME, APP_VERSION and APP_MAINTAINER from crates/tt-app/Cargo.toml.
+# APP_SHORT_NAME, APP_VERSION and APP_MAINTAINER from crates/tt-app/Cargo.toml, plus
+# APP_NUMERIC_VERSION (26.11.0 for 26.11.0-rc1; macOS and MSI accept only numbers) and
+# APP_PKG_VERSION (26.11.0~rc1; sorts before 26.11.0 in dpkg and rpm, which reject or misorder "-").
 
 # shellcheck source-path=SCRIPTDIR source=dotenv.sh
 . "$(dirname "${BASH_SOURCE[0]}")/dotenv.sh"
@@ -27,6 +29,16 @@ app = p["metadata"]["app"]
 values = [app["id"], app["name"], app["short-name"], p["version"], p["metadata"]["deb"]["maintainer"]]
 sys.stdout.buffer.write("".join(v + "\n" for v in values).encode())') ||
   { echo "cannot read app metadata from Cargo.toml (cargo metadata failed?)" >&2; exit 1; }
+
+# Releases are X.Y.Z or X.Y.Z-rcN: the mappings below cover no other SemVer forms.
+[[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] ||
+  { echo "app version $APP_VERSION is not X.Y.Z or X.Y.Z-rcN" >&2; exit 1; }
+# shellcheck disable=SC2034 # used by the sourcing scripts
+{
+  APP_NUMERIC_VERSION="${APP_VERSION%%-*}"
+  APP_PKG_VERSION="$APP_NUMERIC_VERSION"
+  if [[ "$APP_VERSION" == *-* ]]; then APP_PKG_VERSION+="~${APP_VERSION#*-}"; fi
+}
 
 # artifact_name OS ARCH SUFFIX EXT -> stint_<version>_<os>_<arch><suffix>.<ext>
 artifact_name() {
