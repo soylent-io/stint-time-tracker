@@ -7,7 +7,7 @@ The app is meant to support more than Jibble. Adding Clockify, a widely used tra
 ## What Changes
 
 - New provider `clockify` implementing the provider trait from `add-provider-framework` (see `openspec/references/architecture.md` — Provider trait).
-- Account setup: API key (stored in the OS keychain), workspace selection, region setting for non-default data regions.
+- Account setup: API key (stored in the OS keychain), workspace selection; the data region is detected from the key.
 - Catalog: clients, projects (with client), tasks mapped to activities.
 - Running timer maps to a Clockify entry with no end; stop sets the end. Completed entries can be created, updated and deleted. Backdated start is supported.
 - History sync: list the user's entries for a date range with pagination.

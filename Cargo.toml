@@ -14,6 +14,7 @@ publish = false
 tt-core = { path = "crates/tt-core" }
 tt-platform = { path = "crates/tt-platform" }
 tt-provider-jibble = { path = "crates/tt-provider-jibble" }
+tt-provider-clockify = { path = "crates/tt-provider-clockify" }
 tt-provider-solidtime = { path = "crates/tt-provider-solidtime" }
 
 async-trait = "0.1"

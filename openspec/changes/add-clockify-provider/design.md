@@ -23,20 +23,24 @@ The provider trait, sync engine and keychain storage come from `add-provider-fra
   |---|---|
   | verify | `GET /user` → `id`, `activeWorkspace`, `email` |
   | workspaces | `GET /workspaces` |
-  | clients | `GET /workspaces/{ws}/clients?archived=false` (paged) |
-  | projects | `GET /workspaces/{ws}/projects?archived=false` (paged, `clientId`) |
-  | activities | `GET /workspaces/{ws}/projects/{pid}/tasks?is-active=true` |
+  | clients | `GET /workspaces/{ws}/clients` (paged, archived flagged) |
+  | projects | `GET /workspaces/{ws}/projects?hydrated=true` (paged, `clientId`, `tasks`) |
+  | activities | from hydrated projects; fallback `GET /workspaces/{ws}/projects/{pid}/tasks?is-active=true` |
   | start | `POST /workspaces/{ws}/time-entries` with `start`, no `end` |
-  | stop | `PATCH /workspaces/{ws}/user/{uid}/time-entries` with `end` |
+  | stop | `PUT /workspaces/{ws}/time-entries/{id}` (full body with `end`) |
   | create | `POST /workspaces/{ws}/time-entries` with `start` and `end` |
   | update | `PUT /workspaces/{ws}/time-entries/{id}` (full body) |
   | delete | `DELETE /workspaces/{ws}/time-entries/{id}` |
-  | list | `GET /workspaces/{ws}/user/{uid}/time-entries?start&end&page&page-size=200` |
+  | list | `GET /workspaces/{ws}/user/{uid}/time-entries?start&end&page&page-size=1000` from 24 h before the range (the running entry comes with it) |
 
 - **Mapping.** Client ↔ Clockify client; project ↔ project (`clientId`); activity ↔ task (`taskId`); description ↔ `description`. Clockify entries carry no client id directly; client is derived from the project, same as Jibble. One remote id per entry; sync mode is fixed (`TimeEntry`), so the sync-mode picker is hidden for Clockify accounts.
 - **Running timer adoption.** On verify and each pull, an entry with `timeInterval.end == null` is adopted as the account's running entry, so a timer started in Clockify's web app shows up locally.
-- **Region.** Account setting `region`: `global` (default) or a regional host. The base URL is derived from it; exact regional hostnames are confirmed against Clockify docs in task 1.1 and kept in one table in the crate.
-- **Rate limiting.** Clockify allows ~50 requests/s per API key. On 429, retry with exponential backoff (1 s, 2 s, 4 s, max 30 s, honour `Retry-After` if present), then surface as a sync error. Catalog fetch for tasks runs projects sequentially to stay well below the limit.
+- **Region.** Detected, not entered: verify tries the global host (`api.clockify.me`) and then the regional ones (`euc1`, `use2`, `euw2`, `apse2` `.clockify.me`, from the docs) until one accepts the key; `401` means "try the next". The workspace picked at setup is saved as credential `organization` in the form `{region}:{workspace id}` (a bare id means global), using the organization picker added by the solidtime change, so account setup needs no Clockify-specific UI. If another provider needs extra values saved with the pick, a general way (e.g. credentials on `OrganizationChoice`) would replace the encoding. Hostnames are kept in one table (`hosts.rs`).
+- **Workspace.** `Identity.organizations` lists the key's workspaces (regional ones with the region after the name); the connect flow's picker saves the choice.
+- **Rate limiting.** Limits are per workspace: the free plan allows **30 requests per hour** (paid plans 20/s, Enterprise 50/s; Apr 2026). Keep volume low: pages of 1000, tasks from hydrated projects (one request instead of one per project), one request per pull (a timer running since more than a day before the pulled range is not adopted; an `in-progress` check per pull would cost 12 requests an hour), the user read once per provider and shared with the first ping, idempotency checks only on retries. On 429, retry twice with exponential backoff (1 s, 2 s, or `Retry-After` up to 30 s; a longer `Retry-After` is not waited for), then report "Rate limited by Clockify" as a retryable error: the change stays queued and the engine retries later. On the free plan a 429 means the hourly quota is gone, so more retries would only waste requests.
+- **Stop by id.** Stop is a full `PUT` of the entry with its `end` instead of the user-level `PATCH`, which would stop whatever timer runs remotely. One request, no remote-running-id check needed, and a timer started elsewhere is never stopped. Updates are full replacements: `billable` and `tagIds` listed from Clockify are kept in `RemoteRef.extra` and sent back.
+- **Idempotency.** Creates have no client-chosen ids. A create whose request key was already sent once (a retry after a lost answer) first looks for a matching entry (running: the in-progress entry; completed: entries starting in the same second) and adopts it. The sent request keys live in memory, so after a restart a retry posts again (possible duplicate). Follow-up: a `SyncTarget` flag set by core from the queue item's attempt count would make this durable for every provider (solidtime looks up on every create instead).
+- **Locked entries.** `isLocked` entries are foreign changes (Clockify's version wins). `HOLIDAY` and `TIME_OFF` entries are skipped; `BREAK` maps to a break entry.
 - **Times.** All timestamps sent and parsed as UTC ISO 8601 (`2026-12-01T09:00:00Z`).
 - **Workspace rules.** Workspaces can require project, task or description. Clockify answers 400 with a message; it is surfaced verbatim in the entry's failed sync state.
 
@@ -45,9 +49,12 @@ The provider trait, sync engine and keychain storage come from `add-provider-fra
 - **Project-scoped activities.** Jibble activities are workspace-wide; Clockify tasks belong to a project. `Catalog` needs `Activity.project_id: Option<ProjectId>` and the start/edit forms filter activities by the selected project. Defined in `add-provider-framework`.
 - **Required fields capability.** Expose optional `Capabilities.required_fields` (project, activity, description) read from workspace settings (`GET /workspaces/{ws}` → `workspaceSettings.forceProjects`, `forceTasks`, `forceDescription`) so the form can validate before sending. Defined in `add-provider-framework`; Jibble returns none.
 - No other trait change expected; if one is found during implementation, record it here before changing `tt-core`.
+- Implementation: no `tt-core` change was needed. The organization picker (`Identity.organizations`, credential `organization`) from the solidtime change carries the workspace and its region.
 
 ## Risks / Trade-offs
 
-- [Stopping via the user-level PATCH stops whatever timer is running remotely, even one started elsewhere] → before stop, compare remote running entry id with the local one; if different, adopt remote state and ask the user instead of stopping.
-- [Large histories] → page size 200 and range-bounded pulls from the sync engine.
+- [The user-level PATCH stops whatever timer is running remotely] → not used; stop is a `PUT` by entry id.
+- [Docs-only basis: no API key was available] → fixtures are written from the docs and marked so; open questions are listed in `crates/tt-provider-clockify/API_NOTES.md` and checked in the "Live check" tasks (regional `401`, `clientId` on project lists, hydrated `tasks`, `PUT` stopping a timer, page-size limit, error bodies).
+- [Free plan: 30 requests/hour] → see Rate limiting; a busy free workspace may still sync with delays.
+- [Large histories] → page size 1000 and range-bounded pulls from the sync engine.
 - [Regional hostnames change] → single table, covered by a unit test; region misconfiguration shows as a verify error at account setup.

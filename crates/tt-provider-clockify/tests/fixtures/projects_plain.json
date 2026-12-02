@@ -1,0 +1,47 @@
+[
+  {
+    "archived": false,
+    "billable": true,
+    "clientId": "44a687e29ae1f428e7ebe305",
+    "clientName": "Globex",
+    "color": "#8BC34A",
+    "duration": "PT0S",
+    "id": "5b641568b07987035750505e",
+    "memberships": [],
+    "name": "Website",
+    "note": "",
+    "public": true,
+    "template": false,
+    "workspaceId": "64a687e29ae1f428e7ebe303"
+  },
+  {
+    "archived": false,
+    "billable": false,
+    "clientId": "",
+    "clientName": "",
+    "color": "#03A9F4",
+    "duration": "PT0S",
+    "id": "5b641568b07987035750505f",
+    "memberships": [],
+    "name": "Internal",
+    "note": "",
+    "public": true,
+    "template": false,
+    "workspaceId": "64a687e29ae1f428e7ebe303"
+  },
+  {
+    "archived": true,
+    "billable": false,
+    "clientId": "44a687e29ae1f428e7ebe306",
+    "clientName": "Initech",
+    "color": "#9E9E9E",
+    "duration": "PT0S",
+    "id": "5b641568b079870357505060",
+    "memberships": [],
+    "name": "Old Site",
+    "note": "",
+    "public": false,
+    "template": false,
+    "workspaceId": "64a687e29ae1f428e7ebe303"
+  }
+]

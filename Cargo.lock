@@ -4952,6 +4952,7 @@ dependencies = [
  "tracing-subscriber",
  "tt-core",
  "tt-platform",
+ "tt-provider-clockify",
  "tt-provider-jibble",
  "tt-provider-solidtime",
 ]
@@ -5013,6 +5014,20 @@ dependencies = [
 [[package]]
 name = "tt-provider-clockify"
 version = "26.11.0-rc1"
+dependencies = [
+ "async-trait",
+ "futures",
+ "jiff",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tt-core",
+ "wiremock",
+]
 
 [[package]]
 name = "tt-provider-jibble"

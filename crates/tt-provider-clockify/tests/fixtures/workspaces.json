@@ -1,0 +1,30 @@
+[
+  {
+    "cakeOrganizationId": "67d471fb56aa9668b7bfa295",
+    "costRate": null,
+    "currencies": [{"code": "EUR", "id": "33t687e29ae1f428e7ebe505", "isDefault": true}],
+    "featureSubscriptionType": null,
+    "features": [],
+    "hourlyRate": null,
+    "id": "64a687e29ae1f428e7ebe303",
+    "imageUrl": "",
+    "memberships": [],
+    "name": "Acme",
+    "subdomain": {"enabled": false, "name": null},
+    "workspaceSettings": null
+  },
+  {
+    "cakeOrganizationId": "67d471fb56aa9668b7bfa296",
+    "costRate": null,
+    "currencies": [],
+    "featureSubscriptionType": null,
+    "features": [],
+    "hourlyRate": null,
+    "id": "64a687e29ae1f428e7ebe404",
+    "imageUrl": "",
+    "memberships": [],
+    "name": "Side Project",
+    "subdomain": {"enabled": false, "name": null},
+    "workspaceSettings": null
+  }
+]

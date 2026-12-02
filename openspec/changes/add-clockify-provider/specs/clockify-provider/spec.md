@@ -7,7 +7,7 @@ Lets the user connect a Clockify workspace as a time-tracking backend and keep c
 ## ADDED Requirements
 
 ### Requirement: Clockify account setup
-The user SHALL be able to add a Clockify account by entering an API key, choosing a region (default global) and selecting one workspace from those the key can access. The API key SHALL be stored only in the OS keychain.
+The user SHALL be able to add a Clockify account by entering an API key and selecting one workspace from those the key can access. The data region SHALL be detected from the key (global first, then the regional hosts). The API key SHALL be stored only in the OS keychain.
 
 #### Scenario: Valid key
 - **WHEN** the user enters a valid API key and picks workspace "Acme"
@@ -16,6 +16,10 @@ The user SHALL be able to add a Clockify account by entering an API key, choosin
 #### Scenario: Invalid key
 - **WHEN** the user enters an API key that Clockify rejects with 401
 - **THEN** setup shows "Invalid Clockify API key" and no account is saved
+
+#### Scenario: Regional workspace
+- **WHEN** the user enters a key that only Clockify's EU host accepts
+- **THEN** setup offers that key's workspaces, and the saved account uses the EU host
 
 ### Requirement: Catalog sync
 The provider SHALL load non-archived clients, projects (with their client) and active tasks of the selected workspace, and present tasks as activities belonging to their project.
@@ -61,7 +65,7 @@ The provider SHALL list the user's Clockify entries for a requested date range, 
 - **THEN** all 450 entries are returned to the sync engine
 
 ### Requirement: Rate limit handling
-On HTTP 429 the provider SHALL retry with exponential backoff (honouring `Retry-After` when present) up to 30 seconds between attempts, then report a sync error without losing the local change.
+On HTTP 429 the provider SHALL retry with exponential backoff (honouring `Retry-After` when present) up to 30 seconds between attempts, then report a retryable sync error without losing the local change.
 
 #### Scenario: Temporary rate limit
 - **WHEN** Clockify answers 429 once and then 201
@@ -69,7 +73,7 @@ On HTTP 429 the provider SHALL retry with exponential backoff (honouring `Retry-
 
 #### Scenario: Persistent rate limit
 - **WHEN** Clockify keeps answering 429 beyond the retry budget
-- **THEN** the entry stays locally with a failed sync state and the error "Rate limited by Clockify"
+- **THEN** the entry stays locally, its change stays queued with the error "Rate limited by Clockify", and the sync engine retries it later
 
 ### Requirement: Workspace rule errors
 When Clockify rejects an entry because of a workspace rule (required project, task or description), the provider SHALL report Clockify's message as the entry's sync error.

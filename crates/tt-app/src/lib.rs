@@ -165,6 +165,12 @@ pub fn providers() -> ProviderRegistry {
         .with(tt_provider_solidtime::KIND, |credentials| {
             Arc::new(tt_provider_solidtime::Solidtime::new(&credentials))
         })
+        .with(tt_provider_clockify::KIND, |credentials| {
+            Arc::new(tt_provider_clockify::Clockify::new(
+                tt_provider_clockify::Hosts::clockify(),
+                &credentials,
+            ))
+        })
 }
 
 /// Makes the OS login item (named by the app id) match the setting. Blocking.
