@@ -6,10 +6,12 @@ punches or as hour entries. Setup and the general account rules are in
 
 ## Requirements
 
-Jibble's API needs a paid plan: on the **Free** plan, creating API credentials is
-disabled, and existing credentials are rejected ("Jibble rejected the client ID or
-secret"; checked 2026-12-02). Third-party reviews say the API needs **Ultimate** (or
-Enterprise); whether Premium is enough is not confirmed.
+Jibble's API needs a paid plan or trial: on the **Free** plan, **Create New Secret** is
+disabled and existing credentials are rejected ("Jibble rejected the client ID or
+secret"); an organization in its trial can create them (checked 2026-12-02).
+Third-party reviews say the API needs **Ultimate** (or Enterprise); whether Premium is
+enough is not confirmed. The organization's owner can create credentials; whether
+admins or members can is not confirmed.
 
 ## Create API credentials
 
@@ -24,10 +26,6 @@ from Stint (selfie or face check, required location, allowed devices, no offline
 backdated punches, no editing), Stint warns you before you finish.
 
 ## Choosing a sync mode
-
-> **Hour entry mode is not offered yet.** Creating hour entries is not in Jibble's
-> published API, so Stint uses clock in/out only until this is confirmed against
-> Jibble's test environment. The comparison below shows what the mode will do.
 
 Each Jibble account has a default sync mode (chosen when connecting, changeable under
 **Settings → Accounts**). You can pick another mode for a single entry when you start
@@ -48,8 +46,7 @@ Use clock in/out to keep exact times and Jibble's live status. Use hour entry fo
 logging after the fact, or when your organization's policies block clock-ins from Stint.
 
 Entries synced by **Sync N entries to Jibble?** after working without Jibble are sent
-as hour entries once that mode is available, as backdated clock in/out punches until
-then.
+as hour entries.
 
 ## How Stint maps entries
 
@@ -77,10 +74,10 @@ Stint pulls your punches and hour entries for the days you look at, and every
 - Entries you create in Jibble's apps appear in Stint.
 - Changes you make to Stint's entries in Jibble's apps are undone: Stint's version is
   sent again (a clock-out made on your phone while Stint tracks is archived).
-- Entries in **approved or locked pay periods** are taken over into Stint and not
-  changed back. Corrections by someone else (e.g. a manager) outside such periods are
-  taken over too once Jibble's API is confirmed to report who changed a punch; until
-  then Stint treats them like your own changes.
+- Entries Jibble has **locked**, or in **approved or locked pay periods**, are taken
+  over into Stint and not changed back. Jibble's API does not say who changed a punch,
+  so corrections by someone else (e.g. a manager) outside such periods are treated like
+  your own changes and undone; ask them to lock or approve the period.
 
 ## Troubleshooting
 
@@ -88,4 +85,8 @@ Stint pulls your punches and hour entries for the days you look at, and every
 |---|---|
 | Jibble rejected the client ID or secret | The credentials are wrong or were deleted in Jibble. Enter new ones (**Settings → Accounts → Enter new credentials**). |
 | The pay period is locked … | The entry falls into an approved or locked period. Jibble keeps its version. |
+| Cannot add time entry for the future | The start or end is later than now (e.g. the computer's clock is ahead). |
+| It's not allowed to have two clock out entries in a row (or similar) | The edit would break Jibble's In/Out order, e.g. it overlaps a punch made in another Jibble app. Press **Refresh** and edit again. |
+| Project (…) is not allowed or doesn't exist | The project was archived or you are not assigned to it in Jibble. Pick another project. |
+| Jibble no longer has this record … | It was deleted in Jibble, or you may no longer change it. |
 | A selfie / location / device warning | Your organization's settings may block clock-ins from Stint; switch the account's default to hour entry. |

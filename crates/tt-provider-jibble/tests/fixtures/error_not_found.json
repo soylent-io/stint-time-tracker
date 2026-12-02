@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "not_found",
+  "message": "Cannot find the object 'Jibble.TimeTracking.Data.Entities.TimeEntry' with 'Id' = '00000000-0000-4000-8000-0000000000ff' because it does not exist or you do not have permissions.",
+  "target": "Id"
+ }
+}

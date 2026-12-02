@@ -38,7 +38,7 @@ pub const DISPLAY_NAME: &str = "Jibble";
 pub const CLIENT_ID: &str = "client_id";
 pub const CLIENT_SECRET: &str = "client_secret";
 
-/// How a switch (start while running) is sent; spike task 1.1 decides.
+/// How a switch (start while running) is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Switch {
     /// One `In` at the new start (Jibble's own Switch Activity).
@@ -47,16 +47,8 @@ pub enum Switch {
     OutThenIn,
 }
 
-/// Spike assumptions (task 1.1), in one place.
+/// An `In` while clocked in is accepted (checked live, `API_NOTES.md`).
 pub const SWITCH: Switch = Switch::SingleIn;
-/// Whether `POST /v1/HourEntries` exists. Only listing is documented, so hour
-/// entry mode stays hidden until the API check confirms creation
-/// (`verify-jibble-api`).
-pub const HOUR_ENTRY_CREATE: bool = false;
-/// Whether punches and hour entries name who changed them last. The field is
-/// not documented, so only approved/locked periods count as foreign changes
-/// until the API check confirms it.
-pub const EDITOR_DETECTION: bool = false;
 
 /// How long pay periods are reused (they change about weekly).
 const PAY_PERIODS_TTL: std::time::Duration = std::time::Duration::from_hours(1);
@@ -66,6 +58,29 @@ const NAMESPACE: Uuid = Uuid::from_u128(0x5f1e_2c4a_7b3d_4e8f_9a10_b2c3_d4e5_f60
 /// Punch and hour-entry times: whole seconds, UTC.
 fn wire_time(t: Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// A new punch or hour entry: its id, the person, and the device info Jibble
+/// requires (`platform`). Punches add `clientType`, which hour entries need not
+/// carry (so device rules stay a clock in/out matter).
+fn new_record(id: &str, person: &str) -> Value {
+    json!({
+        "id": id,
+        "personId": person,
+        "platform": {
+            "clientVersion": concat!("stint ", env!("CARGO_PKG_VERSION")),
+            "os": std::env::consts::OS,
+            "deviceModel": "desktop",
+            "deviceName": "Stint",
+        },
+    })
+}
+
+/// Adds `extra`'s fields to the object `body`.
+fn merge(body: &mut Value, extra: Value) {
+    if let (Value::Object(b), Value::Object(e)) = (body, extra) {
+        b.extend(e);
+    }
 }
 
 /// The fields Stint sets on punches and hour entries.
@@ -91,8 +106,6 @@ struct PayPeriodCache {
 pub struct Jibble {
     client: Client,
     switch: Switch,
-    hour_entries: bool,
-    editor_detection: bool,
     policy: Mutex<Option<Policy>>,
     pay_periods: tokio::sync::Mutex<PayPeriodCache>,
 }
@@ -107,8 +120,6 @@ impl Jibble {
         Self {
             client: Client::new(hosts, get(CLIENT_ID), get(CLIENT_SECRET)),
             switch: SWITCH,
-            hour_entries: HOUR_ENTRY_CREATE,
-            editor_detection: EDITOR_DETECTION,
             policy: Mutex::default(),
             pay_periods: tokio::sync::Mutex::default(),
         }
@@ -117,20 +128,6 @@ impl Jibble {
     #[must_use]
     pub fn with_switch(mut self, switch: Switch) -> Self {
         self.switch = switch;
-        self
-    }
-
-    /// Offers hour entry mode (once `POST /v1/HourEntries` is confirmed).
-    #[must_use]
-    pub fn with_hour_entries(mut self, enabled: bool) -> Self {
-        self.hour_entries = enabled;
-        self
-    }
-
-    /// Treats edits by another person as foreign (once the editor field is confirmed).
-    #[must_use]
-    pub fn with_editor_detection(mut self, enabled: bool) -> Self {
-        self.editor_detection = enabled;
         self
     }
 
@@ -179,22 +176,12 @@ impl Jibble {
         entry: Option<&TimeEntry>,
         target: &SyncTarget,
     ) -> Result<()> {
-        let person = self.client.person().await?;
-        let mut body = json!({
-            "id": id,
-            "personId": person,
-            "type": kind,
-            "time": wire_time(at),
-            "clientType": "Web",
-            "platform": {
-                "clientVersion": concat!("stint ", env!("CARGO_PKG_VERSION")),
-                "os": std::env::consts::OS,
-                "deviceModel": "desktop",
-                "deviceName": "Stint",
-            },
-        });
-        if let (Some(e), Value::Object(b)) = (entry, &mut body) {
-            b.extend(fields(e, target).as_object().cloned().unwrap_or_default());
+        let mut body = new_record(id, &self.client.person().await?);
+        body["type"] = json!(kind);
+        body["clientType"] = json!("Web");
+        body["time"] = json!(wire_time(at));
+        if let Some(e) = entry {
+            merge(&mut body, fields(e, target));
         }
         self.client
             .create(self.tracking("TimeEntries").url(), body)
@@ -208,7 +195,12 @@ impl Jibble {
             .await
     }
 
-    /// Archives a punch or hour entry; one already gone counts as archived.
+    async fn move_punch(&self, id: &str, at: Timestamp) -> Result<()> {
+        self.patch("TimeEntries", id, json!({"time": wire_time(at)}))
+            .await
+    }
+
+    /// Archives a punch or hour entry; one already gone or archived counts as archived.
     async fn archive(&self, set: &str, id: &str) -> Result<()> {
         match self.patch(set, id, json!({"status": "Archived"})).await {
             Err(ProviderError::Rejected { status: 404, .. }) => Ok(()),
@@ -233,15 +225,9 @@ impl Jibble {
         let end = entry.end.ok_or(ProviderError::Unsupported(
             "hour entries are created when they stop",
         ))?;
-        if !self.hour_entries {
-            return Err(ProviderError::Unsupported(
-                "hour entries cannot be created through the Jibble API",
-            ));
-        }
         let id = Self::record_id(target, "hour");
-        let mut body = self.hour_body(entry, target, end).await?;
-        body["id"] = json!(id);
-        body["personId"] = json!(self.client.person().await?);
+        let mut body = new_record(&id, &self.client.person().await?);
+        merge(&mut body, self.hour_body(entry, target, end).await?);
         let created = self
             .client
             .create(self.tracking("HourEntries").url(), body)
@@ -281,10 +267,7 @@ impl Jibble {
 #[async_trait]
 impl Provider for Jibble {
     fn capabilities(&self) -> Capabilities {
-        capabilities(
-            &self.policy.lock().unwrap().clone().unwrap_or_default(),
-            self.hour_entries,
-        )
+        capabilities(&self.policy.lock().unwrap().clone().unwrap_or_default())
     }
 
     fn setup_info(&self) -> SetupInfo {
@@ -344,7 +327,7 @@ impl Provider for Jibble {
             )
             .await
         {
-            // No punch yet: still a successful round trip.
+            // No punch yet (204, or 404): still a successful round trip.
             Ok(_) | Err(ProviderError::Rejected { status: 404, .. }) => Ok(()),
             Err(e) => Err(e),
         }
@@ -421,7 +404,11 @@ impl Provider for Jibble {
             .remote
             .clone()
             .ok_or(ProviderError::Unsupported("switch before start"))?;
-        let started_remote = self.start(started, started_target).await?;
+        // The new In ends the stopped entry, so deleting the new entry keeps it.
+        let started_remote = self
+            .start(started, started_target)
+            .await?
+            .with(PREV_IN, &stopped_remote.key);
         Ok((
             stopped_remote.with(NEXT_IN, &started_remote.key),
             started_remote,
@@ -483,9 +470,9 @@ impl Provider for Jibble {
             .await?;
             return Ok(remote);
         }
-        let mut body = fields(after, target);
-        body["time"] = json!(wire_time(after.start));
-        self.patch("TimeEntries", &remote.key, body).await?;
+        // Jibble checks the punch sequence on every change: removals first,
+        // then moves that never cross (an entry moving later moves its end
+        // first), then new punches.
         // Restoring after a pull: punches the provider has but we did not
         // send were made elsewhere (e.g. a clock-out on the phone) and go.
         if let Some(seen) = before
@@ -499,28 +486,35 @@ impl Provider for Jibble {
                 }
             }
         }
+        // Reopened: its Out goes, the entry runs again.
+        if after.end.is_none()
+            && let Some(out) = remote.extra.remove(OUT)
+        {
+            self.archive("TimeEntries", &out).await?;
+        }
         // The punch that ends the entry: its own Out, or the next entry's In
         // (a shared boundary: moving it moves the neighbour's start too).
         let boundary = remote
             .get(OUT)
             .or_else(|| remote.get(NEXT_IN))
             .map(str::to_owned);
-        match (after.end, boundary) {
-            // Reopened: its Out goes, the entry runs again.
-            (None, Some(out)) if remote.get(OUT).is_some() => {
-                self.archive("TimeEntries", &out).await?;
-                remote.extra.remove(OUT);
-            }
-            (Some(end), Some(punch)) if before.end != Some(end) => {
-                self.patch("TimeEntries", &punch, json!({"time": wire_time(end)}))
-                    .await?;
-            }
-            (Some(end), None) => {
-                let id = Self::record_id(target, "out");
-                self.punch("Out", &id, end, None, target).await?;
-                remote = remote.with(OUT, id);
-            }
-            _ => {}
+        let moved_end = boundary
+            .clone()
+            .zip(after.end.filter(|end| before.end != Some(*end)));
+        let end_first = after.start > before.start;
+        if end_first && let Some((punch, end)) = &moved_end {
+            self.move_punch(punch, *end).await?;
+        }
+        let mut body = fields(after, target);
+        body["time"] = json!(wire_time(after.start));
+        self.patch("TimeEntries", &remote.key, body).await?;
+        if !end_first && let Some((punch, end)) = &moved_end {
+            self.move_punch(punch, *end).await?;
+        }
+        if let (Some(end), None) = (after.end, &boundary) {
+            let id = Self::record_id(target, "out");
+            self.punch("Out", &id, end, None, target).await?;
+            remote = remote.with(OUT, id);
         }
         Ok(remote)
     }
@@ -533,14 +527,18 @@ impl Provider for Jibble {
             return self.archive("HourEntries", &remote.key).await;
         }
         // The entry's own In goes; a following entry's In stays.
-        self.archive("TimeEntries", &remote.key).await?;
-        match (remote.get(PREV_IN), remote.get(OUT)) {
-            // Started by a switch: the previous entry must still end here.
-            (Some(_), Some(out)) => {
-                self.patch("TimeEntries", out, json!({"time": wire_time(entry.start)}))
-                    .await
+        if remote.get(PREV_IN).is_none() {
+            // Jibble refuses an Out without an In: the own Out goes first.
+            if let Some(out) = remote.get(OUT) {
+                self.archive("TimeEntries", out).await?;
             }
-            (Some(_), None) => {
+            return self.archive("TimeEntries", &remote.key).await;
+        }
+        // Started by a switch: the previous entry must still end here.
+        self.archive("TimeEntries", &remote.key).await?;
+        match remote.get(OUT) {
+            Some(out) => self.move_punch(out, entry.start).await,
+            None => {
                 self.punch(
                     "Out",
                     &Self::record_id(target, "delete-out"),
@@ -550,8 +548,6 @@ impl Provider for Jibble {
                 )
                 .await
             }
-            (None, Some(out)) => self.archive("TimeEntries", out).await,
-            (None, None) => Ok(()),
         }
     }
 
@@ -590,11 +586,9 @@ impl Provider for Jibble {
                 }
             }
         }
-        if !frozen.is_empty() {
-            for e in &mut entries {
-                let date = local_date(e.start, &tz);
-                e.locked = frozen.iter().any(|p| p.contains(date));
-            }
+        for e in &mut entries {
+            let date = local_date(e.start, &tz);
+            e.locked |= frozen.iter().any(|p| p.contains(date));
         }
         Ok(entries)
     }
@@ -632,16 +626,10 @@ impl Provider for Jibble {
         mode != SyncMode::ClockInOut
     }
 
+    /// Jibble names no editor on punches or hour entries (checked live), so
+    /// only locked records and approved/locked pay periods count as foreign.
     fn is_foreign_change(&self, remote: &RemoteEntry) -> bool {
-        if remote.locked {
-            return true;
-        }
-        let me = self.client.person_id();
-        self.editor_detection
-            && remote
-                .modified_by
-                .as_ref()
-                .is_some_and(|by| Some(by) != me.as_ref())
+        remote.locked
     }
 
     fn edit_impact(
@@ -653,24 +641,14 @@ impl Provider for Jibble {
         edit_impact(before, after, neighbours)
     }
 
-    /// Past entries fit hour entries best; without them, clock in/out.
+    /// Past entries fit hour entries best.
     fn backfill_sync_mode(&self, _account_default: SyncMode) -> SyncMode {
-        if self.hour_entries {
-            SyncMode::HourEntry
-        } else {
-            SyncMode::ClockInOut
-        }
+        SyncMode::HourEntry
     }
 }
 
-/// What Jibble supports for an organization. With hour entry creation
-/// unavailable (spike outcome), only clock in/out is offered and the UI hides
-/// the sync mode selector.
-pub fn capabilities(policy: &Policy, hour_entries: bool) -> Capabilities {
-    let mut sync_modes = vec![SyncMode::ClockInOut];
-    if hour_entries {
-        sync_modes.push(SyncMode::HourEntry);
-    }
+/// What Jibble supports for an organization.
+pub fn capabilities(policy: &Policy) -> Capabilities {
     Capabilities {
         backdated_start: policy.offline_allowed,
         running_timer: true,
@@ -679,7 +657,7 @@ pub fn capabilities(policy: &Policy, hour_entries: bool) -> Capabilities {
         // Jibble punches have no client; the client is the project's.
         clients: true,
         activities: true,
-        sync_modes,
+        sync_modes: vec![SyncMode::ClockInOut, SyncMode::HourEntry],
         required_fields: if policy.activity_required {
             vec![RequiredField::Activity]
         } else {
@@ -821,14 +799,10 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_for_both_spike_outcomes() {
+    fn capabilities_follow_the_policy() {
         assert_eq!(
-            capabilities(&Policy::default(), true).sync_modes,
+            capabilities(&Policy::default()).sync_modes,
             [SyncMode::ClockInOut, SyncMode::HourEntry]
-        );
-        assert_eq!(
-            capabilities(&Policy::default(), false).sync_modes,
-            [SyncMode::ClockInOut]
         );
         let strict = Policy {
             offline_allowed: false,
@@ -836,7 +810,7 @@ mod tests {
             activity_required: true,
             ..Policy::default()
         };
-        let c = capabilities(&strict, true);
+        let c = capabilities(&strict);
         assert!(!c.backdated_start && !c.edit);
         assert_eq!(c.required_fields, [RequiredField::Activity]);
     }

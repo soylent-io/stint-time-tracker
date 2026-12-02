@@ -27,7 +27,7 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux, built
 | [Kimai](https://www.kimai.org) | Implemented (self-hosted or cloud, free to self-host with unlimited users): timesheets with project, activity and description in your Kimai time zone; tested against Kimai 2.74.0 |
 | [Clockify](https://clockify.me) | Checked against the live API (free plan limited to 5 users and 30 API requests/hour): timers with project, task and description |
 | [Toggl Track](https://toggl.com/track/) | Implemented, not tested against the live API yet (free plan limited to 5 users, ~30 API requests/hour): time entries with project, task and description |
-| [Jibble](https://www.jibble.io) | Implemented, not tested against the live API yet (API access needs a paid plan): clock in/out or hour entries; breaks planned |
+| [Jibble](https://www.jibble.io) | Checked against Jibble's test environment (API access needs a paid plan or trial): clock in/out or hour entries; breaks planned |
 
 More backends can be added behind a common provider interface.
 

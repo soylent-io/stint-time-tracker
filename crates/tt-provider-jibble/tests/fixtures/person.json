@@ -1,1 +1,6 @@
-{"@odata.context": "https://workspace.test.jibble.io/v1/$metadata#People(id,fullName)/$entity", "id": "00000000-0000-4000-8000-000000000001", "fullName": "Test Person"}
+{
+ "@odata.context": "https://workspace.test.jibble.io/v1/$metadata#People(id,fullName)/$entity",
+ "@odata.etag": "W/\"ZXhhbXBsZQ==\"",
+ "fullName": "Test Person",
+ "id": "00000000-0000-4000-8000-000000000001"
+}

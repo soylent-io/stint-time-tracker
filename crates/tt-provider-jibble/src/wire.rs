@@ -16,6 +16,8 @@ pub struct Page<T> {
 #[derive(Debug, Deserialize)]
 pub struct Token {
     pub access_token: String,
+    /// Seconds until the token expires (3600 on the test environment).
+    pub expires_in: Option<u64>,
     #[serde(rename = "personId")]
     pub person_id: String,
 }
@@ -46,10 +48,9 @@ pub struct Punch {
     pub activity_id: Option<String>,
     pub note: Option<String>,
     pub status: Option<String>,
-    /// Who changed it last. The field name is not documented: the API spike
-    /// (task 1.1) confirms or replaces it; until then it is usually absent and
-    /// only approved/locked periods count as foreign changes.
-    pub modified_by: Option<String>,
+    /// Jibble locked it (e.g. approved timesheet): changes are refused.
+    #[serde(default)]
+    pub is_locked: bool,
 }
 
 /// A duration-only hour entry (`HourEntries`).
@@ -63,8 +64,9 @@ pub struct HourEntry {
     pub activity_id: Option<String>,
     pub note: Option<String>,
     pub status: Option<String>,
-    /// See [`Punch::modified_by`].
-    pub modified_by: Option<String>,
+    /// See [`Punch::is_locked`].
+    #[serde(default)]
+    pub is_locked: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
