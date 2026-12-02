@@ -299,6 +299,10 @@ async fn refused_route_names_the_operation() {
         respond(403, "forbidden.json"),
     )
     .await;
+    // The catalog fetches all three lists at once: only clients may fail.
+    for (route, fixture) in [("projects", "projects.json"), ("tasks", "tasks.json")] {
+        mock(&server, "GET", &org(route), respond(200, fixture)).await;
+    }
     let err = p.catalog().await.unwrap_err();
     assert_eq!(
         err,
