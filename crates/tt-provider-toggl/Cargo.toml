@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Toggl Track provider for Stint"
+description = "Toggl provider for Stint (Toggl 2.0 API)"
 
 [dependencies]
 tt-core.workspace = true

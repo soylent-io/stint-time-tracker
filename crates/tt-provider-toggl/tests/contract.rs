@@ -1,11 +1,12 @@
-//! Contract tests against the live Toggl Track API. Manual only:
+//! Contract tests against the live Toggl 2.0 API. Manual only:
 //!
 //! `cargo test -p tt-provider-toggl --test contract -- --ignored --nocapture --test-threads=1`
 //!
-//! Needs `TOGGL_API_TOKEN`. The round trip (start, stop, edit, delete of one
-//! entry dated 2001) runs only with `TOGGL_WORKSPACE_ID`, a workspace meant
-//! for tests. About 20 requests of the hourly quota. Prints counts only,
-//! never data or secrets.
+//! Needs `TOGGL_API_TOKEN` (an API key). The round trip (start, stop, edit,
+//! delete of one entry two days ago) runs only with `TOGGL_WORKSPACE_ID`, a
+//! workspace meant for tests; starting it stops a timer running in Toggl.
+//! About 15 requests of the hourly quota. Prints counts only, never data or
+//! secrets.
 
 use jiff::{SignedDuration, Timestamp};
 use tt_core::model::{AccountId, Catalog, ORGANIZATION_KEY, SyncMode, SyncTarget, TimeEntry};
@@ -14,19 +15,23 @@ use tt_core::require_env;
 use tt_provider_toggl::Toggl;
 use tt_provider_toggl::provider::credentials;
 
-/// A provider for `workspace`, else the token's first workspace.
-async fn connect(token: &str, workspace: Option<String>) -> Toggl {
+/// A provider for workspace id `workspace`, else the key's first workspace.
+async fn connect(token: &str, workspace: Option<&str>) -> Toggl {
     let identity = Toggl::new(&credentials(token))
         .verify()
         .await
         .expect("verify");
     println!("verify: ok ({} workspaces)", identity.organizations.len());
+    let choice = identity
+        .organizations
+        .iter()
+        .find(|o| workspace.is_none_or(|ws| o.id.ends_with(&format!(":{ws}"))))
+        .expect("TOGGL_WORKSPACE_ID is one of the key's workspaces");
     let mut creds = credentials(token);
-    creds.insert(
-        ORGANIZATION_KEY.into(),
-        workspace.unwrap_or_else(|| identity.organizations[0].id.clone()),
-    );
-    Toggl::new(&creds)
+    creds.insert(ORGANIZATION_KEY.into(), choice.id.clone());
+    let p = Toggl::new(&creds);
+    p.verify().await.expect("verify the chosen workspace");
+    p
 }
 
 async fn read_only(p: &Toggl) -> Catalog {
@@ -51,9 +56,10 @@ async fn read_only(p: &Toggl) -> Catalog {
     catalog
 }
 
-/// Start, stop, edit and delete one entry far in the past.
+/// Start, stop, edit and delete one entry two days ago.
 async fn round_trip(p: &Toggl, catalog: &Catalog) {
-    let start: Timestamp = "2001-01-01T09:00:00Z".parse().unwrap();
+    let day = Timestamp::now() - SignedDuration::from_hours(48);
+    let start = Timestamp::from_second(day.as_second() - day.as_second() % 3600).unwrap();
     let end = start + SignedDuration::from_mins(90);
     let range = DateRange::new(start, start + SignedDuration::from_hours(24));
     let project = catalog.active().projects.into_iter().next();
@@ -67,6 +73,12 @@ async fn round_trip(p: &Toggl, catalog: &Catalog) {
 
     let remote = p.start(&entry, &target).await.expect("start");
     target.remote = Some(remote.clone());
+    let listed = p.list(range).await.expect("list");
+    let found = listed
+        .iter()
+        .find(|e| e.remote == remote)
+        .expect("listed running");
+    assert_eq!((found.start, found.end), (start, None), "running");
     entry.end = Some(end);
     p.stop(&entry, &target).await.expect("stop");
 
@@ -100,7 +112,7 @@ async fn round_trip(p: &Toggl, catalog: &Catalog) {
 async fn token_contract() {
     let [token] = require_env!("TOGGL_API_TOKEN");
     let workspace = tt_core::test_env::var("TOGGL_WORKSPACE_ID");
-    let p = connect(&token, workspace.clone()).await;
+    let p = connect(&token, workspace.as_deref()).await;
     let catalog = read_only(&p).await;
     if workspace.is_some() {
         round_trip(&p, &catalog).await;

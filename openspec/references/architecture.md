@@ -30,7 +30,7 @@ time-tracker/
 │   ├── tt-provider-clockify/  # Clockify implementation
 │   ├── tt-provider-kimai/     # Kimai implementation (self-hostable)
 │   ├── tt-provider-solidtime/ # solidtime implementation (self-hostable)
-│   ├── tt-provider-toggl/     # Toggl Track implementation
+│   ├── tt-provider-toggl/     # Toggl (Toggl 2.0 API) implementation
 │   ├── tt-platform/           # idle detection, sleep/lock events, autostart, single-instance, tray adapters
 │   └── tt-app/                # binary `stint`: iced UI (src/ui/*.rs), tray wiring, updater, app lifecycle
 ├── packaging/                 # icons, Info.plist, WiX source, .desktop file, rpm/deb metadata

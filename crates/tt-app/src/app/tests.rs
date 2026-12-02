@@ -1103,12 +1103,12 @@ fn toggl_connect_asks_for_the_workspace_before_saving() {
         },
     );
     let id = open_kind(&mut app, WindowKind::Welcome);
-    pick_provider(&mut app, id, "Toggl Track");
-    assert!(find(&app, id, "API token"));
+    pick_provider(&mut app, id, "Toggl");
+    assert!(find(&app, id, "API key"));
     assert!(find(
         &app,
         id,
-        "2. Under \"API Token\", reveal the token and copy it."
+        "1. In Toggl, open Profile settings and go to the API key section."
     ));
     app.update(Message::Connect(
         Owner::Welcome,
@@ -1126,17 +1126,20 @@ fn toggl_connect_asks_for_the_workspace_before_saving() {
     app.update(Message::Core(CoreEvent::Verified {
         kind: ProviderKind::new("toggl"),
         result: Ok(Identity {
-            person: "Ada".into(),
-            organizations: vec![workspace("71", "Acme"), workspace("72", "Side Projects")],
+            person: "Acme".into(),
+            organizations: vec![
+                workspace("9:71", "Studio"),
+                workspace("9:72", "Side Projects"),
+            ],
             ..Identity::default()
         }),
     }));
-    assert!(find(&app, id, "Connected as Ada"));
+    assert!(find(&app, id, "Connected as Acme"));
     click(&mut app, id, "Finish");
     assert!(rx.try_recv().is_err(), "not saved without a workspace");
     app.update(Message::Connect(
         Owner::Welcome,
-        connect::Msg::Organization(workspace("72", "Side Projects")),
+        connect::Msg::Organization(workspace("9:72", "Side Projects")),
     ));
     click(&mut app, id, "Finish");
     let Command::AddAccount {
@@ -1149,7 +1152,7 @@ fn toggl_connect_asks_for_the_workspace_before_saving() {
     };
     assert_eq!(
         credentials.get(ORGANIZATION_KEY).map(String::as_str),
-        Some("72")
+        Some("9:72")
     );
     assert_eq!(identity.organization, "Side Projects");
 }

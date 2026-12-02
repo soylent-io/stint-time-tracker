@@ -1,0 +1,8 @@
+{
+  "error": "validation",
+  "error_description": "Key: 'Pagination.PerPage' Error:Field validation for 'PerPage' failed on the 'max' tag",
+  "error_values": {
+    "PerPage": "Key: 'Pagination.PerPage' Error:Field validation for 'PerPage' failed on the 'max' tag"
+  },
+  "trace_id": "00000000000000000000000000000000"
+}
