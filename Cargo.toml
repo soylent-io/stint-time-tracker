@@ -17,6 +17,7 @@ tt-provider-jibble = { path = "crates/tt-provider-jibble" }
 tt-provider-clockify = { path = "crates/tt-provider-clockify" }
 tt-provider-solidtime = { path = "crates/tt-provider-solidtime" }
 tt-provider-toggl = { path = "crates/tt-provider-toggl" }
+tt-provider-kimai = { path = "crates/tt-provider-kimai" }
 
 async-trait = "0.1"
 auto-launch = "0.6"

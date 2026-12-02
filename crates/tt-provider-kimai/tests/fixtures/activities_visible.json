@@ -1,0 +1,30 @@
+[
+    {
+        "parentTitle": "Website",
+        "project": 1,
+        "color-safe": "#f41a00",
+        "id": 2,
+        "name": "Design",
+        "comment": null,
+        "visible": true,
+        "billable": true,
+        "metaFields": [],
+        "teams": [],
+        "number": "0003",
+        "color": null
+    },
+    {
+        "parentTitle": null,
+        "project": null,
+        "color-safe": "#00bb32",
+        "id": 1,
+        "name": "Meeting",
+        "comment": null,
+        "visible": true,
+        "billable": true,
+        "metaFields": [],
+        "teams": [],
+        "number": "0002",
+        "color": null
+    }
+]

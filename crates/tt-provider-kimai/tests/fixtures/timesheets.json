@@ -1,0 +1,62 @@
+[
+    {
+        "activity": 1,
+        "project": 1,
+        "user": 2,
+        "tags": [],
+        "id": 3,
+        "begin": "2026-11-02T16:00:00+0100",
+        "end": "2026-11-02T16:11:00+0100",
+        "duration": 660,
+        "break": 0,
+        "description": "secs",
+        "exported": false,
+        "billable": true,
+        "metaFields": []
+    },
+    {
+        "activity": 1,
+        "project": 1,
+        "user": 2,
+        "tags": [],
+        "id": 2,
+        "begin": "2026-11-02T15:00:00+0100",
+        "end": "2026-11-02T16:00:00+0100",
+        "duration": 3600,
+        "break": 0,
+        "description": null,
+        "exported": false,
+        "billable": true,
+        "metaFields": []
+    },
+    {
+        "activity": 2,
+        "project": 1,
+        "user": 2,
+        "tags": [],
+        "id": 1,
+        "begin": "2026-11-02T10:00:00+0100",
+        "end": "2026-11-02T11:30:00+0100",
+        "duration": 5400,
+        "break": 0,
+        "description": "Design review",
+        "exported": false,
+        "billable": true,
+        "metaFields": []
+    },
+    {
+        "activity": 1,
+        "project": 1,
+        "user": 2,
+        "tags": [],
+        "id": 4,
+        "begin": "2026-11-01T23:00:00+0100",
+        "end": "2026-11-02T00:30:00+0100",
+        "duration": 5400,
+        "break": 0,
+        "description": "Late call",
+        "exported": false,
+        "billable": true,
+        "metaFields": []
+    }
+]

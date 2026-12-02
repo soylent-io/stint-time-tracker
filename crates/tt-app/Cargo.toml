@@ -24,6 +24,7 @@ tt-provider-jibble.workspace = true
 tt-provider-clockify.workspace = true
 tt-provider-solidtime.workspace = true
 tt-provider-toggl.workspace = true
+tt-provider-kimai.workspace = true
 jiff.workspace = true
 dark-light.workspace = true
 futures.workspace = true

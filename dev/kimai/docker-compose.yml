@@ -1,0 +1,34 @@
+# Local Kimai for API checks and the tt-provider-kimai contract tests. See README.md.
+name: stint-kimai
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: kimai
+      MYSQL_USER: kimai
+      MYSQL_PASSWORD: kimai
+      MYSQL_ROOT_PASSWORD: kimai-root
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ukimai", "-pkimai"]
+      interval: 5s
+      retries: 30
+  kimai:
+    image: kimai/kimai2:${KIMAI_IMAGE_TAG:-stable}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${KIMAI_PORT:-8091}:8001"
+    environment:
+      APP_ENV: prod
+      # Local test instance only.
+      APP_SECRET: stint-local-kimai-not-secret
+      DATABASE_URL: mysql://kimai:kimai@db/kimai?charset=utf8mb4&serverVersion=8.4.0
+      ADMINMAIL: admin@example.test
+      ADMINPASS: stint-admin-local
+      # One regular expression (Symfony), not a list.
+      TRUSTED_HOSTS: '^(localhost|127\.0\.0\.1)$'
+volumes:
+  db:

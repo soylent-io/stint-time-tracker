@@ -174,6 +174,9 @@ pub fn providers() -> ProviderRegistry {
         .with(tt_provider_toggl::KIND, |credentials| {
             Arc::new(tt_provider_toggl::Toggl::new(&credentials))
         })
+        .with(tt_provider_kimai::KIND, |credentials| {
+            Arc::new(tt_provider_kimai::Kimai::new(&credentials))
+        })
 }
 
 /// Makes the OS login item (named by the app id) match the setting. Blocking.
