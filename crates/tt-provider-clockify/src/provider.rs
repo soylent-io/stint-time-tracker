@@ -40,9 +40,8 @@ const MAX_DESCRIPTION: usize = 3000;
 /// Items per list request. Large pages keep the request count low: the free
 /// plan allows 30 requests per hour per workspace.
 const PAGE: usize = 1000;
-/// Lists ask this much more on both sides of a range, so entries overlapping
-/// it (including a running timer) are found whether Clockify filters by
-/// start or keeps only entries wholly inside.
+/// Lists filter by start: they ask this much earlier, so entries started
+/// before a range but overlapping it (including a running timer) are found.
 const LOOKBACK: SignedDuration = SignedDuration::from_hours(24);
 
 /// Time entry times: whole seconds, UTC.
@@ -128,9 +127,9 @@ fn to_remote(e: WireEntry) -> Option<RemoteEntry> {
     })
 }
 
-/// Start, end, project, task and description as Clockify fields, plus what
-/// `remote` kept (billable, tags) so a full update does not drop it.
-fn body(entry: &TimeEntry, target: &SyncTarget, remote: Option<&RemoteRef>) -> Value {
+/// Start, end, project, task and description as Clockify fields, plus the
+/// billable flag and tags (comma-separated) to keep.
+fn body(entry: &TimeEntry, target: &SyncTarget, billable: bool, tags: Option<&str>) -> Value {
     let mut body = json!({
         "start": wire_time(entry.start),
         "projectId": target.project_id,
@@ -143,19 +142,27 @@ fn body(entry: &TimeEntry, target: &SyncTarget, remote: Option<&RemoteRef>) -> V
     if matches!(entry.kind, EntryKind::Break { .. }) {
         body["type"] = json!("BREAK");
     }
-    if let Some(r) = remote {
-        if r.get(BILLABLE).is_some() {
-            body["billable"] = json!(true);
-        }
-        if let Some(tags) = r.get(TAGS) {
-            body["tagIds"] = json!(tags.split(',').collect::<Vec<_>>());
-        }
+    if billable {
+        body["billable"] = json!(true);
+    }
+    if let Some(tags) = tags {
+        body["tagIds"] = json!(tags.split(',').collect::<Vec<_>>());
     }
     body
 }
 
+/// Clockify answers a deleted entry's id with this `400` (live, 2026-12).
+const GONE_MESSAGE: &str = "doesn't belong to Workspace";
+
 fn is_gone(e: &ProviderError) -> bool {
-    matches!(e, ProviderError::Rejected { status: 404, .. })
+    match e {
+        ProviderError::Rejected { status: 404, .. } => true,
+        ProviderError::Rejected {
+            status: 400,
+            message,
+        } => message.contains(GONE_MESSAGE),
+        _ => false,
+    }
 }
 
 pub struct Clockify {
@@ -167,6 +174,9 @@ pub struct Clockify {
     user: tokio::sync::OnceCell<User>,
     /// Workspace rules, read with the catalog and on verify.
     required: Mutex<Vec<RequiredField>>,
+    /// Billable projects from the last catalog: new entries on them are
+    /// billable, as in Clockify's apps (the API defaults to not billable).
+    billable_projects: Mutex<HashSet<String>>,
     page_size: usize,
     /// Request keys of creates already sent once (a retry checks first
     /// whether the lost attempt succeeded).
@@ -190,6 +200,7 @@ impl Clockify {
             }),
             user: tokio::sync::OnceCell::new(),
             required: Mutex::default(),
+            billable_projects: Mutex::default(),
             page_size: PAGE,
             attempted: Mutex::default(),
         }
@@ -306,6 +317,14 @@ impl Clockify {
                 .insert(target.request_key.clone())
     }
 
+    /// Whether a new entry for `target` is billable: its project is.
+    fn billable_default(&self, target: &SyncTarget) -> bool {
+        target
+            .project_id
+            .as_ref()
+            .is_some_and(|p| self.billable_projects.lock().unwrap().contains(p))
+    }
+
     /// Forgets a create that succeeded (it is not retried).
     fn done(&self, target: &SyncTarget) {
         self.attempted.lock().unwrap().remove(&target.request_key);
@@ -378,7 +397,7 @@ impl Clockify {
                 op,
                 Method::POST,
                 self.ws_url("time-entries", &[])?,
-                Some(&body(entry, target, None)),
+                Some(&body(entry, target, self.billable_default(target), None)),
             )
             .await
         {
@@ -413,7 +432,12 @@ impl Clockify {
                 op,
                 Method::PUT,
                 self.entry_url(&remote)?,
-                Some(&body(entry, target, Some(&remote))),
+                Some(&body(
+                    entry,
+                    target,
+                    remote.get(BILLABLE).is_some(),
+                    remote.get(TAGS),
+                )),
             )
             .await;
         match sent {
@@ -556,6 +580,11 @@ impl Provider for Clockify {
                 project_id: Some(t.project_id.unwrap_or_else(|| p.id.clone())),
             }));
         }
+        *self.billable_projects.lock().unwrap() = projects
+            .iter()
+            .filter(|p| p.billable)
+            .map(|p| p.id.clone())
+            .collect();
         Ok(Catalog {
             clients: clients
                 .into_iter()
@@ -641,7 +670,7 @@ impl Provider for Clockify {
         // cover recent days, so that needs a timer older than a day before
         // them, and an extra request per pull would cost more.
         Ok(self
-            .entries(range.start - LOOKBACK, range.end + LOOKBACK)
+            .entries(range.start - LOOKBACK, range.end)
             .await?
             .into_iter()
             .filter(|e| range.overlaps(e.time_interval.start, e.time_interval.end))
@@ -676,14 +705,13 @@ mod tests {
             activity_id: Some("t1".into()),
             ..SyncTarget::new(tt_core::model::AccountId::new(), SyncMode::Timer)
         };
-        let b = body(&e, &target, None);
+        let b = body(&e, &target, false, None);
         assert_eq!(
             b,
             json!({"start": "2026-11-30T08:00:00Z", "projectId": null, "taskId": null, "description": "Design"}),
             "no end while running; no task without a project"
         );
-        let remote = RemoteRef::new("x").with(BILLABLE, "true").with(TAGS, "a,b");
-        let b = body(&e, &target, Some(&remote));
+        let b = body(&e, &target, true, Some("a,b"));
         assert_eq!(b["billable"], json!(true));
         assert_eq!(b["tagIds"], json!(["a", "b"]));
     }

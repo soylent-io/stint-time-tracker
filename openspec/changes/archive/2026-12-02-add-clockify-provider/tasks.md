@@ -25,9 +25,9 @@
 
 ## L. Live check (needs API key)
 
-These need `CLOCKIFY_API_KEY` (and optionally `CLOCKIFY_WORKSPACE_ID`) in the main clone's `.env`; open until a key is available.
+Run on 2026-12-02 against a trial workspace (sample data) in the global region; results in `API_NOTES.md`.
 
-- [ ] L.1 Check region detection against a real workspace: a key answers 401 on the hosts of other regions, and a regional workspace works only on its prefix host (API_NOTES open question 1)
-- [ ] L.2 Record fixtures live from a free workspace (sanitised) to replace the doc-based ones; confirm `clientId` on project lists, hydrated `tasks`, `PUT` with `end` stopping a timer, `billable`/`tagIds` handling, max `page-size`, and the 401/400/429 bodies (open questions 2–6, including whether the list holds the running entry); adjust code and API_NOTES
-- [ ] L.3 Run `cargo test -p tt-provider-clockify --test contract -- --ignored --nocapture --test-threads=1` (read-only and round trip) against the workspace; all pass
-- [ ] L.4 Manual end-to-end check against a free Clockify workspace (start, stop, edit, delete, web-started timer); record results in the PR; keys from the main clone's `.env` via the `test-support` helper
+- [x] L.1 Check region detection against a real workspace: a key answers 401 on the hosts of other regions, and a regional workspace works only on its prefix host (API_NOTES open question 1)
+- [x] L.2 Record fixtures live from a free workspace (sanitised) to replace the doc-based ones; confirm `clientId` on project lists, hydrated `tasks`, `PUT` with `end` stopping a timer, `billable`/`tagIds` handling, max `page-size`, and the 401/400/429 bodies (open questions 2–6, including whether the list holds the running entry); adjust code and API_NOTES
+- [x] L.3 Run `cargo test -p tt-provider-clockify --test contract -- --ignored --nocapture --test-threads=1` (read-only and round trip) against the workspace; all pass
+- [x] L.4 End-to-end check against a live workspace (start, stop, edit, delete, web-started timer) through the core worker (`tests/engine.rs` `live_end_to_end`, `#[ignore]`d); keys from the main clone's `.env` via the `test-support` helper. Entering the key in the app's dialog was not part of it (the session does not handle the key's value); the dialog flow is covered by the app test

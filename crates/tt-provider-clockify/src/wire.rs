@@ -1,5 +1,5 @@
 //! Clockify API bodies (fields Stint reads), from docs.clockify.me (`OpenAPI`
-//! 3.0.1); not yet confirmed against a live workspace.
+//! 3.0.1), checked against a live workspace.
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -52,6 +52,8 @@ pub struct WireProject {
     pub client_id: Option<String>,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default)]
+    pub billable: bool,
     /// `None` when the answer carries no task list.
     pub tasks: Option<Vec<WireTask>>,
 }

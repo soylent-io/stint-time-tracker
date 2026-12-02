@@ -1,47 +1,269 @@
 [
   {
-    "archived": false,
-    "billable": true,
-    "clientId": "44a687e29ae1f428e7ebe305",
-    "clientName": "Globex",
-    "color": "#8BC34A",
-    "duration": "PT0S",
     "id": "5b641568b07987035750505e",
-    "memberships": [],
     "name": "Website",
-    "note": "",
-    "public": true,
-    "template": false,
-    "workspaceId": "64a687e29ae1f428e7ebe303"
-  },
-  {
+    "hourlyRate": {
+      "amount": 0,
+      "currency": "USD"
+    },
+    "clientId": "44a687e29ae1f428e7ebe305",
+    "client": null,
+    "workspaceId": "64a687e29ae1f428e7ebe303",
+    "billable": true,
+    "memberships": [],
+    "color": "#8BC34A",
+    "estimate": {
+      "estimate": "PT0S",
+      "type": "AUTO"
+    },
     "archived": false,
-    "billable": false,
-    "clientId": "",
-    "clientName": "",
-    "color": "#03A9F4",
-    "duration": "PT0S",
-    "id": "5b641568b07987035750505f",
-    "memberships": [],
-    "name": "Internal",
     "note": "",
-    "public": true,
+    "duration": "PT0S",
+    "costRate": null,
+    "timeEstimate": {
+      "estimate": "PT0S",
+      "type": "AUTO",
+      "resetOption": null,
+      "active": false,
+      "includeNonBillable": true
+    },
+    "budgetEstimate": null,
+    "customFields": [],
+    "currency": {
+      "id": "6b102fc004a380b746f12884",
+      "code": "USD"
+    },
+    "expenses": [
+      {
+        "id": "6b102fc1dacf73a98d06eb96",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-11-26T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e82b",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 8033.0,
+        "locked": false
+      },
+      {
+        "id": "6b102fc1dacf73a98d06eb97",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-10-30T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e825",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 5525.0,
+        "locked": false
+      },
+      {
+        "id": "6b102fc1dacf73a98d06eb98",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-11-23T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e82d",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 10000.0,
+        "locked": false
+      }
+    ],
+    "favorite": false,
     "template": false,
-    "workspaceId": "64a687e29ae1f428e7ebe303"
+    "public": true,
+    "clientName": "Globex"
   },
   {
-    "archived": true,
+    "id": "5b641568b07987035750505f",
+    "name": "Internal",
+    "hourlyRate": {
+      "amount": 0,
+      "currency": "USD"
+    },
+    "clientId": "",
+    "client": null,
+    "workspaceId": "64a687e29ae1f428e7ebe303",
     "billable": false,
-    "clientId": "44a687e29ae1f428e7ebe306",
-    "clientName": "Initech",
-    "color": "#9E9E9E",
-    "duration": "PT0S",
-    "id": "5b641568b079870357505060",
     "memberships": [],
-    "name": "Old Site",
+    "color": "#03A9F4",
+    "estimate": {
+      "estimate": "PT0S",
+      "type": "AUTO"
+    },
+    "archived": false,
     "note": "",
-    "public": false,
+    "duration": "PT0S",
+    "costRate": null,
+    "timeEstimate": {
+      "estimate": "PT0S",
+      "type": "AUTO",
+      "resetOption": null,
+      "active": false,
+      "includeNonBillable": true
+    },
+    "budgetEstimate": null,
+    "customFields": [],
+    "currency": {
+      "id": "6b102fc004a380b746f12884",
+      "code": "USD"
+    },
+    "expenses": [
+      {
+        "id": "6b102fc1dacf73a98d06eb96",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-11-26T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e82b",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 8033.0,
+        "locked": false
+      },
+      {
+        "id": "6b102fc1dacf73a98d06eb97",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-10-30T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e825",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 5525.0,
+        "locked": false
+      },
+      {
+        "id": "6b102fc1dacf73a98d06eb98",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-11-23T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e82d",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 10000.0,
+        "locked": false
+      }
+    ],
+    "favorite": false,
     "template": false,
-    "workspaceId": "64a687e29ae1f428e7ebe303"
+    "public": true,
+    "clientName": ""
+  },
+  {
+    "id": "5b641568b079870357505060",
+    "name": "Old Site",
+    "hourlyRate": {
+      "amount": 0,
+      "currency": "USD"
+    },
+    "clientId": "44a687e29ae1f428e7ebe306",
+    "client": null,
+    "workspaceId": "64a687e29ae1f428e7ebe303",
+    "billable": false,
+    "memberships": [],
+    "color": "#9E9E9E",
+    "estimate": {
+      "estimate": "PT0S",
+      "type": "AUTO"
+    },
+    "archived": true,
+    "note": "",
+    "duration": "PT0S",
+    "costRate": null,
+    "timeEstimate": {
+      "estimate": "PT0S",
+      "type": "AUTO",
+      "resetOption": null,
+      "active": false,
+      "includeNonBillable": true
+    },
+    "budgetEstimate": null,
+    "customFields": [],
+    "currency": {
+      "id": "6b102fc004a380b746f12884",
+      "code": "USD"
+    },
+    "expenses": [
+      {
+        "id": "6b102fc1dacf73a98d06eb96",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-11-26T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e82b",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 8033.0,
+        "locked": false
+      },
+      {
+        "id": "6b102fc1dacf73a98d06eb97",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-10-30T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e825",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 5525.0,
+        "locked": false
+      },
+      {
+        "id": "6b102fc1dacf73a98d06eb98",
+        "workspaceId": "64a687e29ae1f428e7ebe303",
+        "userId": "6b102fc1dacf73a98d06e833",
+        "date": "2026-11-23T00:00:00Z",
+        "projectId": "6b102fc1dacf73a98d06e8fe",
+        "taskId": null,
+        "categoryId": "6b102fc1dacf73a98d06e82d",
+        "notes": null,
+        "quantity": 1.0,
+        "billable": false,
+        "fileId": null,
+        "fileUrl": null,
+        "total": 10000.0,
+        "locked": false
+      }
+    ],
+    "favorite": false,
+    "template": false,
+    "public": false,
+    "clientName": "Initech"
   }
 ]

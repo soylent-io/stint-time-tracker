@@ -1,4 +1,4 @@
 {
-  "message": "Full authentication is required to access this resource",
-  "code": 1000
+  "message": "Api key does not exist",
+  "code": 4003
 }

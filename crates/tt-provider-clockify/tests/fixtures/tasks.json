@@ -1,13 +1,18 @@
 [
   {
-    "assigneeIds": [],
-    "billable": true,
-    "duration": "PT0S",
-    "estimate": "PT0S",
     "id": "57a687e29ae1f428e7ebe107",
     "name": "Design",
     "projectId": "5b641568b07987035750505e",
+    "assigneeIds": [],
+    "assigneeId": null,
+    "userGroupIds": [],
+    "estimate": "PT0S",
     "status": "ACTIVE",
-    "userGroupIds": []
+    "budgetEstimate": 0,
+    "duration": "PT0S",
+    "billable": true,
+    "hourlyRate": null,
+    "costRate": null,
+    "favorite": false
   }
 ]
