@@ -1344,6 +1344,13 @@ fn window_settings(kind: WindowKind) -> window::Settings {
         size,
         min_size: Some(min),
         exit_on_close_request: false,
+        // Wayland app_id / X11 WM_CLASS: links the window to `<APP_ID>.desktop`
+        // (icon and name in the dock and window switcher).
+        #[cfg(target_os = "linux")]
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: tt_core::dirs::APP_ID.to_owned(),
+            ..Default::default()
+        },
         ..window::Settings::default()
     }
 }
