@@ -6,10 +6,10 @@ punches or as hour entries. Setup and the general account rules are in
 
 ## Requirements
 
-Jibble's API may require the **Ultimate** plan (or Enterprise): third-party reviews say
-so, Jibble's documentation does not confirm it. Organizations on the Free or Premium
-plan may not be able to connect; Jibble then rejects the credentials ("Jibble rejected
-the client ID or secret").
+Jibble's API needs a paid plan: on the **Free** plan, creating API credentials is
+disabled, and existing credentials are rejected ("Jibble rejected the client ID or
+secret"; checked 2026-12-02). Third-party reviews say the API needs **Ultimate** (or
+Enterprise); whether Premium is enough is not confirmed.
 
 ## Create API credentials
 
