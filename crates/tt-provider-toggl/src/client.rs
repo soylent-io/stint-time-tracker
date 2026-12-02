@@ -1,5 +1,5 @@
-//! HTTP client: Basic auth with the API token, the request budget per quota,
-//! quota headers, and error mapping to [`ProviderError`].
+//! HTTP client: Bearer auth with the API key, the request budget, quota
+//! headers, and error mapping to [`ProviderError`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -13,11 +13,11 @@ use serde_json::Value;
 use tt_core::clock::SharedClock;
 use tt_core::provider::{ProviderError, Result};
 
-use crate::budget::Budget;
 pub use crate::budget::Priority;
+use crate::budget::{Budget, WINDOW};
 
-/// Toggl Track API v9.
-pub const API_BASE: &str = "https://api.track.toggl.com/api/v9/";
+/// Toggl 2.0 API.
+pub const API_BASE: &str = "https://focus.toggl.com/api/";
 /// Request timeout; a timeout counts as a network failure.
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Wait after a 429 without `Retry-After` (Toggl: back off for a few minutes).
@@ -26,24 +26,6 @@ const RATE_LIMITED_WAIT: SignedDuration = SignedDuration::from_mins(2);
 const FRESH: SignedDuration = SignedDuration::from_mins(1);
 const QUOTA_REMAINING: &str = "x-toggl-quota-remaining";
 const QUOTA_RESETS_IN: &str = "x-toggl-quota-resets-in";
-
-/// Toggl counts requests for user data (`/me…`) and for a workspace
-/// separately.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Quota {
-    User = 0,
-    Workspace = 1,
-}
-
-impl Quota {
-    pub fn of(path: &str) -> Self {
-        if path == "me" || path.starts_with("me/") {
-            Self::User
-        } else {
-            Self::Workspace
-        }
-    }
-}
 
 /// No HTTP response: DNS, connect, TLS, timeout.
 fn network(e: &reqwest::Error) -> ProviderError {
@@ -68,14 +50,15 @@ pub fn delayed(status: u16, wait: SignedDuration) -> ProviderError {
     }
 }
 
-/// Toggl's error text: a JSON string or plain text, shortened.
+/// Toggl's error text (`error_description`, else `message` or `error`, else
+/// the body), shortened.
 fn error_text(status: StatusCode, body: &str) -> String {
-    let text = serde_json::from_str::<String>(body)
+    let text = serde_json::from_str::<Value>(body)
         .ok()
-        .or_else(|| {
-            serde_json::from_str::<Value>(body)
-                .ok()
-                .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned))
+        .and_then(|v| {
+            ["error_description", "message", "error"]
+                .into_iter()
+                .find_map(|k| v.get(k).and_then(Value::as_str).map(str::to_owned))
         })
         .unwrap_or_else(|| body.to_owned());
     let text = text.trim();
@@ -90,13 +73,10 @@ fn header<T: std::str::FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
 }
 
 /// Maps an error response for operation `op` (e.g. "listing projects").
-fn failure(op: &str, quota: Quota, status: StatusCode, body: &str) -> ProviderError {
+fn failure(op: &str, status: StatusCode, body: &str) -> ProviderError {
     let code = status.as_u16();
     match code {
-        // Toggl answers a wrong token with 403; for user data that is the only cause.
-        401 | 403 if code == 401 || quota == Quota::User => {
-            ProviderError::Auth("Toggl rejected the API token".into())
-        }
+        401 => ProviderError::Auth("Toggl rejected the API key (wrong, revoked or expired)".into()),
         403 => ProviderError::Rejected {
             status: code,
             message: format!("Toggl does not permit {op} in this workspace"),
@@ -117,7 +97,7 @@ fn quota_wait(status: StatusCode, headers: &HeaderMap, body: &str) -> Option<Sig
             let remaining = header::<u32>(headers, QUOTA_REMAINING);
             let quota = remaining == Some(0)
                 || (remaining.is_none() && body.to_ascii_lowercase().contains("quota"));
-            quota.then(|| resets_in.unwrap_or(crate::budget::WINDOW))
+            quota.then(|| resets_in.unwrap_or(WINDOW))
         }
         429 => Some(
             header::<i64>(headers, reqwest::header::RETRY_AFTER.as_str())
@@ -129,19 +109,20 @@ fn quota_wait(status: StatusCode, headers: &HeaderMap, body: &str) -> Option<Sig
     }
 }
 
+/// Parses an answer; an empty body (204) reads as `null`.
 fn parse<T: DeserializeOwned>(status: StatusCode, text: &str) -> Result<T> {
+    let text = if text.trim().is_empty() { "null" } else { text };
     serde_json::from_str(text).map_err(|e| ProviderError::Service {
         status: status.as_u16(),
         message: format!("unexpected response from Toggl: {e}"),
     })
 }
 
-/// What one token has spent, shared by every client for it (setup checks
+/// What one key has spent, shared by every client for it (setup checks
 /// and the account's provider draw from the same Toggl quota).
 #[derive(Default)]
 struct Usage {
-    /// Indexed by [`Quota`].
-    budgets: [Budget; 2],
+    budget: Budget,
     last_success: Option<Timestamp>,
 }
 
@@ -190,14 +171,10 @@ impl Client {
         }
     }
 
-    pub fn now(&self) -> Timestamp {
-        self.clock.now()
-    }
-
-    /// Requests left in `quota`'s budget now.
-    pub fn remaining(&self, quota: Quota) -> u32 {
+    /// Requests left in the budget now.
+    pub fn remaining(&self) -> u32 {
         let now = self.clock.now();
-        self.usage.lock().unwrap().budgets[quota as usize].remaining(now)
+        self.usage.lock().unwrap().budget.remaining(now)
     }
 
     /// Whether a request succeeded within the last minute.
@@ -211,7 +188,7 @@ impl Client {
     }
 
     /// Sends a request for operation `op` to `path` (relative, e.g.
-    /// `me/workspaces`) if the budget allows; non-2xx responses are errors.
+    /// `workspaces`) if the budget allows; non-2xx responses are errors.
     pub async fn send(
         &self,
         op: &str,
@@ -221,47 +198,11 @@ impl Client {
         query: &[(&str, &str)],
         body: Option<&Value>,
     ) -> Result<(StatusCode, String)> {
-        let result = self.send_raw(op, priority, method, path, query, body).await;
-        // A refused workspace route may be a reset token: then the account
-        // needs new credentials, not each entry a manual retry. A check that
-        // gets no answer keeps the request queued.
-        if let Err(ProviderError::Rejected { status: 403, .. }) = &result
-            && Quota::of(path) == Quota::Workspace
-        {
-            let check = self
-                .send_raw(
-                    "checking the API token",
-                    Priority::Push,
-                    Method::GET,
-                    "me",
-                    &[],
-                    None,
-                )
-                .await;
-            if let Err(
-                e @ (ProviderError::Auth(_)
-                | ProviderError::Network(_)
-                | ProviderError::Service { .. }),
-            ) = check
-            {
-                return Err(e);
-            }
-        }
-        result
-    }
-
-    async fn send_raw(
-        &self,
-        op: &str,
-        priority: Priority,
-        method: Method,
-        path: &str,
-        query: &[(&str, &str)],
-        body: Option<&Value>,
-    ) -> Result<(StatusCode, String)> {
-        let quota = Quota::of(path);
         let now = self.clock.now();
-        self.usage.lock().unwrap().budgets[quota as usize]
+        self.usage
+            .lock()
+            .unwrap()
+            .budget
             .take(now, priority)
             .map_err(|until| delayed(429, until - now))?;
         let mut url = self
@@ -271,10 +212,7 @@ impl Client {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
-        let mut req = self
-            .http
-            .request(method, url)
-            .basic_auth(&self.token, Some("api_token"));
+        let mut req = self.http.request(method, url).bearer_auth(&self.token);
         if let Some(b) = body {
             req = req.json(b);
         }
@@ -285,7 +223,7 @@ impl Client {
                 // would otherwise use up the quota); other failures may
                 // have reached it.
                 if e.is_connect() {
-                    self.usage.lock().unwrap().budgets[quota as usize].refund();
+                    self.usage.lock().unwrap().budget.refund();
                 }
                 return Err(network(&e));
             }
@@ -296,19 +234,19 @@ impl Client {
 
         let now = self.clock.now();
         let mut usage = self.usage.lock().unwrap();
-        if status.is_success() {
-            usage.last_success = Some(now);
-        }
-        let budget = &mut usage.budgets[quota as usize];
         if let (Some(remaining), Some(resets_in)) = (
             header::<u32>(&headers, QUOTA_REMAINING),
             header::<i64>(&headers, QUOTA_RESETS_IN),
         ) {
-            budget.observe(now, remaining, SignedDuration::from_secs(resets_in));
+            usage
+                .budget
+                .observe(now, remaining, SignedDuration::from_secs(resets_in));
         }
         if status.is_success() {
+            usage.last_success = Some(now);
             return Ok((status, text));
         }
+        let budget = &mut usage.budget;
         if let Some(wait) = quota_wait(status, &headers, &text) {
             budget.block(now, wait);
             tracing::warn!(
@@ -318,7 +256,7 @@ impl Client {
             );
             return Err(delayed(status.as_u16(), wait));
         }
-        Err(failure(op, quota, status, &text))
+        Err(failure(op, status, &text))
     }
 
     /// Sends and parses the JSON answer.
@@ -358,14 +296,6 @@ mod tests {
             h.insert(*k, HeaderValue::from_static(v));
         }
         h
-    }
-
-    #[test]
-    fn me_paths_use_the_user_quota() {
-        assert_eq!(Quota::of("me"), Quota::User);
-        assert_eq!(Quota::of("me/time_entries/current"), Quota::User);
-        assert_eq!(Quota::of("workspaces/1/clients"), Quota::Workspace);
-        assert_eq!(Quota::of("metrics"), Quota::Workspace);
     }
 
     #[test]
@@ -417,47 +347,39 @@ mod tests {
 
     #[test]
     fn errors_name_the_operation() {
-        let f = |status: u16, quota, body: &str| {
+        let f = |status: u16, body: &str| {
             failure(
                 "listing projects",
-                quota,
                 StatusCode::from_u16(status).unwrap(),
                 body,
             )
         };
-        assert!(matches!(f(403, Quota::User, ""), ProviderError::Auth(_)));
+        // Recorded live: a wrong key.
         assert!(matches!(
-            f(401, Quota::Workspace, ""),
+            f(401, include_str!("../tests/fixtures/unauthorized.json")),
             ProviderError::Auth(_)
         ));
         assert_eq!(
-            f(403, Quota::Workspace, "").message(),
+            f(403, "").message(),
             "Toggl does not permit listing projects in this workspace"
         );
         assert_eq!(
-            f(402, Quota::Workspace, "").message(),
+            f(402, "").message(),
             "listing projects: needs a paid Toggl plan"
         );
+        // Recorded live: per_page above Toggl's maximum.
         assert_eq!(
-            f(400, Quota::Workspace, "\"Invalid project_id\"").message(),
-            "listing projects: Invalid project_id"
+            f(400, include_str!("../tests/fixtures/validation.json")).message(),
+            "listing projects: Key: 'Pagination.PerPage' Error:Field validation for 'PerPage' failed on the 'max' tag"
         );
+        assert_eq!(f(404, "").message(), "listing projects: Not Found");
         assert_eq!(
-            f(404, Quota::Workspace, "").message(),
-            "listing projects: Not Found"
-        );
-        assert_eq!(
-            f(500, Quota::Workspace, "<html>oops</html>").message(),
+            f(500, "<html>oops</html>").message(),
             "listing projects: Internal Server Error"
         );
         assert_eq!(
-            f(
-                409,
-                Quota::Workspace,
-                r#"{"message":"Time entry already stopped"}"#
-            )
-            .message(),
-            "listing projects: Time entry already stopped"
+            f(409, r#"{"error":"time_entry_locked"}"#).message(),
+            "listing projects: time_entry_locked"
         );
     }
 }

@@ -1,1 +1,0 @@
-"You have hit your hourly limit for API calls. Your quota will reset in 754 seconds."

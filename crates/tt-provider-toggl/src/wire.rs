@@ -1,28 +1,48 @@
-//! Toggl Track API v9 bodies (fields Stint reads), from Toggl's API docs.
+//! Toggl 2.0 API bodies (fields Stint reads), from Toggl's Swagger file and
+//! live answers.
 
 use jiff::Timestamp;
 use serde::Deserialize;
 
-/// `GET /me`.
+/// `GET /organizations`.
 #[derive(Debug, Deserialize)]
-pub struct Me {
-    pub fullname: String,
-    pub default_workspace_id: Option<u64>,
+pub struct Organization {
+    pub id: u64,
+    pub name: String,
 }
 
-/// `GET /me/workspaces`.
-#[derive(Debug, Clone, Deserialize)]
+/// `GET /workspaces`.
+#[derive(Debug, Deserialize)]
 pub struct Workspace {
     pub id: u64,
     pub name: String,
+    pub organization_id: u64,
 }
 
+/// `GET /users/me/settings`.
 #[derive(Debug, Deserialize)]
-pub struct WireClient {
-    pub id: u64,
-    pub name: String,
-    #[serde(default)]
-    pub archived: bool,
+pub struct Settings {
+    pub current_workspace_id: Option<u64>,
+}
+
+/// A page of a list (`page`, `per_page`, `data`, sometimes `total`).
+#[derive(Debug, Deserialize)]
+#[serde(bound = "T: Deserialize<'de>")]
+pub struct Page<T> {
+    #[serde(default, deserialize_with = "null_is_empty")]
+    pub data: Vec<T>,
+    /// Page size Toggl used (`per_page`).
+    #[serde(rename = "per_page")]
+    pub size: Option<usize>,
+    pub total: Option<usize>,
+}
+
+fn null_is_empty<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
 }
 
 fn yes() -> bool {
@@ -30,86 +50,84 @@ fn yes() -> bool {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct WireProject {
+pub struct WireClient {
     pub id: u64,
     pub name: String,
-    pub client_id: Option<u64>,
-    /// `false` when archived.
     #[serde(default = "yes")]
     pub active: bool,
 }
 
-/// A page of `GET /workspaces/{ws}/tasks`.
 #[derive(Debug, Deserialize)]
-pub struct TaskPage {
+pub struct WireProject {
+    pub id: u64,
+    pub name: String,
+    /// Absent without a client.
+    pub client_id: Option<u64>,
+    /// `false` when archived or completed.
+    #[serde(default = "yes")]
+    pub active: bool,
     #[serde(default)]
-    pub data: Option<Vec<WireTask>>,
-    #[serde(default)]
-    pub total_count: usize,
+    pub is_template: bool,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct WireTask {
     pub id: u64,
     pub name: String,
-    pub project_id: u64,
-    /// `false` when done.
-    #[serde(default = "yes")]
-    pub active: bool,
+    pub project_id: Option<u64>,
+    pub archived_at: Option<String>,
+    pub deleted_at: Option<String>,
+    #[serde(default)]
+    pub is_template: bool,
+    pub status: Option<TaskStatus>,
 }
 
-/// A time entry. Times are UTC; a running entry has no `stop` and a negative
-/// `duration`.
-#[derive(Debug, Clone, Deserialize)]
+impl WireTask {
+    /// Archived, or its status is a done one.
+    pub fn is_closed(&self) -> bool {
+        self.archived_at.is_some() || self.status.as_ref().is_some_and(|s| s.kind == "done")
+    }
+}
+
+/// A task's workflow status; `type` is `todo`, `in_progress`, `blocked` or `done`.
+#[derive(Debug, Deserialize)]
+pub struct TaskStatus {
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+/// A time entry: `start` plus `duration` in seconds; a running entry has no
+/// `duration`, a planned-only one no `start`. Times carry the profile's
+/// offset.
+#[derive(Debug, Deserialize)]
 pub struct WireEntry {
     pub id: u64,
-    pub workspace_id: u64,
     pub project_id: Option<u64>,
     pub task_id: Option<u64>,
-    pub start: Timestamp,
-    pub stop: Option<Timestamp>,
-    /// Seconds; negative while running.
-    pub duration: i64,
+    pub start: Option<Timestamp>,
+    pub duration: Option<i64>,
     pub description: Option<String>,
-    pub server_deleted_at: Option<String>,
+    pub deleted_at: Option<String>,
+    #[serde(default)]
+    pub draft: bool,
+    /// `activity` or `break`.
+    #[serde(rename = "type", default)]
+    pub kind: String,
 }
 
 impl WireEntry {
-    /// End time; `None` while running. An entry with a duration but no stop
-    /// (`duronly`) ends after its duration.
+    /// End time; `None` while running (or planned only).
     pub fn end(&self) -> Option<Timestamp> {
-        if self.duration < 0 {
-            return None;
-        }
-        self.stop.or_else(|| {
-            self.start
-                .checked_add(jiff::SignedDuration::from_secs(self.duration))
-                .ok()
-        })
+        let start = self.start?;
+        let secs = self.duration.filter(|d| *d >= 0)?;
+        start
+            .checked_add(jiff::SignedDuration::from_secs(secs))
+            .ok()
     }
-}
 
-/// `GET /me/time_entries/current`: the entry, `null` when none runs. Some
-/// examples in Toggl's docs wrap it in `{"data": …}`; both are accepted, and
-/// an entry that does not parse is an error (not "nothing running").
-#[derive(Debug)]
-pub struct Current(Option<WireEntry>);
-
-impl<'de> Deserialize<'de> for Current {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let mut value = serde_json::Value::deserialize(d)?;
-        if let Some(data) = value.get_mut("data") {
-            value = data.take();
-        }
-        serde_json::from_value(value)
-            .map(Self)
-            .map_err(serde::de::Error::custom)
-    }
-}
-
-impl Current {
-    pub fn entry(self) -> Option<WireEntry> {
-        self.0
+    /// Work Stint shows: not a break or draft.
+    pub fn is_work(&self) -> bool {
+        !self.draft && self.kind != "break"
     }
 }
 
@@ -117,30 +135,27 @@ impl Current {
 mod tests {
     use super::*;
 
-    const ENTRY: &str = r#"{"id":7,"workspace_id":1,"project_id":null,"task_id":null,"start":"2026-12-01T08:00:00+00:00","stop":null,"duration":-1,"description":"x","server_deleted_at":null}"#;
+    const ENTRY: &str = include_str!("../tests/fixtures/entry_running.json");
 
     #[test]
-    fn current_accepts_null_plain_and_wrapped() {
-        let parse = |s: &str| serde_json::from_str::<Current>(s).unwrap().entry();
-        assert!(parse("null").is_none());
-        assert_eq!(parse(ENTRY).unwrap().id, 7);
-        assert_eq!(parse(&format!(r#"{{"data":{ENTRY}}}"#)).unwrap().id, 7);
-        assert!(parse(r#"{"data":null}"#).is_none());
-        // An entry Stint cannot read is an error, not "nothing running".
-        assert!(serde_json::from_str::<Current>(r#"{"id":1,"wid":7}"#).is_err());
+    fn running_entry_has_no_end() {
+        let mut e: WireEntry = serde_json::from_str(ENTRY).unwrap();
+        assert_eq!(e.start, Some("2026-12-01T08:00:00Z".parse().unwrap()));
+        assert_eq!(e.end(), None);
+        assert!(e.is_work());
+        e.duration = Some(90);
+        assert_eq!(e.end(), Some("2026-12-01T08:01:30Z".parse().unwrap()));
+        e.start = None;
+        assert_eq!(e.end(), None, "planned only");
+        e.kind = "break".into();
+        assert!(!e.is_work());
     }
 
     #[test]
-    fn end_follows_stop_or_duration() {
-        let mut e: WireEntry = serde_json::from_str(ENTRY).unwrap();
-        assert_eq!(e.end(), None);
-        e.duration = 90;
-        assert_eq!(
-            e.end(),
-            Some("2026-12-01T08:01:30Z".parse().unwrap()),
-            "duration without stop"
-        );
-        e.stop = Some("2026-12-01T09:00:00Z".parse().unwrap());
-        assert_eq!(e.end(), e.stop);
+    fn page_reads_null_data_as_empty() {
+        let p: Page<WireClient> =
+            serde_json::from_str(r#"{"page":1,"per_page":100,"data":null}"#).unwrap();
+        assert!(p.data.is_empty());
+        assert_eq!(p.total, None);
     }
 }

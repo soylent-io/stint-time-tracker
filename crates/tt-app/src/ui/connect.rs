@@ -515,7 +515,7 @@ mod tests {
             p
         };
         let choices = provider_choices(&[
-            named("toggl", "Toggl Track"),
+            named("toggl", "Toggl"),
             named("jibble", "Jibble"),
             named("solidtime", "solidtime"),
             named("clockify", "Clockify"),
@@ -524,7 +524,7 @@ mod tests {
         let labels: Vec<_> = choices.iter().map(ToString::to_string).collect();
         assert_eq!(
             labels,
-            ["Clockify", "Jibble", "Kimai", "solidtime", "Toggl Track"]
+            ["Clockify", "Jibble", "Kimai", "solidtime", "Toggl"]
         );
         assert_eq!(choices[0].kind, ProviderKind::new("clockify"));
     }

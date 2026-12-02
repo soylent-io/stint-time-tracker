@@ -1,0 +1,5 @@
+{
+  "error": "invalid_session",
+  "error_description": "the provided API key is invalid",
+  "trace_id": "00000000000000000000000000000000"
+}
