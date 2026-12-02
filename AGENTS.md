@@ -23,7 +23,7 @@ Native Rust desktop time tracker (iced UI, SQLite, Jibble/Clockify providers). P
 
 - Changes whose dependencies are all ✅ may run at the same time, each in its own session and git worktree, following the lanes in the execution plan; at most 3 at once.
 - Each change branches from local `main` after its dependencies are merged there.
-- A finished change (step 6 done) is merged into local `main`, resolving conflicts in shared files such as the execution plan and README by keeping both sides' content.
+- A finished change (step 6 done) is merged into local `main` by rebase and fast-forward: rebase the branch onto `main` (resolving conflicts in shared files such as the execution plan and README by keeping both sides' content), re-run the checks, then `git merge --ff-only`; no merge commits.
 - Never push or force-push without the maintainer's explicit approval for that push.
 - A commit made with an AI tool ends with an `Assisted-by:` trailer naming it, e.g.
   `Assisted-by: Claude Opus 5.5`. `Co-Authored-By` is only for a human co-author.
