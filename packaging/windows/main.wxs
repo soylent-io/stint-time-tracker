@@ -18,8 +18,9 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="UserProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="Stint">
-          <!-- Per-user components need a registry key path (ICE38). -->
-          <Component Id="App">
+          <!-- Per-user components need a registry key path (ICE38); a component with a file
+               and a registry key path needs a fixed Guid (WIX0230). Never change it. -->
+          <Component Id="App" Guid="{646A9B05-90EE-4F0A-A410-243652CF192B}">
             <File Id="StintExe" Source="$(var.Binary)" Name="$(var.ShortName).exe" />
             <RegistryValue Root="HKCU" Key="Software\soylent\Stint" Name="App" Type="integer" Value="1" KeyPath="yes" />
             <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
