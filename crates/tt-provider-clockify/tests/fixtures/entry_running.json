@@ -1,19 +1,22 @@
 {
-  "billable": false,
-  "customFieldValues": [],
-  "description": "Design review",
   "id": "6a0ab5acb07987125438c001",
-  "isLocked": false,
-  "kioskId": null,
-  "projectId": "5b641568b07987035750505e",
+  "description": "Design review",
   "tagIds": null,
-  "taskId": "57a687e29ae1f428e7ebe107",
-  "timeInterval": {
-    "duration": null,
-    "end": null,
-    "start": "2026-11-30T08:00:00Z"
-  },
-  "type": "REGULAR",
   "userId": "5a0ab5acb07987125438b60f",
-  "workspaceId": "64a687e29ae1f428e7ebe303"
+  "billable": false,
+  "taskId": "57a687e29ae1f428e7ebe107",
+  "projectId": "5b641568b07987035750505e",
+  "timeInterval": {
+    "start": "2026-11-30T08:00:00Z",
+    "end": null,
+    "duration": null,
+    "zonedStart": "2026-11-30T08:00:00",
+    "zonedEnd": null,
+    "timeZone": "UTC"
+  },
+  "workspaceId": "64a687e29ae1f428e7ebe303",
+  "isLocked": false,
+  "customFieldValues": [],
+  "type": "REGULAR",
+  "kioskId": null
 }

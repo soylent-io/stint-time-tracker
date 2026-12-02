@@ -5,8 +5,6 @@ Clockify time entry with project, task and description: starting a timer in Stin
 it in Clockify, stopping it sets the end. Setup and the general account rules are in
 [`docs/accounts.md`](../accounts.md).
 
-> Built from Clockify's API documentation; not yet checked against a live workspace.
-
 ## Requirements
 
 Any Clockify plan works. The **free plan** is limited to 5 users and **30 API requests
@@ -20,8 +18,8 @@ requests". Paid plans allow 20 requests per second.
    **API**, choose **Generate** (or **Manage API keys → Generate new**). Copy the key.
    A workspace on its own subdomain (`yourname.clockify.me`) has its own key: generate it
    in that workspace's profile settings.
-2. In Stint, choose **Connect Clockify** (welcome dialog or **Settings → Accounts → Add
-   account**), paste the key and press **Verify**. A rejected key shows "Invalid Clockify
+2. In Stint, pick **Clockify** in the **Provider** drop-down (welcome dialog or
+   **Settings → Accounts → Add account**), paste the key and press **Verify**. A rejected key shows "Invalid Clockify
    API key".
 3. **Region.** Nothing to enter: Stint tries Clockify's global server first, then the
    regional ones (EU (Germany), USA, UK, Australia), and uses the one that accepts the
@@ -50,7 +48,7 @@ regenerated), the account shows **Needs attention**; enter a new key there.
 - Stopping in Stint ends that entry only; a different timer running in Clockify is not
   stopped.
 - Billable flag and tags set in Clockify are kept when Stint changes an entry; Stint does
-  not edit them. New entries get Clockify's defaults (e.g. a billable project's).
+  not edit them. New entries on a billable project are billable, as in Clockify's apps.
 - Workspace rules (required project, task or description) apply: Stint does not start or
   save an entry without them, and when Clockify still refuses an entry, the entry shows
   Clockify's message.

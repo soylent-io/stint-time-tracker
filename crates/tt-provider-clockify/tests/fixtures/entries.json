@@ -1,99 +1,114 @@
 [
   {
-    "billable": false,
-    "customFieldValues": [],
-    "description": "Web app timer",
     "id": "6a0ab5acb07987125438c003",
-    "isLocked": false,
-    "kioskId": null,
-    "projectId": "5b641568b07987035750505e",
+    "description": "Web app timer",
     "tagIds": null,
-    "taskId": null,
-    "timeInterval": {
-      "duration": null,
-      "end": null,
-      "start": "2026-11-30T12:00:00Z"
-    },
-    "type": "REGULAR",
     "userId": "5a0ab5acb07987125438b60f",
-    "workspaceId": "64a687e29ae1f428e7ebe303"
-  },
-  {
     "billable": false,
-    "customFieldValues": [],
-    "description": "",
-    "id": "6a0ab5acb07987125438c002",
-    "isLocked": false,
-    "kioskId": null,
-    "projectId": null,
-    "tagIds": null,
     "taskId": null,
+    "projectId": "5b641568b07987035750505e",
     "timeInterval": {
-      "duration": "PT1H30M",
-      "end": "2026-11-30T10:15:00Z",
-      "start": "2026-11-30T10:00:00Z"
+      "start": "2026-11-30T12:00:00Z",
+      "end": null,
+      "duration": null,
+      "zonedStart": "2026-11-30T12:00:00",
+      "zonedEnd": null,
+      "timeZone": "UTC"
     },
-    "type": "BREAK",
-    "userId": "5a0ab5acb07987125438b60f",
-    "workspaceId": "64a687e29ae1f428e7ebe303"
+    "workspaceId": "64a687e29ae1f428e7ebe303",
+    "isLocked": false,
+    "customFieldValues": [],
+    "type": "REGULAR",
+    "kioskId": null
   },
   {
-    "billable": true,
-    "customFieldValues": [],
-    "description": "Design review",
-    "id": "6a0ab5acb07987125438c001",
+    "id": "6a0ab5acb07987125438c002",
+    "description": "",
+    "tagIds": null,
+    "userId": "5a0ab5acb07987125438b60f",
+    "billable": false,
+    "taskId": null,
+    "projectId": null,
+    "timeInterval": {
+      "start": "2026-11-30T10:00:00Z",
+      "end": "2026-11-30T10:15:00Z",
+      "duration": "PT0H15M",
+      "zonedStart": "2026-11-30T10:00:00",
+      "zonedEnd": "2026-11-30T10:15:00",
+      "timeZone": "UTC"
+    },
+    "workspaceId": "64a687e29ae1f428e7ebe303",
     "isLocked": false,
-    "kioskId": null,
-    "projectId": "5b641568b07987035750505e",
+    "customFieldValues": [],
+    "type": "BREAK",
+    "kioskId": null
+  },
+  {
+    "id": "6a0ab5acb07987125438c001",
+    "description": "Design review",
     "tagIds": [
       "63a687e29ae1f428e7ebe201"
     ],
+    "userId": "5a0ab5acb07987125438b60f",
+    "billable": true,
     "taskId": "57a687e29ae1f428e7ebe107",
-    "timeInterval": {
-      "duration": "PT1H30M",
-      "end": "2026-11-30T09:30:00Z",
-      "start": "2026-11-30T08:00:00Z"
-    },
-    "type": "REGULAR",
-    "userId": "5a0ab5acb07987125438b60f",
-    "workspaceId": "64a687e29ae1f428e7ebe303"
-  },
-  {
-    "billable": false,
-    "customFieldValues": [],
-    "description": "",
-    "id": "6a0ab5acb07987125438c000",
-    "isLocked": false,
-    "kioskId": null,
-    "projectId": null,
-    "tagIds": null,
-    "taskId": null,
-    "timeInterval": {
-      "duration": "PT1H30M",
-      "end": "2026-11-30T00:00:00Z",
-      "start": "2026-11-29T00:00:00Z"
-    },
-    "type": "TIME_OFF",
-    "userId": "5a0ab5acb07987125438b60f",
-    "workspaceId": "64a687e29ae1f428e7ebe303"
-  },
-  {
-    "billable": false,
-    "customFieldValues": [],
-    "description": "Locked",
-    "id": "6a0ab5acb07987125438bfff",
-    "isLocked": true,
-    "kioskId": null,
     "projectId": "5b641568b07987035750505e",
-    "tagIds": null,
-    "taskId": null,
     "timeInterval": {
+      "start": "2026-11-30T08:00:00Z",
+      "end": "2026-11-30T09:30:00Z",
       "duration": "PT1H30M",
-      "end": "2026-11-20T09:00:00Z",
-      "start": "2026-11-20T08:00:00Z"
+      "zonedStart": "2026-11-30T08:00:00",
+      "zonedEnd": "2026-11-30T09:30:00",
+      "timeZone": "UTC"
     },
+    "workspaceId": "64a687e29ae1f428e7ebe303",
+    "isLocked": false,
+    "customFieldValues": [],
     "type": "REGULAR",
+    "kioskId": null
+  },
+  {
+    "id": "6a0ab5acb07987125438c000",
+    "description": "",
+    "tagIds": null,
     "userId": "5a0ab5acb07987125438b60f",
-    "workspaceId": "64a687e29ae1f428e7ebe303"
+    "billable": false,
+    "taskId": null,
+    "projectId": null,
+    "timeInterval": {
+      "start": "2026-11-29T00:00:00Z",
+      "end": "2026-11-30T00:00:00Z",
+      "duration": "PT24H",
+      "zonedStart": "2026-11-29T00:00:00",
+      "zonedEnd": "2026-11-30T00:00:00",
+      "timeZone": "UTC"
+    },
+    "workspaceId": "64a687e29ae1f428e7ebe303",
+    "isLocked": false,
+    "customFieldValues": [],
+    "type": "TIME_OFF",
+    "kioskId": null
+  },
+  {
+    "id": "6a0ab5acb07987125438bfff",
+    "description": "Locked",
+    "tagIds": null,
+    "userId": "5a0ab5acb07987125438b60f",
+    "billable": false,
+    "taskId": null,
+    "projectId": "5b641568b07987035750505e",
+    "timeInterval": {
+      "start": "2026-11-20T08:00:00Z",
+      "end": "2026-11-20T09:00:00Z",
+      "duration": "PT1H",
+      "zonedStart": "2026-11-20T08:00:00",
+      "zonedEnd": "2026-11-20T09:00:00",
+      "timeZone": "UTC"
+    },
+    "workspaceId": "64a687e29ae1f428e7ebe303",
+    "isLocked": true,
+    "customFieldValues": [],
+    "type": "REGULAR",
+    "kioskId": null
   }
 ]

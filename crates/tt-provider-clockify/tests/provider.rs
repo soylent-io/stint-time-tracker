@@ -1,5 +1,5 @@
-//! The Clockify provider against wiremock fixtures written from Clockify's API
-//! docs (`tests/fixtures/`, not recorded live).
+//! The Clockify provider against wiremock fixtures (`tests/fixtures/`, live
+//! shape, sanitised).
 
 use std::time::Duration;
 
@@ -490,8 +490,8 @@ async fn stop_of_an_entry_deleted_in_clockify_creates_it_again() {
         &server,
         "PUT",
         &entry_path(),
-        ResponseTemplate::new(404)
-            .set_body_json(json!({"message": "Time entry not found", "code": 404})),
+        // What Clockify answers for a deleted entry.
+        respond(400, "error_entry_gone.json"),
     )
     .await;
     Mock::given(method("POST"))
@@ -597,7 +597,7 @@ async fn create_posts_a_completed_entry_and_delete_tolerates_gone() {
         &server,
         "DELETE",
         &entry_path(),
-        ResponseTemplate::new(404).set_body_json(json!({"message": "not found", "code": 404})),
+        respond(400, "error_entry_gone.json"),
     )
     .await;
     mock(
@@ -626,6 +626,39 @@ async fn delete_in_a_lost_workspace_is_an_error() {
         .await
         .unwrap_err();
     assert!(matches!(err, ProviderError::Auth(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn new_entries_on_billable_projects_are_billable() {
+    let (server, p) = setup().await;
+    workspace_and_clients(&server).await;
+    mock(
+        &server,
+        "GET",
+        &ws("projects"),
+        respond(200, "projects.json"),
+    )
+    .await;
+    mock(
+        &server,
+        "POST",
+        &ws("time-entries"),
+        respond(201, "entry_running.json"),
+    )
+    .await;
+    p.catalog().await.unwrap();
+    p.start(&entry(at(30, 8, 0), None), &target(None))
+        .await
+        .unwrap();
+    let mut internal = target(None);
+    internal.project_id = Some("5b641568b07987035750505f".into());
+    internal.activity_id = None;
+    p.start(&entry(at(30, 8, 0), None), &internal)
+        .await
+        .unwrap();
+    let sent = bodies(&server, "POST", &ws("time-entries")).await;
+    assert_eq!(sent[0]["billable"], true, "Website is billable");
+    assert_eq!(sent[1].get("billable"), None, "Internal is not");
 }
 
 #[tokio::test]
@@ -877,7 +910,7 @@ async fn list_maps_entries_and_skips_time_off() {
         .unwrap()
         .to_owned();
     assert!(
-        q.contains("start=2026-11-29T00%3A00%3A00Z") && q.contains("end=2026-12-01T23%3A00%3A00Z"),
+        q.contains("start=2026-11-29T00%3A00%3A00Z") && q.contains("end=2026-11-30T23%3A00%3A00Z"),
         "{q}"
     );
 }

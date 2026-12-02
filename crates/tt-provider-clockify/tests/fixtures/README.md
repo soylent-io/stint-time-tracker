@@ -1,9 +1,9 @@
 # Clockify wiremock fixtures
 
-**From docs, not recorded live.** Written from Clockify's API reference
-(docs.clockify.me, OpenAPI 3.0.1, read 2026-12-02): field names and shapes as the
-schemas and samples there show them, with made-up ids and names, no keys. Re-record
-them from a free test workspace once a key is available (change 14, "Live check").
+**Live shape, sanitised.** Re-recorded on 2026-12-02 from a trial workspace: every
+field and its shape is from a live answer; ids, names, emails, URLs and time zone are
+replaced, and the scenario values the tests rely on (names, flags, times) are made up.
+Endpoints first read from the docs (docs.clockify.me, OpenAPI 3.0.1).
 
 | File | Endpoint |
 |---|---|
@@ -17,5 +17,6 @@ them from a free test workspace once a key is available (change 14, "Live check"
 | `entry_running.json` | `POST /workspaces/{ws}/time-entries` without `end` |
 | `entry_stopped.json` | `PUT /workspaces/{ws}/time-entries/{id}` with `end` |
 | `entries.json` | `GET /workspaces/{ws}/user/{uid}/time-entries` |
-| `error_project_required.json` | `400` for a workspace rule (message assumed) |
-| `error_unauthorized.json` | `401` (message assumed) |
+| `error_project_required.json` | `400` for a workspace rule (message assumed; not seen live) |
+| `error_entry_gone.json` | `400` for a deleted entry's id (live) |
+| `error_unauthorized.json` | `401` (live) |
