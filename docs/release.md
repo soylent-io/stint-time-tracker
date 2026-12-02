@@ -33,7 +33,7 @@ Signing is optional. Without credentials the workflow still succeeds and produce
 Fill them in the main clone's `.env` (`cp dot.env .env`) and upload with:
 
 ```bash
-scripts/push-secrets.sh
+scripts/push-ci-settings.sh
 ```
 
 Linux packages are not signed.

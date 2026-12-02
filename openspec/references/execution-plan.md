@@ -43,7 +43,7 @@ Each lane session implements its changes in order, commits each finished change 
 
 Ported together with the ↗ change that introduces or uses them (common infra):
 - **2 CI:** `.github/workflows/ci.yml`, the Linux-deps composite action, `deny.toml`, `.github/dependabot.yml`, nextest config, size report, `docs/ci.md`, and the dev environment setup in README "Prerequisites" (rustup, `~/.cargo/bin` first in PATH, cargo-nextest/cargo-deny, optional actionlint/ShellCheck, cross-OS `rustup target add` for clippy).
-- **3 Installers:** packaging scripts and templates, `release.yml`, signing steps, `dot.env` (signing section only) and `scripts/push-secrets.sh` (signing variables only).
+- **3 Installers:** packaging scripts and templates, `release.yml`, signing steps, `dot.env` (signing section only) and `scripts/push-ci-settings.sh` (signing variables only).
 - **5 Jibble provider:** only the test `.env` helper (finds the main clone's `.env` from any worktree, `require_env!` skip for `#[ignore]`d contract tests).
 - **9 Menu bar:** tray adapters (tray-icon/muda, ksni), menu model, menu-bar-only mode on macOS; Stint menu items replaced by sample items.
 - **10 Tray status:** status text/icon rendering and the aligned ticker; time-tracking text replaced by a sample counter.
