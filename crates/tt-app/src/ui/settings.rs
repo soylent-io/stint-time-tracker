@@ -4,6 +4,7 @@ use iced::widget::{
     Row, button, checkbox, column, container, pick_list, row, rule, scrollable, text_input,
 };
 use iced::{Alignment, Element, Length};
+use tt_core::idle::{IdleAction, Trigger};
 use tt_core::local_only::{self, LocalItem};
 use tt_core::model::AccountId;
 use tt_core::settings::{Settings, ThemePreference};
@@ -23,6 +24,8 @@ pub struct SettingsView<'a> {
     pub menu_bar_only_setting: bool,
     /// The tray shows text next to its icon: offer the status text settings.
     pub status_settings: bool,
+    /// Why input idle time cannot be read, if it cannot.
+    pub idle_unavailable: Option<&'a str>,
     /// No tray icon: why, and how to get one.
     pub tray_hint: Option<String>,
     pub start_at_login_error: Option<&'a str>,
@@ -280,9 +283,74 @@ fn accounts<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     col.into()
 }
 
+/// Threshold choices in minutes (range 1–120).
+pub const IDLE_THRESHOLDS: [u32; 12] = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120];
+pub const IDLE_UNAVAILABLE: &str = "Idle detection unavailable";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Minutes(pub u32);
+
+impl std::fmt::Display for Minutes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} min", self.0)
+    }
+}
+
+fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
+    let settings = &view.settings.idle;
+    let mut thresholds: Vec<Minutes> = IDLE_THRESHOLDS.iter().copied().map(Minutes).collect();
+    if !IDLE_THRESHOLDS.contains(&settings.threshold_minutes) {
+        thresholds.push(Minutes(settings.threshold_minutes));
+        thresholds.sort_by_key(|m| m.0);
+    }
+    let action = |label, trigger, value| {
+        row![
+            body(label).width(Length::Fixed(150.0)),
+            pick_list(IdleAction::ALL, Some(value), move |a| {
+                Message::IdleAction(trigger, a)
+            })
+            .text_size(STYLE.text_size),
+        ]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center)
+    };
+    let mut col = column![
+        title("Away from the computer"),
+        row![
+            body("Idle after").width(Length::Fixed(150.0)),
+            pick_list(thresholds, Some(Minutes(settings.threshold_minutes)), |m| {
+                Message::IdleThreshold(m.0)
+            })
+            .text_size(STYLE.text_size),
+        ]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center),
+        action("No input", Trigger::Inactivity, settings.inactivity),
+        action("Sleep", Trigger::Sleep, settings.sleep),
+        action("Screen lock", Trigger::Lock, settings.lock),
+        small(
+            "Ask: stop at idle start and ask on return. Pause: stop, then continue on return. \
+             Stop: stop at idle start. Notify: keep running, notify once."
+        ),
+    ]
+    .spacing(STYLE.spacing);
+    if let Some(reason) = view.idle_unavailable {
+        col = col.push(small(format!(
+            "{IDLE_UNAVAILABLE}: {reason}. Sleep and screen lock still apply."
+        )));
+    }
+    col.into()
+}
+
 pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
-    let mut col =
-        column![general(view), rule::horizontal(1), accounts(view)].spacing(STYLE.spacing * 2.0);
+    let mut col = column![
+        general(view),
+        rule::horizontal(1),
+        idle(view),
+        rule::horizontal(1),
+        accounts(view)
+    ]
+    .spacing(STYLE.spacing * 2.0);
     if let Some(notice) = view.notice {
         col = col.push(super::notice_row(notice));
     }

@@ -5,6 +5,7 @@ pub mod catch_up;
 pub mod connect;
 pub mod edit_entry;
 pub mod history;
+pub mod idle_prompt;
 pub mod names;
 pub mod running_entry;
 pub mod settings;

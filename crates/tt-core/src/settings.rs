@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// Register the app with the OS login items.
     pub start_at_login: bool,
-    #[serde(deserialize_with = "lenient_theme")]
+    #[serde(deserialize_with = "lenient")]
     pub theme: ThemePreference,
     /// The first-run welcome dialog was answered or closed.
     pub onboarding_done: bool,
@@ -25,6 +25,7 @@ pub struct Settings {
     pub show_seconds: bool,
     /// `<project> · <elapsed>` in that text.
     pub show_project: bool,
+    pub idle: crate::idle::IdleSettings,
 }
 
 impl Default for Settings {
@@ -37,6 +38,7 @@ impl Default for Settings {
             show_time: true,
             show_seconds: true,
             show_project: false,
+            idle: crate::idle::IdleSettings::default(),
         }
     }
 }
@@ -56,13 +58,14 @@ impl ThemePreference {
     pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 }
 
-/// Any value other than `"light"` or `"dark"` (including non-strings) is `System`.
-fn lenient_theme<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ThemePreference, D::Error> {
-    Ok(match toml::Value::deserialize(d)? {
-        toml::Value::String(s) if s == "light" => ThemePreference::Light,
-        toml::Value::String(s) if s == "dark" => ThemePreference::Dark,
-        _ => ThemePreference::System,
-    })
+/// A value this build cannot read (unknown name, wrong type) takes its
+/// default instead of making the whole file corrupt.
+pub(crate) fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    Ok(toml::Value::deserialize(d)?.try_into().unwrap_or_default())
 }
 
 impl std::fmt::Display for ThemePreference {
@@ -211,6 +214,12 @@ mod tests {
             show_time: false,
             show_seconds: false,
             show_project: true,
+            idle: crate::idle::IdleSettings {
+                threshold_minutes: 12,
+                inactivity: crate::idle::IdleAction::Pause,
+                sleep: crate::idle::IdleAction::Stop,
+                lock: crate::idle::IdleAction::None,
+            },
         };
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
@@ -231,7 +240,7 @@ mod tests {
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert_eq!(
             text,
-            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\n"
+            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\n\n[idle]\nthreshold_minutes = 5\ninactivity = \"ask\"\nsleep = \"ask\"\nlock = \"ask\"\n"
         );
     }
 

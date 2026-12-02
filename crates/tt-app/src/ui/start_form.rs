@@ -61,13 +61,7 @@ impl StartForm {
     }
 
     fn request(&self, start: Option<Timestamp>) -> StartRequest {
-        StartRequest {
-            client: self.names.client.clone(),
-            project: self.names.project.clone(),
-            activity: self.names.activity.clone(),
-            description: self.description.trim().to_owned(),
-            start,
-        }
+        self.names.request(&self.description, start)
     }
 
     /// The start to send (`None` = now), or why Start is not possible.

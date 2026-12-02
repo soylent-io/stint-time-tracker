@@ -4,6 +4,9 @@ use iced::keyboard::{Key, Modifiers};
 
 use super::*;
 
+/// Boot checks whether idle time can be read (default 5-minute threshold).
+const PROBE: Effect = Effect::OpenIdleSource(std::time::Duration::from_mins(5));
+
 /// Linux rules (no Dock icon), so results are the same on every OS.
 fn deps(dir: &tempfile::TempDir) -> Deps {
     Deps {
@@ -52,7 +55,11 @@ fn boot_opens_window_and_reconciles_login_item() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
         App::boot(deps(&dir)).1,
-        [Effect::CreateTray, Effect::OpenWindow(WindowKind::Main)]
+        [
+            Effect::CreateTray,
+            PROBE,
+            Effect::OpenWindow(WindowKind::Main)
+        ]
     );
 
     let mut managed = deps(&dir);
@@ -62,6 +69,7 @@ fn boot_opens_window_and_reconciles_login_item() {
         App::boot(managed).1,
         [
             Effect::CreateTray,
+            PROBE,
             Effect::OpenWindow(WindowKind::Main),
             Effect::ApplyStartAtLogin(true)
         ]
@@ -1010,9 +1018,24 @@ fn running_entry_stays_above_the_history() {
 
 /// Commands other than window notices sent so far.
 fn no_commands(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> usize {
+    commands(rx).len()
+}
+
+/// Commands other than window notices sent so far.
+fn commands(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> Vec<Command> {
     std::iter::from_fn(|| rx.try_recv().ok())
         .filter(|c| !matches!(c, Command::WindowOpened | Command::WindowClosed))
-        .count()
+        .collect()
+}
+
+/// A snapshot with an entry for `project` running since `start`.
+fn running_since(start: jiff::Timestamp, project: &str) -> AppState {
+    let mut entry = tt_core::model::TimeEntry::started(start);
+    entry.project = Some(project.into());
+    AppState {
+        running: Some(entry),
+        ..AppState::default()
+    }
 }
 
 /// The main window with one finished entry in the history.
@@ -1170,4 +1193,5 @@ fn a_refused_edit_reopens_the_dialog() {
     assert!(!find(&app, id, "Edit entry"));
 }
 
+mod idle;
 mod tray;
