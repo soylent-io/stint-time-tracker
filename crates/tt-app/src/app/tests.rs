@@ -955,8 +955,8 @@ fn jibble_connect_requires_both_fields_and_shows_policy_warnings() {
         id,
         "⚠ Your organization requires a selfie or face check to clock in, so clock in/out from Stint may be rejected. Hour entry mode avoids this."
     ));
-    // Only clock in/out until hour entry creation is confirmed: no mode selector.
-    assert!(!find(&app, id, "Default sync mode"));
+    // Clock in/out and hour entries: the mode selector shows.
+    assert!(find(&app, id, "Default sync mode"));
 }
 
 #[test]

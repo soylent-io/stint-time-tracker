@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "invalid_interval_out_out",
+  "message": "It's not allowed to have two clock out entries in a row"
+ }
+}

@@ -7,7 +7,7 @@ Connects the app to a Jibble organization so time tracked in the app is recorded
 ## Requirements
 
 ### Requirement: Jibble account connection
-The system SHALL connect a Jibble account using an API client ID and client secret, verify them before saving, and store the secret only in the OS keychain. The verified person and organization SHALL be shown in account settings.
+The system SHALL connect a Jibble account using an API client ID and client secret, verify them before saving, and store the secret only in the OS keychain. The verified person and organization SHALL be shown in account settings. Access tokens SHALL be kept in memory only and renewed before they expire.
 
 #### Scenario: Valid credentials
 - **WHEN** the user enters a valid client ID and secret and confirms
@@ -16,6 +16,10 @@ The system SHALL connect a Jibble account using an API client ID and client secr
 #### Scenario: Invalid credentials
 - **WHEN** Jibble rejects the credentials
 - **THEN** the account is not saved and the user sees that the credentials were rejected
+
+#### Scenario: Token renewed before it expires
+- **WHEN** the access token expires within a minute (Jibble's tokens last one hour)
+- **THEN** the next request first obtains a new token
 
 #### Scenario: Expired token during use
 - **WHEN** a Jibble request returns 401 for a previously valid account
@@ -104,15 +108,19 @@ The system SHALL pull Jibble punches and hour entries for the visible date range
 - **THEN** it is ignored for entries and logged as a warning
 
 ### Requirement: Manager corrections win
-A Jibble change made by another person (such as a manager editing or deleting the user's punches or hour entries), or any entry in an approved or locked pay period, SHALL be reported as a foreign change so it replaces local data instead of being reverted.
+Jibble's API does not name who changed a punch or hour entry, so a record Jibble marks as locked, or any entry in an approved or locked pay period, SHALL be reported as a foreign change so it replaces local data instead of being reverted. Other changes made in Jibble, including corrections by another person, SHALL be treated like the user's own changes.
 
-#### Scenario: Manager moved a clock-out
-- **WHEN** a manager changed the user's `Out` punch from 18:30 to 17:30
-- **THEN** the change is reported as foreign and the local entry ends at 17:30
+#### Scenario: Locked record
+- **WHEN** Jibble marks the user's punch or hour entry as locked and its values differ from local data
+- **THEN** the change is reported as foreign and the local entry takes Jibble's values
 
 #### Scenario: Approved period
 - **WHEN** a pay period containing the entry is approved and its values differ from local data
 - **THEN** the Jibble values are taken locally and Stint does not try to overwrite them
+
+#### Scenario: Manager moved a clock-out
+- **WHEN** a manager changed the user's `Out` punch from 18:30 to 17:30, the record is not locked and its period is open
+- **THEN** the next sync restores 18:30 in Jibble, as for any change made outside the app
 
 ### Requirement: Jibble edit and delete
 Editing a clock in/out entry SHALL update the punches that bound it. Editing an hour entry SHALL update that hour entry. Deleting SHALL archive the corresponding Jibble records. Changing an entry's sync mode SHALL archive the old records and create new ones.

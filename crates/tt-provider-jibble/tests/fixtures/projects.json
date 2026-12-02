@@ -1,4 +1,49 @@
-{"value": [
-  {"id": "p-1", "name": "Website", "status": "Active", "client": {"id": "c-1", "name": "Acme"}},
-  {"id": "p-2", "name": "Internal", "status": "Active", "client": null}
-]}
+{
+ "@odata.context": "https://workspace.test.jibble.io/v1/$metadata#Projects(client(id,name))",
+ "value": [
+  {
+   "@odata.etag": "W/\"ZXhhbXBsZQ==\"",
+   "assignees": [],
+   "client": {
+    "@odata.etag": "W/\"ZXhhbXBsZQ==\"",
+    "id": "c-1",
+    "name": "Acme"
+   },
+   "clientId": "c-1",
+   "code": null,
+   "createdAt": "2026-11-01T08:00:00Z",
+   "description": null,
+   "id": "p-1",
+   "isProjectHoursApprovalEnabled": false,
+   "labels": [],
+   "locationId": null,
+   "locations": [],
+   "name": "Website",
+   "organizationId": "00000000-0000-4000-8000-0000000000a1",
+   "personId": "00000000-0000-4000-8000-000000000001",
+   "projectLeads": [],
+   "status": "Active",
+   "updatedAt": "2026-11-01T08:00:00Z"
+  },
+  {
+   "@odata.etag": "W/\"ZXhhbXBsZQ==\"",
+   "assignees": [],
+   "client": null,
+   "clientId": null,
+   "code": null,
+   "createdAt": "2026-11-01T08:00:00Z",
+   "description": null,
+   "id": "p-2",
+   "isProjectHoursApprovalEnabled": false,
+   "labels": [],
+   "locationId": null,
+   "locations": [],
+   "name": "Internal",
+   "organizationId": "00000000-0000-4000-8000-0000000000a1",
+   "personId": "00000000-0000-4000-8000-000000000001",
+   "projectLeads": [],
+   "status": "Active",
+   "updatedAt": "2026-11-01T08:00:00Z"
+  }
+ ]
+}

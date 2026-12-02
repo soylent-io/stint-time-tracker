@@ -1,3 +1,59 @@
-{"@odata.count": 1, "value": [
-  {"id": "h-1", "personId": "00000000-0000-4000-8000-000000000001", "organizationId": "00000000-0000-4000-8000-0000000000a1", "date": "2026-11-03", "duration": "PT1H30M", "activityId": null, "projectId": "p-1", "locationId": null, "note": "hours", "createdAt": "2026-11-03T12:00:00Z", "updatedAt": "2026-11-03T12:00:00Z", "status": "Active"}
-]}
+{
+ "@odata.context": "https://time-tracking.test.jibble.io/v1/$metadata#HourEntries",
+ "value": [
+  {
+   "@odata.etag": "W/\"ZXhhbXBsZQ==\"",
+   "activityId": null,
+   "clientType": "Web",
+   "createdAt": "2026-11-03T12:00:00Z",
+   "date": "2026-11-03",
+   "duration": "PT1H30M",
+   "id": "h-1",
+   "isLocked": false,
+   "locationId": null,
+   "note": "hours",
+   "organizationId": "00000000-0000-4000-8000-0000000000a1",
+   "personId": "00000000-0000-4000-8000-000000000001",
+   "platform": {
+    "clientVersion": "stint 0.1.0",
+    "deviceId": null,
+    "deviceModel": "desktop",
+    "deviceName": "Stint",
+    "eventId": null,
+    "isQrKiosk": false,
+    "os": "macos"
+   },
+   "projectId": "p-1",
+   "projectTaskId": null,
+   "status": "Active",
+   "updatedAt": "2026-11-03T12:00:00Z"
+  },
+  {
+   "@odata.etag": "W/\"ZXhhbXBsZQ==\"",
+   "activityId": null,
+   "clientType": "Web",
+   "createdAt": "2026-11-03T12:00:00Z",
+   "date": "2026-11-03",
+   "duration": "PT2H",
+   "id": "h-locked",
+   "isLocked": true,
+   "locationId": null,
+   "note": "approved",
+   "organizationId": "00000000-0000-4000-8000-0000000000a1",
+   "personId": "00000000-0000-4000-8000-000000000001",
+   "platform": {
+    "clientVersion": "stint 0.1.0",
+    "deviceId": null,
+    "deviceModel": "desktop",
+    "deviceName": "Stint",
+    "eventId": null,
+    "isQrKiosk": false,
+    "os": "macos"
+   },
+   "projectId": "p-1",
+   "projectTaskId": null,
+   "status": "Active",
+   "updatedAt": "2026-11-03T12:00:00Z"
+  }
+ ]
+}

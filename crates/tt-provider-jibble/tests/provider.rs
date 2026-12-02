@@ -21,6 +21,11 @@ fn ok(name: &str) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(fixture(name))
 }
 
+/// Jibble answers rejected writes with 400 and an `error.code`.
+fn rejected(name: &str) -> ResponseTemplate {
+    ResponseTemplate::new(400).set_body_json(fixture(name))
+}
+
 async fn setup() -> (MockServer, Jibble) {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -83,7 +88,7 @@ async fn accept_writes(server: &MockServer) {
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/HourEntries"))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "h-new"})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(fixture("hour_entry_created.json")))
         .mount(server)
         .await;
     Mock::given(method("PATCH"))
@@ -121,7 +126,15 @@ async fn ping_maps_outcomes() {
         .mount(&server)
         .await;
     assert_eq!(jibble.ping().await, Ok(()));
-    // No punch yet (404) is still a successful round trip.
+    // No punch yet: Jibble answers 204 without a body.
+    Mock::given(method("GET"))
+        .and(path(latest.clone()))
+        .respond_with(ResponseTemplate::new(204))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    assert_eq!(jibble.ping().await, Ok(()));
+    // 404 too is a successful round trip.
     Mock::given(method("GET"))
         .and(path(latest.clone()))
         .respond_with(ResponseTemplate::new(404))
@@ -224,10 +237,12 @@ async fn duplicate_punch_after_timeout_counts_as_synced() {
     let (server, jibble) = setup().await;
     Mock::given(method("POST"))
         .and(path("/v1/TimeEntries"))
-        .respond_with(
-            ResponseTemplate::new(409)
-                .set_body_json(json!({"message": "Time entry with this id already exists"})),
-        )
+        .respond_with(rejected("error_duplicate_id.json"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/HourEntries"))
+        .respond_with(rejected("error_duplicate_id.json"))
         .mount(&server)
         .await;
     let r = jibble
@@ -237,6 +252,33 @@ async fn duplicate_punch_after_timeout_counts_as_synced() {
         )
         .await;
     assert!(r.is_ok(), "{r:?}");
+    let r = jibble
+        .stop(
+            &entry(at(2, 8, 0), Some(at(2, 9, 0))),
+            &target(SyncMode::HourEntry, "op-2"),
+        )
+        .await;
+    assert!(r.is_ok(), "{r:?}");
+}
+
+#[tokio::test]
+async fn deleting_a_record_gone_from_jibble_succeeds() {
+    // Archiving a missing or already archived record: 400 `not_found`.
+    let (server, jibble) = setup().await;
+    Mock::given(method("PATCH"))
+        .respond_with(rejected("error_not_found.json"))
+        .mount(&server)
+        .await;
+    let mut t = target(SyncMode::ClockInOut, "op");
+    t.remote = Some(RemoteRef::new("in-1").with(OUT, "out-1"));
+    let e = entry(at(2, 9, 0), Some(at(2, 10, 0)));
+    assert_eq!(jibble.delete(&e, &t).await, Ok(()));
+    // Editing it is refused with a readable reason.
+    let err = jibble.update(&e, &e, &t).await.unwrap_err();
+    assert!(
+        matches!(&err, ProviderError::Rejected { status: 404, message } if message.starts_with("Jibble no longer has this record")),
+        "{err:?}"
+    );
 }
 
 #[tokio::test]
@@ -282,6 +324,7 @@ async fn switch_strategies() {
         .collect();
     assert_eq!(types, [(json!("In"), json!("2026-11-02T09:30:00Z"))]);
     assert_eq!(ra.get(NEXT_IN), Some(rb.key.as_str()));
+    assert_eq!(rb.get(PREV_IN), Some("in-a"));
     // Fallback: no native switch; core sends the stop (Out) and start (In).
     let (_server, jibble) = setup().await;
     let jibble = jibble.with_switch(Switch::OutThenIn);
@@ -327,16 +370,17 @@ async fn update_moves_both_punches_and_delete_archives_them() {
         .collect();
     assert_eq!(
         archived,
-        ["/v1/TimeEntries(in-1)", "/v1/TimeEntries(out-1)"]
+        ["/v1/TimeEntries(out-1)", "/v1/TimeEntries(in-1)"],
+        "Out first: Jibble refuses an Out without an In"
     );
 }
 
 #[tokio::test]
-async fn locked_period_rejection_is_not_retried() {
+async fn validation_rejection_is_not_retried() {
     let (server, jibble) = setup().await;
     Mock::given(method("PATCH"))
         .and(path_regex(r"^/v1/TimeEntries\(.*\)$"))
-        .respond_with(ResponseTemplate::new(400).set_body_json(fixture("locked_rejection.json")))
+        .respond_with(rejected("error_future.json"))
         .mount(&server)
         .await;
     let mut t = target(SyncMode::ClockInOut, "op");
@@ -347,7 +391,7 @@ async fn locked_period_rejection_is_not_retried() {
         err,
         ProviderError::Rejected {
             status: 400,
-            message: "The pay period is locked and time entries can't be changed.".into()
+            message: "Cannot add time entry for the future".into()
         }
     );
     assert_eq!(err.class(), tt_core::provider::ErrorClass::NonRetryable);
@@ -356,7 +400,6 @@ async fn locked_period_rejection_is_not_retried() {
 #[tokio::test]
 async fn hour_entry_mode_creates_on_stop_dated_on_start_day() {
     let (server, jibble) = setup().await;
-    let jibble = jibble.with_hour_entries(true);
     accept_writes(&server).await;
     let t = target(SyncMode::HourEntry, "op");
     // Running entries exist only locally; core sends nothing until stop.
@@ -371,6 +414,13 @@ async fn hour_entry_mode_creates_on_stop_dated_on_start_day() {
         (sent[0]["date"].as_str(), sent[0]["duration"].as_str()),
         (Some("2026-11-02"), Some("PT1H"))
     );
+    // Jibble requires the device info on hour entries too.
+    assert_eq!(sent[0]["platform"]["deviceName"], "Stint");
+    assert!(
+        sent[0].get("clientType").is_none(),
+        "device rules are for punches"
+    );
+    assert_eq!(sent[0]["personId"], PERSON);
     // 09:10–10:40 → 1 h 30 min.
     jibble
         .stop(
@@ -472,24 +522,11 @@ async fn foreign_changes() {
         .list(DateRange::new(at(2, 0, 0), at(4, 0, 0)))
         .await
         .unwrap();
-    let mut own = list.iter().find(|e| e.remote.key == "h-1").unwrap().clone();
-    assert!(!jibble.is_foreign_change(&own), "own edit");
-    own.modified_by = Some(PERSON.into());
-    assert!(!jibble.is_foreign_change(&own), "own edit");
-    let mut manager = own.clone();
-    manager.modified_by = Some("someone-else".into());
-    // Editor detection stays off until the editor field is confirmed.
-    assert!(
-        !jibble.is_foreign_change(&manager),
-        "editor detection off by default"
-    );
-    let jibble = jibble.with_editor_detection(true);
-    assert!(jibble.is_foreign_change(&manager), "manager edit");
-    assert!(!jibble.is_foreign_change(&own), "own edit");
-    assert!(
-        jibble.is_foreign_change(list.iter().find(|e| e.remote.key == "in-a").unwrap()),
-        "approved period"
-    );
+    let find = |k: &str| list.iter().find(|e| e.remote.key == k).unwrap();
+    // Jibble names no editor: an unlocked record is restored like an own edit.
+    assert!(!jibble.is_foreign_change(find("h-1")), "own edit");
+    assert!(jibble.is_foreign_change(find("h-locked")), "locked record");
+    assert!(jibble.is_foreign_change(find("in-a")), "approved period");
 }
 
 #[tokio::test]
@@ -534,6 +571,10 @@ async fn hour_entries_compare_by_date_and_duration() {
 }
 
 /// PATCH bodies per path, in order.
+async fn patched_paths(server: &MockServer) -> Vec<String> {
+    patches(server).await.into_iter().map(|p| p.0).collect()
+}
+
 async fn patches(server: &MockServer) -> Vec<(String, Value)> {
     server
         .received_requests()
@@ -631,22 +672,8 @@ async fn clock_out_elsewhere_while_running_is_undone() {
 }
 
 #[tokio::test]
-async fn unconfirmed_hour_entries_are_hidden() {
+async fn hour_entries_are_offered_and_used_for_backfill() {
     let (_server, jibble) = setup().await;
-    assert_eq!(jibble.capabilities().sync_modes, [SyncMode::ClockInOut]);
-    assert_eq!(
-        jibble.backfill_sync_mode(SyncMode::ClockInOut),
-        SyncMode::ClockInOut
-    );
-    let err = jibble
-        .stop(
-            &entry(at(2, 8, 0), Some(at(2, 9, 0))),
-            &target(SyncMode::HourEntry, "op"),
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(err, ProviderError::Unsupported(_)), "{err:?}");
-    let jibble = jibble.with_hour_entries(true);
     assert_eq!(
         jibble.capabilities().sync_modes,
         [SyncMode::ClockInOut, SyncMode::HourEntry]
@@ -655,4 +682,38 @@ async fn unconfirmed_hour_entries_are_hidden() {
         jibble.backfill_sync_mode(SyncMode::ClockInOut),
         SyncMode::HourEntry
     );
+}
+
+#[tokio::test]
+async fn moving_an_entry_keeps_jibbles_punch_order() {
+    // Jibble refuses an In after its Out: moving later moves the Out first.
+    let (server, jibble) = setup().await;
+    accept_writes(&server).await;
+    let mut t = target(SyncMode::ClockInOut, "op");
+    t.remote = Some(RemoteRef::new("in-1").with(OUT, "out-1"));
+    let before = entry(at(2, 9, 0), Some(at(2, 10, 0)));
+    let later = entry(at(2, 10, 30), Some(at(2, 11, 30)));
+    jibble.update(&before, &later, &t).await.unwrap();
+    assert_eq!(
+        patched_paths(&server).await,
+        ["/v1/TimeEntries(out-1)", "/v1/TimeEntries(in-1)"]
+    );
+    // Earlier: the In first.
+    let (server, jibble) = setup().await;
+    accept_writes(&server).await;
+    jibble.update(&later, &before, &t).await.unwrap();
+    assert_eq!(
+        patched_paths(&server).await,
+        ["/v1/TimeEntries(in-1)", "/v1/TimeEntries(out-1)"]
+    );
+    // Reopened with a start past the old end: the Out goes first.
+    let (server, jibble) = setup().await;
+    accept_writes(&server).await;
+    let reopened = entry(at(2, 10, 30), None);
+    let r = jibble.update(&before, &reopened, &t).await.unwrap();
+    assert_eq!(
+        patched_paths(&server).await,
+        ["/v1/TimeEntries(out-1)", "/v1/TimeEntries(in-1)"]
+    );
+    assert_eq!(r.get(OUT), None);
 }

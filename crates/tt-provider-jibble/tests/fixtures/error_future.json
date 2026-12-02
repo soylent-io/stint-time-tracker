@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "validation_failed",
+  "message": "Cannot add time entry for the future"
+ }
+}

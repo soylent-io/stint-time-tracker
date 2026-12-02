@@ -1,14 +1,13 @@
 # Jibble wiremock fixtures
 
-**From docs, not recorded live.** Every body here is based on Jibble's published API
-documentation (Postman collection at docs.api.jibble.io): the token response,
-`Organizations` (settings keys), `People({id})` (`fullName`), `Clients`, `Projects`
-(with `$expand=client`), `Activities`, `TimeEntries` (In/Out punches),
-`People({id})/LatestTimeEntry`, `HourEntries`, `PayPeriodSummary`. Ids, names and
-values are made up; no real data or tokens. `locked_rejection.json` is a guess:
-Jibble's error bodies are not documented.
+**Recorded from Jibble's test environment** (2026-12-02, `tests/spike.rs` with
+`SPIKE_DUMP`), then anonymized: every key and value type is as recorded; ids, names,
+times, notes and the organization's personal or account settings are made up, ETags are
+constant and there are no tokens. Bodies: the token response, `Organizations`,
+`People({id})`, `Clients`, `Projects` (with `$expand=client`), `Activities`,
+`TimeEntries` (In/Out punches), `People({id})/LatestTimeEntry`, `HourEntries` (list and
+create), and `error_*.json` rejections (400 with `error.code` and `error.message`; the
+server stack trace in `error.innererror` removed).
 
-`Schedules` is documented but not used by Stint, so it has no fixture.
-
-The change `verify-jibble-api` replaces these with responses recorded from Jibble's
-test environment and checks every assumption listed in `../../API_NOTES.md`.
+`pay_periods.json` is still based on the docs: the test organization has no pay
+periods, so `PayPeriodSummary` returned an empty list.

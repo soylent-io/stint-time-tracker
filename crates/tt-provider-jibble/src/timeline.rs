@@ -35,8 +35,8 @@ fn punch_entry(
         activity_id: punch.activity_id.clone(),
         description: punch.note.clone().unwrap_or_default(),
         deleted,
-        modified_by: punch.modified_by.clone(),
-        locked: false,
+        modified_by: None,
+        locked: punch.is_locked,
     }
 }
 
@@ -53,8 +53,8 @@ pub fn hour_entry(h: &HourEntry, start: Timestamp, duration: SignedDuration) -> 
         activity_id: h.activity_id.clone(),
         description: h.note.clone().unwrap_or_default(),
         deleted: is_archived(h.status.as_deref()),
-        modified_by: h.modified_by.clone(),
-        locked: false,
+        modified_by: None,
+        locked: h.is_locked,
     }
 }
 
@@ -136,7 +136,7 @@ mod tests {
             activity_id: None,
             note: None,
             status: Some("Active".into()),
-            modified_by: None,
+            is_locked: false,
         }
     }
 
@@ -240,7 +240,7 @@ mod tests {
         let mut p = punch("i1", PunchType::In, 9, 0, "proj");
         p.activity_id = Some("act".into());
         p.note = Some("note".into());
-        p.modified_by = Some("mgr".into());
+        p.is_locked = true;
         let e = &entries(&[p])[0];
         assert_eq!(
             (
@@ -251,7 +251,7 @@ mod tests {
             (Some("proj"), Some("act"), "note")
         );
         assert_eq!(e.sync_mode, SyncMode::ClockInOut);
-        assert_eq!(e.modified_by.as_deref(), Some("mgr"));
+        assert!(e.locked);
     }
 
     #[test]

@@ -1,1 +1,17 @@
-{"value": [{"id": "a-1", "name": "Development", "code": "ACT-1", "status": "Active"}, {"id": "a-2", "name": "Retired", "code": "ACT-2", "status": "Archived"}]}
+{
+ "@odata.context": "https://workspace.test.jibble.io/v1/$metadata#Activities(id,name,status)",
+ "value": [
+  {
+   "@odata.etag": "W/\"ZXhhbXBsZQ==\"",
+   "id": "a-1",
+   "name": "Development",
+   "status": "Active"
+  },
+  {
+   "@odata.etag": "W/\"ZXhhbXBsZQ==\"",
+   "id": "a-2",
+   "name": "Retired",
+   "status": "Archived"
+  }
+ ]
+}

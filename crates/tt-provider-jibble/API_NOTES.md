@@ -1,8 +1,8 @@
 # Jibble API notes
 
-Sources: Jibble's published Postman collection (docs.api.jibble.io) and, for items
-marked **spike**, live calls against Jibble's test environment
-(`tests/spike.rs`, `JIBBLE_ENV=test`). No personal data or tokens are recorded here.
+Sources: Jibble's published Postman collection (docs.api.jibble.io) and live calls
+against Jibble's test environment (`tests/spike.rs`, `JIBBLE_ENV=test`), checked
+**2026-12-02**. No personal data or tokens are recorded here.
 
 ## Environments
 
@@ -17,11 +17,12 @@ against production because it writes punches.
 ## Auth
 
 - `POST /connect/token`, form `grant_type=client_credentials&client_id=…&client_secret=…`.
-- Response: `access_token`, `expires_in` (2147483647, effectively no expiry),
-  `token_type: Bearer`, `scope: api1`, `organizationId`, `personId`.
-- Wrong credentials: **400** `{"error":"invalid_client"}` (confirmed on prod, test and
-  dev hosts with credentials that were not valid there). Mapped to an auth error.
-- The token is kept in memory only; a 401 on any call gets one new token and one retry.
+- Response: `access_token`, `expires_in` (**3600**: one hour; the docs' example shows
+  2147483647), `token_type: Bearer`, `scope: api1`, `organizationId`, `personId`.
+- Wrong credentials: **400** `{"error":"invalid_client"}`. Mapped to an auth error.
+- Invalid or expired token on an API call: **401** with an empty body.
+- The token is kept in memory only and renewed a minute before `expires_in` runs out;
+  a 401 on any call still gets one new token and one retry.
 
 ## Organization settings (`GET workspace/v1/Organizations`)
 
@@ -42,29 +43,46 @@ Flattened `IGroup/Setting` keys. Used by Stint:
 
 - `GET workspace/v1/Clients`, `/Projects?$expand=client($select=id,name)`, `/Activities`.
 - Items have `status` (`Active` / `Archived`). Activities are organization-wide (no
-  project scope). Punches carry no client; the client is the project's.
+  project scope). Punches carry no client; the client is the project's. Projects
+  carry `clientId` and, expanded, `client {id, name}`.
 
 ## Punches (`time-tracking/v1/TimeEntries`)
 
-- Create: `POST` with `id` (client-generated UUID), `personId`, `type` (`In`/`Out`),
-  `projectId`, `activityId`, `note`, `clientType` (documented value `Web`), `platform`
-  (`clientVersion`, `os`, `deviceModel`, `deviceName`). Optional `locationId`,
-  `coordinates`, `autoClockOutTime`.
-- Listed punches have `time` (UTC), `localTime` (offset of the org zone),
-  `belongsToDate` (**the local date in the organization's zone**: a punch at
-  `23:42Z` with `localTime +04:00` belongs to the next day). Stint widens list
-  queries by one day on each side to cover a UTC range.
-- Edit: `PATCH TimeEntries/{id}` (documented with `activityId`, `note`).
-- Delete: `PATCH … {"status":"Archived"}`.
-- Latest punch: `GET People({personId})/LatestTimeEntry` (used for `ping`).
+- Create: `POST` with `id` (client-generated UUID, kept by Jibble), `personId`, `type`
+  (`In`/`Out`), `time`, `projectId`, `activityId`, `note`, `clientType` (`Web`;
+  `Desktop` is accepted too), and **`platform` (required**: `clientVersion`, `os`,
+  `deviceModel`, `deviceName`). Answer: **201** with the full punch.
+- Punch fields: `time` (UTC), `localTime` and `offset` (org zone), `belongsToDate`,
+  `previousTimeEntryId`/`nextTimeEntryId` (Jibble links neighbours), `isLocked`,
+  `isManual` (true for API punches with a `time`), `isOffline`, `originalTime`,
+  `createdAt`, `updatedAt`, `status`, `clientType`, `platform`. **No field names who
+  created or changed a punch.**
+- Edit: `PATCH TimeEntries({id})` (or `TimeEntries/{id}`) with `time`, `note`, …:
+  **204**.
+- Delete: `PATCH … {"status":"Archived"}`: 204. An archived punch cannot be changed
+  again: a second archive answers like an unknown id (400 `not_found`).
+- Jibble checks the punch sequence on every create, edit and archive: two `Out`s in a
+  row, an `Out` first, or an `In` moved past its `Out` are refused. Stint therefore
+  archives an entry's `Out` before its `In`, and moves an entry's end first when the
+  entry moves later.
+- Latest punch: `GET People({personId})/LatestTimeEntry`: 200 with the punch, **204
+  with an empty body** when the person has none (used for `ping`).
+- `GET TimeEntries({unknown id})`: 404 with an empty body.
 - Filters: OData, e.g. `$filter=(belongsToDate ge 2024-06-10 and personId eq …)`.
+  Listings without a `status` filter include archived punches.
 
 ## Hour entries (`time-tracking/v1/HourEntries`)
 
-- Listed fields: `id`, `personId`, `organizationId`, `date`, `duration` (ISO-8601,
-  e.g. `PT1H`), `projectId`, `activityId`, `locationId`, `note`, `createdAt`,
-  `updatedAt`, `status`.
-- Creation is not documented (see open questions).
+- Fields: `id`, `personId`, `organizationId`, `date`, `duration` (ISO-8601, e.g.
+  `PT1H`), `projectId`, `projectTaskId`, `activityId`, `locationId`, `note`,
+  `clientType`, `platform`, `isLocked`, `createdAt`, `updatedAt`, `status`. No editor
+  field.
+- Create: `POST HourEntries` with `id` (kept), `personId`, `date`, `duration`,
+  `projectId`, `activityId`, `note` and **`platform` (required)**; `clientType` is
+  optional. Answer: 201 with the entry.
+- Edit: `PATCH HourEntries({id})` (`duration`, `note`, `date`, …): 204.
+- Delete: `PATCH … {"status":"Archived"}`: 204; listings without a `status` filter
+  include archived entries.
 
 ## Pay periods (`time-attendance/v1`)
 
@@ -72,67 +90,64 @@ Flattened `IGroup/Setting` keys. Used by Stint:
   `locked` (bool). Stint treats `locked` or an `Approved`/`Locked`/`Closed` status as a
   frozen period: entries in it are foreign changes that win over local data.
 - `PayPeriodDetails(id)`: per-day breakdown with `locked` and `status`.
+- Live: readable by the owner (200), but the test organization has no pay period
+  definitions, so the list is empty and the status values above stay unconfirmed.
+- Punches and hour entries also carry `isLocked`; Stint treats a locked record as a
+  foreign change too.
 
 ## Paging and errors
 
 - OData `$top`/`$skip`; Stint reads pages of 100 until a short page.
 - Collection endpoints also support `Prefer: respond-async` exports (not used).
-- Error bodies are not documented; Stint shows `message`, `error.message`,
-  `error_description`, `detail`, `title` or `error`, whichever exists.
+- Rejections are **400** with `{"error": {"code", "message", "target"?, "innererror":
+  {"trace": [...]}}}` (a server stack trace, never shown). Codes seen:
+
+  | `error.code` | When | Stint |
+  |---|---|---|
+  | `entity_save_failed_non_unique` | create with an existing `id` (punch or hour entry) | mapped to 409: retried create counts as done |
+  | `not_found` | `PATCH` of an unknown or archived id, or one the person may not change | mapped to 404: archive counts as done (also when it was only not permitted; the next pull shows it again); other edits say "Jibble no longer has this record …" |
+  | `validation_failed` | e.g. "Cannot add time entry for the future", "Project (…) is not allowed or doesn't exist" | Jibble's message |
+  | `invalid_interval_out_out` (and similar) | punch sequence broken, e.g. "It's not allowed to have two clock out entries in a row" | Jibble's message |
+  | `invalid_input` | missing field, e.g. "The Platform field is required." (`error.details`) | Jibble's message |
+
+  A locked-period rejection was not reproducible (no pay periods in the test
+  organization); Stint shows its `message` like any other.
 
 ## Access and plan
 
-- The credentials in `.env` (production) are rejected with `invalid_client` on prod,
-  test and dev identity hosts.
-- Third-party reviews say Jibble's API needs the **Ultimate** plan (or Enterprise).
-  This is not confirmed by Jibble. Organizations on Free or Premium may not be able to
-  connect, which could explain the rejection.
+- An organization on the **Free** plan cannot create API credentials: "Create New
+  Secret" is disabled (production organization, owner account). Credentials created
+  earlier are rejected with `invalid_client`.
+- The test-environment organization (owner account, trial started:
+  `ISubscriptionSettings/TrialStarted = true`) can create them and every call
+  works. So the API needs a paid plan or trial; which tier (third-party reviews say
+  Ultimate) is not confirmed.
+- Credentials are created by an owner; whether admins or members can is not confirmed.
 
-## Assumptions to check live (`verify-jibble-api`)
+## Assumptions (checked 2026-12-02)
 
-Not confirmed by the docs. Each is implemented as stated; the constant or code that
-holds it is named so the spike can flip it.
-
-| # | Assumption | Current behavior | Where |
+| # | Assumption | Result | Stint |
 |---|---|---|---|
-| A1 | Who can create API credentials | Setup steps say "Organization settings → API credentials" | `setup_info()` |
-| A2 | The API needs a paid plan (Ultimate/Enterprise?) | Documented as a risk only | `docs/providers/jibble.md` |
-| A3 | Punch body accepts `time` (backdated punches) | `time` is always sent; backdated start offered when `IsOfflineAllowed` | `Jibble::punch`, `capabilities()` |
-| A4 | `PATCH TimeEntries({id})` accepts `time` | Edits patch `time`, `projectId`, `activityId`, `note` | `Jibble::update` |
-| A5 | `POST /v1/HourEntries` exists | Hour entry mode hidden (`HOUR_ENTRY_CREATE = false`); listing still read | `provider.rs` |
-| A6 | Duplicate punch/hour-entry `id` → 409 | 409 on a create counts as done | `Client::create` |
-| A7 | `In` while clocked in is a switch | `SWITCH = SingleIn`: a switch (core coalesces stop + start) sends one `In`; `OutThenIn` implemented and tested | `Jibble::switch` |
-| A8 | Backdated `In` inside a session is accepted | Split preview via `edit_impact`; Jibble's answer only changes the error shown | `edit_impact` |
-| A9 | An editor field names who changed a record | Not read (`EDITOR_DETECTION = false`); approved/locked periods only | `wire.rs`, `is_foreign_change` |
-| A10 | `PayPeriodSummary` is readable by members, `locked`/`status` mark frozen periods | Frozen = `locked` or status `Approved`/`Locked`/`Closed`; unreadable → no lock detection (warned once) | `wire::PayPeriod::frozen` |
-| A11 | Error bodies carry `message` (or `error.message`) | Messages read from `message`, `error_description`, `detail`, `title`, `error` | `client::error_message` |
-| A12 | Listings without a `status` filter include archived punches/hour entries | Archived records are read and reported as deleted | `timeline::entries`, `list` |
-| A13 | `belongsToDate` and hour-entry `date` follow `ICalculationSettings/TimeSheetTimeZone` | Queries widened by a day; hour entries dated in that zone | `Jibble::list`, `hour_body` |
-| A14 | `People({id})?$select=id,fullName` returns the person's name | Used by `verify()` | `verify` |
-| A15 | `People({id})/LatestTimeEntry` is a cheap authenticated GET; 404 when no punch | Used by `ping()`; 404 counts as reachable | `ping` |
-| A16 | `clientType: "Web"` is accepted for API punches (no desktop value) | Sent on every punch; `AllowedDevices` without `Web` warns | `Jibble::punch`, `Policy::warnings` |
-| A17 | 401 means an expired/revoked token; one refresh fixes expiry | One new token and retry, then an auth error | `Client::send` |
+| A1 | Who can create API credentials | Owner can; admins/members not checked | Setup steps unchanged |
+| A2 | The API needs a paid plan | Free: disabled; trial: works; tier unconfirmed | `docs/providers/jibble.md` |
+| A3 | Punch body accepts a past `time` | Yes (`isManual: true`) | Backdated start when `IsOfflineAllowed` |
+| A4 | `PATCH` accepts `time` | Yes, both `TimeEntries({id})` and `/{id}` | `Jibble::update` |
+| A5 | `POST /v1/HourEntries` exists | Yes; `platform` required | Hour entry mode offered |
+| A6 | Duplicate `id` → 409 | **No: 400 `entity_save_failed_non_unique`** | `client::failure` maps the code to 409; a retried create counts as done |
+| A7 | `In` while clocked in is a switch | Yes | `SWITCH = SingleIn` |
+| A8 | Backdated `In` inside a session is accepted | Yes, without approval in the test org | Split preview |
+| A9 | An editor field names who changed a record | **No such field** | Only locked records and frozen periods are foreign |
+| A10 | `PayPeriodSummary` readable; `locked`/`status` mark frozen periods | Readable (owner); no periods to check values | Unchanged, plus `isLocked` |
+| A11 | Error bodies carry `message` | `error.code` + `error.message` (+ trace) | Codes mapped above |
+| A12 | Unfiltered listings include archived records | Yes (punches and hour entries) | Reported as deleted |
+| A13 | `belongsToDate` follows `TimeSheetTimeZone` | Consistent (test org: Europe/Lisbon, `offset: PT0S` in December); a zone off UTC not checked | Unchanged |
+| A14 | `People({id})?$select=id,fullName` | Yes | `verify` |
+| A15 | `LatestTimeEntry` cheap; 404 without punches | **204 with an empty body** | Empty body reads as `null` |
+| A16 | `clientType: "Web"` accepted | Yes; `Desktop` too | `Web` kept |
+| A17 | 401 means an expired token | Yes; **tokens expire after 1 hour** | Renewed before expiry, one retry on 401 |
 
-## Open questions for the spike (blocked: credentials)
-
-
-The spike (`tests/spike.rs`) answers these once test-environment credentials are in
-`.env` with `JIBBLE_ENV=test` (change `verify-jibble-api`). Until then Stint uses the
-assumptions in brackets (see the table above):
-
-1. Who can create API credentials (owner/admin only, or members)? [docs say
-   "Organization settings → API credentials"]
-2. Does a punch accept a past `time` (backdated `In`/`Out`)? [yes when the org allows
-   offline punches]
-3. Can `PATCH` change a punch's `time`? [yes]
-4. Does `POST /v1/HourEntries` exist? [`HOUR_ENTRY_CREATE = false`: hour entry mode hidden]
-5. Response to a duplicate punch `id`? [409, treated as success]
-6. Is an `In` accepted while clocked in (switch)? [`SWITCH = SingleIn`; fallback
-   `OutThenIn` implemented and tested]
-7. Is a backdated `In` inside an existing session accepted, rejected or sent for
-   approval? [accepted; the split preview works either way]
-8. Which field names the person who last changed a punch or hour entry? [`modifiedBy`
-   is read if present but unused: `EDITOR_DETECTION = false`, so only approved/locked
-   periods count as foreign]
-9. Error bodies and codes for policy and locked-period rejections.
-10. Whether archived punches are returned without a `status` filter.
+Found by the live provider run (`provider_live` in `tests/spike.rs`): a switch's new
+entry must record the previous `In` at once (deleting it before the next pull archived
+its `Out` and left the previous entry running), and the punch order rules above.
+A neighbour's remote ids are only refreshed by the next pull: deleting an entry right
+after deleting the entry that followed it may be refused until then.

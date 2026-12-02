@@ -1,0 +1,7 @@
+{
+ "error": {
+  "code": "entity_save_failed_non_unique",
+  "message": "TimeEntry with the same id already exists.",
+  "target": "Id"
+ }
+}

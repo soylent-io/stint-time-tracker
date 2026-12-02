@@ -1,7 +1,7 @@
-//! HTTP client: client-credentials token (memory only), one refresh on 401,
-//! error mapping to [`ProviderError`], `OData` paging.
+//! HTTP client: client-credentials token (memory only, renewed before it
+//! expires and once on 401), error mapping to [`ProviderError`], `OData` paging.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
@@ -14,6 +14,19 @@ use crate::wire::{Page, Token};
 
 /// Request timeout; a timeout counts as a network failure.
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// A token is renewed this long before it expires (Jibble: after 1 hour).
+const RENEW_BEFORE: Duration = Duration::from_secs(60);
+
+/// `error.code` of a create whose client-chosen id already exists (HTTP 400).
+const DUPLICATE_ID: &str = "entity_save_failed_non_unique";
+/// `error.code` of a change to a record that is gone or archived (HTTP 400).
+const NOT_FOUND: &str = "not_found";
+
+struct CachedToken {
+    value: String,
+    /// When to get a new one; `None`: never expires.
+    renew_at: Option<Instant>,
+}
 
 pub struct Client {
     http: reqwest::Client,
@@ -21,7 +34,7 @@ pub struct Client {
     id: String,
     secret: String,
     /// Bearer token; the async lock also serializes token requests.
-    token: tokio::sync::Mutex<Option<String>>,
+    token: tokio::sync::Mutex<Option<CachedToken>>,
     /// The token holder, readable without awaiting.
     person_id: std::sync::Mutex<Option<String>>,
 }
@@ -38,16 +51,31 @@ fn network(e: &reqwest::Error) -> ProviderError {
     ProviderError::Network(format!("Jibble {what}"))
 }
 
-/// The most useful text of an error body.
-pub(crate) fn error_message(status: StatusCode, body: &str) -> String {
+/// The error for a non-2xx response. Jibble answers 400 for everything;
+/// its `error.code` gives gone records 404 and duplicate ids 409.
+fn failure(status: StatusCode, body: &str) -> ProviderError {
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    match v.pointer("/error/code").and_then(Value::as_str) {
+        Some(NOT_FOUND) => ProviderError::from_status(
+            404,
+            "Jibble no longer has this record (deleted, or no permission to change it)",
+        ),
+        Some(DUPLICATE_ID) => ProviderError::from_status(409, error_message(status, body, &v)),
+        _ => ProviderError::from_status(status.as_u16(), error_message(status, body, &v)),
+    }
+}
+
+/// The most useful text of an error body (`v`: the body parsed).
+pub(crate) fn error_message(status: StatusCode, body: &str, v: &Value) -> String {
     let pick = |v: &Value| {
         ["message", "error_description", "detail", "title", "error"]
             .iter()
             .find_map(|k| v.get(*k).and_then(Value::as_str))
             .map(str::to_owned)
     };
-    pick(&v)
+    pick(v)
+        // `invalid_input`: one line per field in `details`.
+        .or_else(|| v.pointer("/error/details/0").and_then(pick))
         .or_else(|| v.get("error").and_then(pick))
         .or_else(|| {
             (!body.trim().is_empty() && body.len() < 300 && !body.trim_start().starts_with('<'))
@@ -94,7 +122,7 @@ impl Client {
         self.person_id.lock().unwrap().clone()
     }
 
-    async fn authenticate(&self) -> Result<String> {
+    async fn authenticate(&self) -> Result<CachedToken> {
         let resp = self
             .http
             .post(self.hosts.token_url())
@@ -108,7 +136,8 @@ impl Client {
             .map_err(|e| network(&e))?;
         let (status, body) = read(resp).await?;
         if !status.is_success() {
-            let message = error_message(status, &body);
+            let v = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let message = error_message(status, &body, &v);
             // The token endpoint answers 400 `invalid_client` for wrong credentials.
             return Err(
                 if status == StatusCode::BAD_REQUEST || status == StatusCode::UNAUTHORIZED {
@@ -122,7 +151,13 @@ impl Client {
         }
         let token: Token = parse(status, &body)?;
         *self.person_id.lock().unwrap() = Some(token.person_id);
-        Ok(token.access_token)
+        let renew_at = token.expires_in.and_then(|s| {
+            Instant::now().checked_add(Duration::from_secs(s).saturating_sub(RENEW_BEFORE))
+        });
+        Ok(CachedToken {
+            value: token.access_token,
+            renew_at,
+        })
     }
 
     /// The bearer token, authenticating when there is none; returns the person id.
@@ -133,12 +168,13 @@ impl Client {
 
     async fn token(&self) -> Result<String> {
         let mut guard = self.token.lock().await;
-        if let Some(t) = guard.as_ref() {
-            return Ok(t.clone());
+        if let Some(t) = guard
+            .as_ref()
+            .filter(|t| t.renew_at.is_none_or(|at| Instant::now() < at))
+        {
+            return Ok(t.value.clone());
         }
-        let t = self.authenticate().await?;
-        *guard = Some(t.clone());
-        Ok(t)
+        Ok(guard.insert(self.authenticate().await?).value.clone())
     }
 
     async fn send_once(
@@ -178,16 +214,19 @@ impl Client {
         if status.is_success() {
             Ok((status, text))
         } else {
-            Err(ProviderError::from_status(
-                status.as_u16(),
-                error_message(status, &text),
-            ))
+            Err(failure(status, &text))
         }
     }
 
+    /// An empty body (204, e.g. `LatestTimeEntry` without punches) reads as `null`.
     pub async fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T> {
         let (status, text) = self.send(Method::GET, url, None).await?;
-        parse(status, &text)
+        let text = if text.trim().is_empty() {
+            "null"
+        } else {
+            &text
+        };
+        parse(status, text)
     }
 
     /// Every item of a collection, page by page.
@@ -206,7 +245,7 @@ impl Client {
     }
 
     /// Creates a record whose id the client chose. A retry after a lost
-    /// response gets 409 for the existing id, which counts as created.
+    /// response gets [`DUPLICATE_ID`] (409) for the existing id: counts as created.
     pub async fn create(&self, url: Url, body: Value) -> Result<Value> {
         match self.send(Method::POST, url, Some(body)).await {
             Ok((_, text)) => Ok(serde_json::from_str(&text).unwrap_or(Value::Null)),
@@ -233,11 +272,15 @@ mod tests {
 
     use super::*;
 
-    fn token(n: u32) -> ResponseTemplate {
+    fn token_expiring(n: u32, expires_in: u64) -> ResponseTemplate {
         ResponseTemplate::new(200).set_body_json(json!({
-            "access_token": format!("tok-{n}"), "expires_in": 2_147_483_647, "token_type": "Bearer",
+            "access_token": format!("tok-{n}"), "expires_in": expires_in, "token_type": "Bearer",
             "scope": "api1", "organizationId": "org-1", "personId": "person-1"
         }))
+    }
+
+    fn token(n: u32) -> ResponseTemplate {
+        token_expiring(n, 3600)
     }
 
     /// A server answering token requests with `tok-1`, and a client for it.
@@ -268,6 +311,27 @@ mod tests {
         assert_eq!(client.person().await.unwrap(), "person-1");
         assert_eq!(client.person_id().as_deref(), Some("person-1"));
         assert_eq!(client.token().await.unwrap(), "tok-1");
+    }
+
+    #[tokio::test]
+    async fn token_is_renewed_before_it_expires() {
+        let (server, client) = server().await;
+        // Expires within the renewal margin: every use gets a new token.
+        Mock::given(method("POST"))
+            .and(path("/connect/token"))
+            .respond_with(token_expiring(1, 30))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/connect/token"))
+            .respond_with(token(2))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(client.token().await.unwrap(), "tok-1");
+        assert_eq!(client.token().await.unwrap(), "tok-2");
+        assert_eq!(client.token().await.unwrap(), "tok-2", "cached for an hour");
     }
 
     #[tokio::test]
@@ -350,11 +414,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn conflict_counts_only_for_creates() {
+    async fn duplicate_id_counts_only_for_creates() {
         let (server, client) = server().await;
         with_token(&server).await;
+        let body = json!({"error": {"code": DUPLICATE_ID, "message": "exists", "target": "Id"}});
         Mock::given(path("/v1/TimeEntries"))
-            .respond_with(ResponseTemplate::new(409).set_body_json(json!({"message": "exists"})))
+            .respond_with(ResponseTemplate::new(400).set_body_json(body))
             .mount(&server)
             .await;
         let url = Query::new(&client.hosts.tracking, "TimeEntries").url();
@@ -366,6 +431,21 @@ mod tests {
                 message: "exists".into()
             })
         );
+    }
+
+    #[tokio::test]
+    async fn empty_body_reads_as_null() {
+        let (server, client) = server().await;
+        with_token(&server).await;
+        Mock::given(path("/v1/Clients"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let v: Value = client
+            .get(Query::new(&client.hosts.workspace, "Clients").url())
+            .await
+            .unwrap();
+        assert_eq!(v, Value::Null);
     }
 
     #[tokio::test]
@@ -397,30 +477,42 @@ mod tests {
         assert_eq!(all.len(), 101);
     }
 
+    fn msg(status: StatusCode, body: &str) -> String {
+        error_message(
+            status,
+            body,
+            &serde_json::from_str(body).unwrap_or(Value::Null),
+        )
+    }
+
     #[test]
     fn error_messages() {
         assert_eq!(
-            error_message(
+            msg(
                 StatusCode::BAD_REQUEST,
                 r#"{"error":{"code":"x","message":"Pay period is locked"}}"#
             ),
             "Pay period is locked"
         );
         assert_eq!(
-            error_message(StatusCode::BAD_REQUEST, r#"{"message":"Selfie required"}"#),
+            msg(
+                StatusCode::BAD_REQUEST,
+                r#"{"error":{"code":"invalid_input","details":[{"code":"","message":"The Platform field is required.","target":"Platform"}],"message":"Platform:\nThe Platform field is required.\n"}}"#
+            ),
+            "The Platform field is required."
+        );
+        assert_eq!(
+            msg(StatusCode::BAD_REQUEST, r#"{"message":"Selfie required"}"#),
             "Selfie required"
         );
         assert_eq!(
-            error_message(StatusCode::BAD_REQUEST, r#"{"error":"invalid_client"}"#),
+            msg(StatusCode::BAD_REQUEST, r#"{"error":"invalid_client"}"#),
             "invalid_client"
         );
         assert_eq!(
-            error_message(StatusCode::BAD_GATEWAY, "<html>bad</html>"),
+            msg(StatusCode::BAD_GATEWAY, "<html>bad</html>"),
             "Bad Gateway"
         );
-        assert_eq!(
-            error_message(StatusCode::BAD_REQUEST, "plain text"),
-            "plain text"
-        );
+        assert_eq!(msg(StatusCode::BAD_REQUEST, "plain text"), "plain text");
     }
 }
