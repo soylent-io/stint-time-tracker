@@ -59,5 +59,6 @@ push() {
   echo "$count ${kind}(s) $([[ $DRY_RUN -eq 1 ]] && echo 'would be ' )set for $REPO."
 }
 
-push secret "${SECRETS[@]}"
-push variable "${VARIABLES[@]}"
+# ${A[@]+...}: an empty array is "unbound" under set -u in macOS bash 3.2.
+push secret ${SECRETS[@]+"${SECRETS[@]}"}
+push variable ${VARIABLES[@]+"${VARIABLES[@]}"}
