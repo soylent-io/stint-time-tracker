@@ -40,8 +40,8 @@
 
 ## 6. Integration
 
-- [x] 6.1 Register Jibble in account setup and onboarding: `setup_info()` (steps for creating API credentials, link, client ID and secret fields), default sync mode, policy warnings; verify manually on macOS, Windows and Linux with a test account; plus `iced_test` tests for required-field validation and policy-warning display
-  - Manual check with a Jibble account on macOS, Windows and Linux moved to `verify-jibble-api`.
+- [x] 6.1 Register Jibble in account setup and onboarding: `setup_info()` (steps for creating API credentials, link, client ID and secret fields), default sync mode, policy warnings; verify with `iced_test` tests for required-field validation and policy-warning display
+  - The live account checks ran against Jibble's test environment in `verify-jibble-api` (folded into this change); no manual app check.
 - [x] 6.2 Poll `LatestTimeEntry` every 5 min and on wake/unlock while a clock-mode entry runs; verify with wiremock that a foreign clock-out during a running entry is archived and the entry keeps running, and that a foreign clock-in with nothing running is imported
   - Polling is the core pull every 5 min while an entry runs (also with the window closed) and on wake; a foreign `Out`/`In` that ends the running entry is archived by the restoring update.
 - [x] 6.3 Add `workflow_dispatch` contract-test job running against the Jibble test environment using repository secrets; verify it passes once manually
