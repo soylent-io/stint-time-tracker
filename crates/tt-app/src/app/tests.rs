@@ -498,11 +498,24 @@ fn start_dialog_opens_cancels_and_closes_on_start() {
     assert!(matches!(next_command(&mut rx), Command::Start { .. }));
     assert!(!find(&app, id, "Description"), "closed after Start");
 
-    // Closing the window closes the dialog.
+    // Closing the window closes the dialog and its open value.
     click(&mut app, id, ui::START_BUTTON);
+    click(&mut app, id, "No project");
+    assert!(find_id(&app, id, ui::inline_edit::NAMES_ID));
     app.update(Message::WindowClosed(id));
     let id = open(&mut app);
     assert!(!find(&app, id, "Description"));
+    click(&mut app, id, ui::START_BUTTON);
+    assert!(
+        !find_id(&app, id, ui::inline_edit::NAMES_ID),
+        "value closed"
+    );
+}
+
+fn find_id(app: &App, id: window::Id, widget: &'static str) -> bool {
+    iced_test::simulator(app.view(id))
+        .find(iced::widget::Id::new(widget))
+        .is_ok()
 }
 
 // ---- accounts, onboarding, status ----
@@ -1510,10 +1523,46 @@ fn edit_and_delete_are_disabled_when_the_provider_cannot() {
     };
     let (id, done) = with_finished_entry(&mut app, caps);
     click(&mut app, id, ui::history::row_id("row", done.id));
+    click(&mut app, id, "finished one");
     click(&mut app, id, ui::history::row_id("delete", done.id));
-    assert!(!find(&app, id, "Edit entry"), "no dialog");
+    assert!(app.inline.is_none(), "no editor");
     assert!(!find(&app, id, "Delete finished one?"));
     assert_eq!(no_commands(&mut rx), 0);
+}
+
+/// Clicks the widget `input` and presses `key` there; feeds the messages back.
+fn key_in(app: &mut App, id: window::Id, input: &'static str, key: Named) {
+    let mut ui = iced_test::simulator(app.view(id));
+    ui.click(iced::widget::Id::new(input)).expect("input shown");
+    ui.tap_key(Key::Named(key));
+    let messages: Vec<_> = ui.into_messages().collect();
+    for m in messages {
+        app.update(m);
+    }
+}
+
+/// Core's preview for the last asked values, without linked changes or
+/// overlap unless given.
+fn answer_preview(
+    app: &mut App,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+    linked: Vec<tt_core::edit::LinkedChange>,
+    overlap: Option<tt_core::edit::Overlap>,
+) -> tt_core::model::TimeEntry {
+    let Some(Command::PreviewEdit { entry, mode }) = commands(rx).into_iter().last() else {
+        panic!("no preview asked")
+    };
+    app.update(Message::Core(worker::Event::EditPreview(
+        tt_core::edit::EditPreview {
+            id: entry.id,
+            start: entry.start,
+            end: entry.end,
+            mode,
+            linked,
+            overlap,
+        },
+    )));
+    entry
 }
 
 #[test]
@@ -1531,41 +1580,24 @@ fn editing_the_running_start_updates_elapsed_time() {
             ..state(vec![])
         },
     );
-    click(
-        &mut app,
-        id,
-        iced::widget::Id::new(ui::running_entry::SUMMARY_ID),
-    );
-    assert!(find(&app, id, "Edit entry"));
-    assert!(matches!(next_command(&mut rx), Command::PreviewEdit { .. }));
+    let since = format!("since {}", app.options.time_format.clock(start));
+    let effects = click(&mut app, id, since.as_str());
+    assert!(effects.contains(&Effect::Focus(ui::inline_edit::START_TIME_ID)));
+    assert!(!find(&app, id, "Edit entry"), "no dialog");
     let earlier = ui::time_input::TimeInput::local(start - jiff::SignedDuration::from_mins(15));
-    app.update(Message::Edit(ui::edit_entry::Msg::Start(
+    app.update(Message::Inline(ui::inline_edit::Msg::Start(
         ui::time_input::Msg::Date(earlier.date),
     )));
-    app.update(Message::Edit(ui::edit_entry::Msg::Start(
+    app.update(Message::Inline(ui::inline_edit::Msg::Start(
         ui::time_input::Msg::Time(earlier.time),
     )));
-    let Command::PreviewEdit { entry, .. } =
-        std::iter::from_fn(|| rx.try_recv().ok()).last().unwrap()
-    else {
-        panic!("no preview")
-    };
-    app.update(Message::Core(worker::Event::EditPreview(
-        tt_core::edit::EditPreview {
-            id: running.id,
-            start: entry.start,
-            end: entry.end,
-            mode: None,
-            linked: vec![],
-            overlap: None,
-        },
-    )));
-    click(&mut app, id, "Save");
+    let asked = answer_preview(&mut app, &mut rx, vec![], None);
+    key_in(&mut app, id, ui::inline_edit::START_TIME_ID, Named::Enter);
     let Command::Change(Change::Edit { entry: saved, .. }) = next_command(&mut rx) else {
         panic!("no edit")
     };
-    assert_eq!((saved.start, saved.end), (entry.start, None));
-    assert!(!find(&app, id, "Edit entry"), "dialog closed");
+    assert_eq!((saved.start, saved.end), (asked.start, None));
+    assert!(app.inline.is_none(), "closed after Enter");
     core_state(
         &mut app,
         AppState {
@@ -1577,43 +1609,201 @@ fn editing_the_running_start_updates_elapsed_time() {
     let elapsed = tt_core::timer::format_hms(app.now.duration_since(saved.start));
     assert!(elapsed.starts_with("00:2"), "about 20 minutes: {elapsed}");
     assert!(find(&app, id, &elapsed));
+    // Stopped elsewhere (tray, hotkey) while its start is open: closed.
+    click(&mut app, id, elapsed.as_str());
+    assert!(app.inline.is_some());
+    let mut stopped = saved;
+    stopped.end = Some(app.now);
+    core_state(
+        &mut app,
+        AppState {
+            history: vec![stopped].into(),
+            ..state(vec![])
+        },
+    );
+    assert!(
+        app.inline.is_none(),
+        "a running entry's editor does not fit it"
+    );
 }
 
 #[test]
-fn a_refused_edit_reopens_the_dialog() {
+fn description_in_place_enter_saves_escape_and_click_away_roll_back() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);
     let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
-    click(&mut app, id, ui::history::row_id("row", done.id));
-    let Command::PreviewEdit { entry, mode } = next_command(&mut rx) else {
-        panic!("no preview")
-    };
-    app.update(Message::Core(worker::Event::EditPreview(
-        tt_core::edit::EditPreview {
-            id: done.id,
-            start: entry.start,
-            end: entry.end,
-            mode,
-            linked: vec![],
-            overlap: None,
-        },
+    let description = || iced::widget::Id::new(ui::inline_edit::DESCRIPTION_ID);
+    // Escape: closed, nothing saved.
+    let effects = click(&mut app, id, "finished one");
+    assert!(effects.contains(&Effect::Focus(ui::inline_edit::DESCRIPTION_ID)));
+    app.update(Message::Inline(ui::inline_edit::Msg::Description(
+        "changed".into(),
     )));
-    click(&mut app, id, "Save");
+    key_in(&mut app, id, ui::inline_edit::DESCRIPTION_ID, Named::Escape);
+    assert!(app.inline.is_none());
+    assert!(find(&app, id, "finished one"), "old value shown");
+    // A click elsewhere (the reload icon) closes it too.
+    click(&mut app, id, "finished one");
+    app.update(Message::Inline(ui::inline_edit::Msg::Description(
+        "changed".into(),
+    )));
+    click(&mut app, id, iced::widget::Id::new(ui::REFRESH_ID));
+    assert!(app.inline.is_none(), "click away rolls back");
+    assert_eq!(commands(&mut rx), [Command::Refresh], "nothing saved");
+    // A click inside the edited row keeps it open.
+    click(&mut app, id, "finished one");
+    let mut sim = iced_test::simulator(app.view(id));
+    sim.click(description()).unwrap();
+    let messages: Vec<_> = sim.into_messages().collect();
+    assert!(messages.is_empty(), "{messages:?}");
+    // Enter: saved through the sync queue.
+    app.update(Message::Inline(ui::inline_edit::Msg::Description(
+        " changed ".into(),
+    )));
+    key_in(&mut app, id, ui::inline_edit::DESCRIPTION_ID, Named::Enter);
+    let Command::Change(Change::Edit { entry, linked, .. }) = next_command(&mut rx) else {
+        panic!("no edit")
+    };
+    assert_eq!((entry.id, entry.description.as_str()), (done.id, "changed"));
+    assert_eq!(linked, []);
+    assert!(app.inline.is_none());
+}
+
+#[test]
+fn a_refused_edit_reopens_in_place() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    click(&mut app, id, "finished one");
+    app.update(Message::Inline(ui::inline_edit::Msg::Description(
+        "typed".into(),
+    )));
+    app.update(Message::Inline(ui::inline_edit::Msg::Accept));
     assert!(matches!(
         next_command(&mut rx),
         Command::Change(Change::Edit { .. })
     ));
-    assert!(!find(&app, id, "Edit entry"));
-    app.update(Message::Core(worker::Event::Notice(
+    assert!(app.inline.is_none());
+    let effects = app.update(Message::Core(worker::Event::Notice(
         "Other entries changed meanwhile; check the edit again.".into(),
     )));
+    assert!(effects.contains(&Effect::Focus(ui::inline_edit::DESCRIPTION_ID)));
+    let mut sim = iced_test::simulator(app.view(id));
     assert!(
-        find(&app, id, "Edit entry"),
-        "reopened with the user's values"
+        sim.find("Other entries changed meanwhile; check the edit again.")
+            .is_ok()
     );
+    assert!(sim.find("typed").is_ok(), "reopened with the user's value");
+    drop(sim);
     // An accepted edit (a new snapshot) does not come back.
+    key_in(&mut app, id, ui::inline_edit::DESCRIPTION_ID, Named::Escape);
+    assert!(app.inline.is_none());
+    // Refused while another value is open: that one stays.
+    click(&mut app, id, "finished one");
+    app.update(Message::Inline(ui::inline_edit::Msg::Description(
+        "again".into(),
+    )));
+    app.update(Message::Inline(ui::inline_edit::Msg::Accept));
+    next_command(&mut rx);
+    let end = app.options.time_format.clock(done.end.unwrap());
+    click(&mut app, id, end.as_str());
+    rx.try_recv().ok(); // its preview request
+    let open = app.inline.as_ref().map(|e| e.dismissal.serial);
+    app.update(Message::Core(worker::Event::Notice("refused".into())));
+    assert_eq!(app.inline.as_ref().map(|e| e.dismissal.serial), open);
+}
+
+#[test]
+fn time_edits_show_overlap_and_linked_changes_in_place() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    let time = app.options.time_format;
+    let end = done.end.unwrap();
+    click(&mut app, id, time.clock(end).as_str());
+    let later = ui::time_input::TimeInput::local(end + jiff::SignedDuration::from_mins(10));
+    app.update(Message::Inline(ui::inline_edit::Msg::End(
+        ui::time_input::Msg::Time(later.time.clone()),
+    )));
+    // The next entry starts 5 minutes after this one ended: overlap.
+    let next_start = end + jiff::SignedDuration::from_mins(5);
+    let overlap = tt_core::edit::Overlap {
+        label: "Next one".into(),
+        other_start: next_start,
+        other_end: Some(next_start + jiff::SignedDuration::from_mins(30)),
+        adjusted: (done.start, Some(next_start)),
+        allowed: true,
+    };
+    answer_preview(&mut app, &mut rx, vec![], Some(overlap));
+    let warning = format!(
+        "This overlaps Next one ({} – {}).",
+        time.clock(next_start),
+        time.clock(next_start + jiff::SignedDuration::from_mins(30))
+    );
+    assert!(find(&app, id, &warning), "under the row");
+    assert!(find(&app, id, "Save anyway"));
+    key_in(&mut app, id, ui::inline_edit::END_TIME_ID, Named::Enter);
+    assert_eq!(
+        no_commands(&mut rx),
+        0,
+        "Enter does not save over an overlap"
+    );
+    click(&mut app, id, "Adjust");
+    let adjusted = answer_preview(&mut app, &mut rx, vec![], None);
+    assert_eq!(adjusted.end, Some(next_start), "moved to the boundary");
+    // Jibble's shared punch: the previous entry moves with this start.
     click(&mut app, id, "Cancel");
-    assert!(!find(&app, id, "Edit entry"));
+    assert!(app.inline.is_none());
+    click(&mut app, id, time.clock(done.start).as_str());
+    let earlier =
+        ui::time_input::TimeInput::local(done.start - jiff::SignedDuration::from_mins(15));
+    app.update(Message::Inline(ui::inline_edit::Msg::Start(
+        ui::time_input::Msg::Time(earlier.time.clone()),
+    )));
+    let new_start = earlier.parse("start").unwrap();
+    let previous = tt_core::edit::LinkedChange {
+        id: tt_core::model::EntryId::new(),
+        label: "Project A".into(),
+        start: (
+            done.start - jiff::SignedDuration::from_hours(1),
+            done.start - jiff::SignedDuration::from_hours(1),
+        ),
+        end: (Some(done.start), Some(new_start)),
+    };
+    answer_preview(&mut app, &mut rx, vec![previous.clone()], None);
+    let line = format!(
+        "Project A will end at {} instead of {}.",
+        time.clock(new_start),
+        time.clock(done.start)
+    );
+    assert!(find(&app, id, &line), "shared boundary shown before saving");
+    key_in(&mut app, id, ui::inline_edit::START_TIME_ID, Named::Enter);
+    let Command::Change(Change::Edit { entry, linked, .. }) = next_command(&mut rx) else {
+        panic!("no edit")
+    };
+    assert_eq!((entry.start, linked), (new_start, vec![previous]));
+}
+
+#[test]
+fn status_sits_at_the_right_of_the_footer() {
+    let (mut app, _dir) = app();
+    let id = open(&mut app);
+    let mut ui = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        iced::Size::new(800.0, 600.0),
+        app.view(id),
+    );
+    let (icon, label) = ui::status::label(&app.core_state.connectivity, |t| {
+        app.options.time_format.clock(t)
+    });
+    let bounds = ui
+        .find(format!("{icon} {label}"))
+        .expect("status shown")
+        .bounds();
+    assert!(
+        bounds.x + bounds.width > 800.0 - ui::style::STYLE.padding - 2.0,
+        "{bounds:?}"
+    );
 }
 
 /// A finished "Intranet" entry with a project-scoped "Review" activity, and
@@ -1661,13 +1851,11 @@ fn with_catalog_entry(app: &mut App) -> (window::Id, tt_core::model::TimeEntry) 
 fn inline_names(app: &mut App, id: window::Id, label: &str, typed: &str, key: Named) {
     let effects = click(app, id, label);
     assert!(
-        effects
-            .iter()
-            .any(|e| matches!(e, Effect::FocusInlineNames)),
+        effects.contains(&Effect::Focus(ui::inline_edit::NAMES_ID)),
         "the drop-down takes focus"
     );
     let mut ui = iced_test::simulator(app.view(id));
-    ui.click(iced::widget::Id::new(ui::inline_names::EDITOR_ID))
+    ui.click(iced::widget::Id::new(ui::inline_edit::NAMES_ID))
         .expect("drop-down shown");
     ui.typewrite(typed);
     ui.tap_key(Key::Named(key));
@@ -1682,7 +1870,7 @@ fn inline_client_project_enter_saves_escape_rolls_back() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);
     let (id, done) = with_catalog_entry(&mut app);
-    let editor = || iced::widget::Id::new(ui::inline_names::EDITOR_ID);
+    let editor = || iced::widget::Id::new(ui::inline_edit::NAMES_ID);
     // Escape: closed, nothing saved.
     inline_names(&mut app, id, "Intranet · Review", "acme", Named::Escape);
     assert!(
@@ -1716,9 +1904,10 @@ fn inline_client_project_enter_saves_escape_rolls_back() {
         iced_test::simulator(app.view(id)).find(editor()).is_err(),
         "closed after saving"
     );
-    // A refusal opens the edit dialog with the picked names.
+    // A refusal opens the drop-down again, with the reason.
     app.update(Message::Core(worker::Event::Notice("Refused".into())));
-    assert!(find(&app, id, "Edit entry"), "dialog reopened");
+    assert!(iced_test::simulator(app.view(id)).find(editor()).is_ok());
+    assert!(find(&app, id, "Refused"));
 }
 
 #[test]
@@ -1726,9 +1915,9 @@ fn a_dialog_closes_the_inline_drop_down() {
     let (mut app, _dir) = app();
     let (id, _) = with_catalog_entry(&mut app);
     click(&mut app, id, "Intranet · Review");
-    assert!(app.inline_names.is_some());
+    assert!(app.inline.is_some());
     app.update(Message::ShowStart(true));
-    assert!(app.inline_names.is_none(), "closed under the Start dialog");
+    assert!(app.inline.is_none(), "closed under the Start dialog");
 }
 
 mod idle;

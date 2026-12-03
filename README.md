@@ -7,7 +7,7 @@ A small, native time tracker for the menu bar on macOS, Windows and Linux, built
 ## Features
 
 - Start and stop tracking with client, project, activity and description; backdate the start time
-- Time entry history, newest first, with day totals; click an entry to edit it, change its client and project inline, or delete it
+- Time entry history, newest first, with day totals; click any value of an entry to edit it in place, or delete it
 - Menu bar / tray icon with the running time (`HH:MM:SS`)
 - Idle detection (inactivity, sleep, screen lock) with ask, notify, pause or stop actions
 - Breaks, recorded as breaks in backends that support them

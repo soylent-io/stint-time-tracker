@@ -18,7 +18,7 @@ fn off_until_enabled_then_start_opens_the_dialog_with_nothing_running() {
     let mut rx = with_core(&mut s.app);
     let main = open_kind(&mut s.app, WindowKind::Main);
     assert!(!find(&s.app, main, ui::pomodoro::START));
-    assert!(!last_menu(&s).items[4].visible, "tray item hidden");
+    assert!(!last_menu(&s).items[6].visible, "tray item hidden");
 
     enable(&mut s);
     assert!(s.app.settings().pomodoro.enabled);
@@ -26,7 +26,7 @@ fn off_until_enabled_then_start_opens_the_dialog_with_nothing_running() {
         commands(&mut rx).as_slice(),
         [Command::SaveSettings(_)]
     ));
-    assert_eq!(last_menu(&s).items[4].label, ui::pomodoro::START);
+    assert_eq!(last_menu(&s).items[6].label, ui::pomodoro::START);
     assert!(find(&s.app, main, ui::pomodoro::START));
 
     pick(&mut s.app, "pomodoro-start");
@@ -50,7 +50,7 @@ fn start_with_an_entry_counts_down_in_window_and_tray() {
     pick(&mut s.app, "pomodoro-start");
     assert!(s.app.pomodoro.phase().is_some());
     assert_eq!(shown(&s.app).tooltip, "Work 1/4 — 25 min left");
-    let item = &last_menu(&s).items[4];
+    let item = &last_menu(&s).items[6];
     assert!(matches!(&item.kind, ItemKind::Submenu(c) if c.len() == 2));
     assert!(s.app.pomodoro.due().is_some(), "phase timer runs");
     let main = open_kind(&mut s.app, WindowKind::Main);
@@ -108,5 +108,5 @@ fn turning_pomodoro_off_stops_it() {
     pick(&mut s.app, "pomodoro-start");
     s.app.update(Message::Pomodoro(Msg::Enabled(false)));
     assert!(s.app.pomodoro.phase().is_none());
-    assert!(!last_menu(&s).items[4].visible);
+    assert!(!last_menu(&s).items[6].visible);
 }

@@ -1,23 +1,18 @@
 # Editing and deleting entries
 
-## Editing
+## Editing in place
 
-Click a row in the history, or the running entry in the top row, to open the edit dialog ("Edit entry" shows while the pointer is over it). Its icons (start again, delete, the sync mark for details) and Stop keep their own actions. When the provider does not allow editing, nothing opens and hovering shows why. You can change:
+Every value of a history row, and of the running entry in the top row, is edited where it is shown; there is no edit dialog. Click a value (it is highlighted while the pointer is over it) and it turns into its input, with the cursor in it:
 
-- start date and time and end date and time (`YYYY-MM-DD`, `HH:MM`, local time zone);
-- client, project and activity, using the same selectors as the start form (recently used first; picking a project fills in its client);
-- the description;
-- **Sync as**, when the provider offers more than one sync mode (e.g. Jibble clock in/out or hour entries).
+- **Client / project** (with the activity, when the provider has activities): a search field with a drop-down of "Client / Project" items and, with activities, "Client / Project · Activity". Type any part of the names (e.g. `acme web` finds "Acme / Website"), pick one with the mouse or the arrow keys and **Enter**: it is saved at once. The project's client comes with it; picking a project alone keeps an activity that belongs to it and clears one that does not. On a break the drop-down lists the break types.
+- **Description**: a text field; **Enter** saves.
+- **Start or end time**: the start and end date (`YYYY-MM-DD`) and time (`HH:MM`, local time zone) open together, one under the other, and **Sync as** below them when the provider offers more than one sync mode (e.g. Jibble clock in/out or hour entries). **Enter** (or **Save** under the row) saves.
 
-A time field you don't touch keeps its exact value, seconds included.
+**Escape**, or a click outside the entry, closes the input and restores the old value without saving. Clicking another value of the same entry switches to it. The icons (start again, delete, the sync mark) and Stop keep their own actions. When the provider does not allow editing, nothing opens and hovering the row shows why. If a save is refused (e.g. other entries changed meanwhile), the input opens again with your value and the reason above the history.
 
-## Changing client and project inline
+A time field you don't touch keeps its exact value, seconds included. The running entry has no end field: stop it from the main window instead. Clicking its elapsed time or "since" opens its start; moving it earlier makes the elapsed time grow accordingly.
 
-Click the project/client label of a row or of the running entry: it turns into a search field with a drop-down of "Client / Project". Type any part of the names (e.g. `acme web` finds "Acme / Website"), pick one with the mouse or the arrow keys, and press **Enter**: the change is saved at once and synced like any edit. The project's client comes with it, and an activity that does not belong to the new project is cleared. **Escape** or a click elsewhere closes the field without saving. If the provider refuses the change, the edit dialog opens with your choice.
-
-The running entry has no end field: stop it from the main window instead. Moving its start earlier makes the elapsed time grow accordingly.
-
-While the dialog checks the new times against your other entries ("Checking…", usually a moment), Save waits. **Save** stays disabled with the reason shown when:
+While new times are checked against your other entries ("Checking…" under the row, usually a moment), Enter waits and saves once the check is clear. The reason is shown under the row, and nothing is saved, when:
 
 - the end is not after the start;
 - the start or end is in the future;
@@ -25,14 +20,14 @@ While the dialog checks the new times against your other entries ("Checking…",
 
 ## Overlaps
 
-If the new times overlap another entry, the dialog names that entry and its times and offers:
+If the new times overlap another entry, the row names that entry and its times and offers:
 
 - **Adjust**: moves your start to the end of the other entry, or your end to its start.
 - **Save anyway**: keeps the overlap. It is not offered where the provider cannot record overlapping entries (e.g. Jibble clock in/out).
 
 ## Changes to other entries
 
-Some providers link entries. For example, in Jibble's clock in/out, one punch ends an entry and starts the next. When an edit also changes such an entry, the dialog lists it before you save, e.g. "Project A will end at 10:15 instead of 10:30." Saving applies all listed changes together. If the provider's data changed meanwhile so that other entries would be affected, the app asks you to check the edit again.
+Some providers link entries. For example, in Jibble's clock in/out, one punch ends an entry and starts the next. When an edit also changes such an entry, the row lists it before you save, e.g. "Project A will end at 10:15 instead of 10:30." Enter (or Save) applies all listed changes together. If the provider's data changed meanwhile so that other entries would be affected, the app asks you to check the edit again.
 
 ## Deleting
 
@@ -46,4 +41,4 @@ Changing **Sync as** removes the entry at the provider and creates it again in t
 
 ## When the provider does not allow it
 
-If the provider does not allow editing or deleting (Jibble, for example, can forbid edits for an organization), **Edit** or **Delete** is disabled. Hovering over it shows the reason, e.g. "Jibble does not allow editing entries."
+If the provider does not allow editing or deleting (Jibble, for example, can forbid edits for an organization), clicking a value opens nothing and **Delete** is disabled. Hovering over them shows the reason, e.g. "Jibble does not allow editing entries."

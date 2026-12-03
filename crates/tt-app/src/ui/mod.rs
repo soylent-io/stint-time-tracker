@@ -3,11 +3,10 @@
 pub mod about;
 pub mod catch_up;
 pub mod connect;
-pub mod edit_entry;
 pub mod history;
 pub mod icons;
 pub mod idle_prompt;
-pub mod inline_names;
+pub mod inline_edit;
 pub mod names;
 pub mod pomodoro;
 pub mod running_entry;
@@ -93,11 +92,10 @@ pub struct MainView<'a> {
     /// phase and the long-break interval.
     pub pomodoro: Option<(Option<&'a tt_core::pomodoro::Phase>, u32)>,
     pub history: &'a history::HistoryView,
-    /// The open inline client/project drop-down.
-    pub inline_names: Option<&'a inline_names::InlineNames>,
+    /// The open in-place editor.
+    pub inline: Option<&'a inline_edit::InlineEdit>,
     /// The running entry's label color (resolved once per snapshot).
     pub running_color: Option<tt_core::model::Rgb>,
-    pub edit: Option<&'a edit_entry::EditDialog>,
     /// The entry the delete question is about.
     pub confirm_delete: Option<&'a TimeEntry>,
     pub now: Timestamp,
@@ -163,7 +161,8 @@ fn top_row<'a>(view: &MainView<'a>) -> Element<'a, Message> {
                 view.time,
                 view.running_color,
                 view.history.edit_blocked(),
-                view.inline_names,
+                view.inline,
+                view.core,
                 Message::Running,
             ),
             running_entry::actions(
@@ -203,10 +202,10 @@ pub fn catch_up_waiting(core: &AppState) -> Option<String> {
     })
 }
 
-/// Connection status and entries waiting for catch-up; Settings, About and
-/// Quit only when there is no tray menu.
+/// Entries waiting for catch-up; Settings, About and Quit only when there
+/// is no tray menu; the connection status at the right.
 fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
-    let mut footer = row![status::bar(&view.core.connectivity, view.time)]
+    let mut footer = row![]
         .push(catch_up_waiting(view.core).map(|label| {
             button(style::small(label))
                 .style(button::text)
@@ -225,26 +224,23 @@ fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
             button(style::small("Quit")).on_press(Message::Quit).into(),
         ]);
     }
-    footer.into()
+    footer
+        .push(status::bar(&view.core.connectivity, view.time))
+        .into()
 }
 
-/// The start form with Cancel, as a dialog.
+/// The start form, as a dialog.
 fn start_dialog<'a>(view: &MainView<'a>, form: &'a start_form::StartForm) -> Element<'a, Message> {
-    style::form_dialog(
-        column![
-            start_form::view(
-                form,
-                view.core,
-                view.now,
-                view.time,
-                // Not while a cycle is active: it would restart.
-                matches!(view.pomodoro, Some((None, _))),
-                Message::StartForm,
-            ),
-            button(style::body("Cancel")).on_press(Message::ShowStart(false)),
-        ]
-        .spacing(STYLE.spacing),
-    )
+    style::form_dialog(start_form::view(
+        form,
+        view.core,
+        view.now,
+        view.time,
+        // Not while a cycle is active: it would restart.
+        matches!(view.pomodoro, Some((None, _))),
+        Message::ShowStart(false),
+        Message::StartForm,
+    ))
     .into()
 }
 
@@ -268,22 +264,18 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
         .push(history::view(
             view.history,
             view.core,
-            view.inline_names,
+            view.inline,
+            view.now,
             Message::History,
         ))
         .push(rule::horizontal(1))
         .push(footer(view))
         .padding(STYLE.padding);
+    let content = inline_edit::root(content, view.inline.map(|e| &e.dismissal), |serial| {
+        Message::Inline(inline_edit::Msg::Cancel(serial))
+    });
 
-    let dialog: Option<Element<'a, Message>> = if let Some(dialog) = view.edit {
-        Some(edit_entry::view(
-            dialog,
-            view.core,
-            view.now,
-            view.time,
-            Message::Edit,
-        ))
-    } else if let Some(entry) = view.confirm_delete {
+    let dialog: Option<Element<'a, Message>> = if let Some(entry) = view.confirm_delete {
         Some(confirm_delete(entry, view.time))
     } else if let Some(form) = view.start_form {
         Some(start_dialog(view, form))

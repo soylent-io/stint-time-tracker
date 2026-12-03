@@ -52,7 +52,7 @@ impl Prompt {
     }
 
     pub fn refresh(&mut self, core: &AppState) {
-        self.names.refresh(core, false);
+        self.names.refresh(core);
     }
 
     /// The answer, once the user gave one.

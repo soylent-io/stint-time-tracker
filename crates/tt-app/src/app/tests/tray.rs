@@ -112,13 +112,13 @@ fn tray_is_created_by_the_first_message_after_boot() {
 #[test]
 fn menu_follows_state_and_skips_identical_updates() {
     let mut s = linux();
-    assert_eq!(last_menu(&s).items[0].label, "Not tracking");
+    assert_eq!(last_menu(&s).items[2].label, "Not tracking");
     let count = s.menus.lock().unwrap().len();
 
     let running = running_since(jiff::Timestamp::now(), "Website");
     core_state(&mut s.app, running.clone());
     let menu = last_menu(&s);
-    assert!(menu.items[0].label.starts_with("Website — since "));
+    assert!(menu.items[2].label.starts_with("Website — since "));
     let stop = menu.items.iter().find(|i| i.label == "Stop").unwrap();
     assert!(stop.enabled, "Stop enabled");
     core_state(&mut s.app, running);
@@ -410,8 +410,8 @@ async fn tray_starts_recent_projects_and_stops_through_core() {
     pick(&mut s.app, "stop");
     pump(&mut s.app, &mut events, |a| running_project(a).is_none()).await;
     let menu = last_menu(&s);
-    assert_eq!(menu.items[0].label, "Not tracking");
-    let ItemKind::Submenu(items) = &menu.items[2].kind else {
+    assert_eq!(menu.items[2].label, "Not tracking");
+    let ItemKind::Submenu(items) = &menu.items[4].kind else {
         panic!("Start is a submenu")
     };
     assert_eq!(items[0].label, "Acme / Website");
@@ -422,7 +422,7 @@ async fn tray_starts_recent_projects_and_stops_through_core() {
     assert_eq!(running.client.as_deref(), Some("Acme"));
     assert_eq!(running.project.as_deref(), Some("Website"));
     assert_eq!(running.description, "");
-    assert!(last_menu(&s).items[0].label.starts_with("Website — since "));
+    assert!(last_menu(&s).items[2].label.starts_with("Website — since "));
 
     // Switch: picking another recent project stops the running entry first.
     tx.send(start(None, "Docs")).unwrap();

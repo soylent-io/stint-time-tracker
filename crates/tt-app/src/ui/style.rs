@@ -132,6 +132,17 @@ pub fn tooltip_at<'a, M: 'a>(
     .into()
 }
 
+/// `content`, with `reason` (why it is read-only) as its tooltip below it.
+pub fn blocked<'a, M: 'a>(
+    content: impl Into<iced::Element<'a, M>>,
+    reason: Option<&str>,
+) -> iced::Element<'a, M> {
+    match reason {
+        Some(reason) => tooltip_at(content, reason, iced::widget::tooltip::Position::Bottom),
+        None => content.into(),
+    }
+}
+
 /// `content` with `text` as its tooltip above it.
 pub fn with_tooltip<'a, M: 'a>(
     content: impl Into<iced::Element<'a, M>>,
@@ -155,17 +166,14 @@ pub fn action_button<'a, M: Clone + 'a>(label: &'a str, msg: Option<M>) -> iced:
     .into()
 }
 
-/// A surface that acts on a click anywhere outside its own buttons (a
-/// history row, the running entry): transparent, the weak background on
-/// hover, a pointer cursor while `msg` is set.
-pub fn clickable<'a, M: Clone + 'a>(
+/// A value that opens its in-place editor on a click: transparent, the
+/// weak background on hover, a pointer cursor.
+pub fn field<'a, M: Clone + 'a>(
     content: impl Into<iced::Element<'a, M>>,
-    msg: Option<M>,
 ) -> iced::widget::Button<'a, M> {
     use iced::widget::button;
     button(content)
-        .padding([2.0, 4.0])
-        .width(iced::Length::Fill)
+        .padding([1.0, 2.0])
         .style(|theme: &iced::Theme, status| {
             let palette = theme.extended_palette();
             button::Style {
@@ -176,27 +184,6 @@ pub fn clickable<'a, M: Clone + 'a>(
                 ..button::Style::default()
             }
         })
-        .on_press_maybe(msg)
-}
-
-/// A history row or the running entry: a click opens the edit dialog, with
-/// "Edit entry" below it (or why editing is `blocked`). While its inline
-/// drop-down is open (`editing_here`) it is a plain surface: no tooltip
-/// over the list, and a click elsewhere only closes the drop-down.
-pub fn edit_surface<'a, M: Clone + 'a>(
-    content: impl Into<iced::Element<'a, M>>,
-    editing_here: bool,
-    blocked: Option<&str>,
-    on_edit: M,
-) -> iced::Element<'a, M> {
-    if editing_here {
-        return clickable(content, None).into();
-    }
-    tooltip_at(
-        clickable(content, blocked.is_none().then_some(on_edit)),
-        blocked.unwrap_or("Edit entry").to_owned(),
-        iced::widget::tooltip::Position::Bottom,
-    )
 }
 
 /// Client, project and activity names on one line that never wraps: cut
@@ -228,7 +215,7 @@ pub fn one_line<'a, M: 'a>(
                 })
         }
     };
-    // Shrink: the rest of the line stays free (a row clicked there edits).
+    // Shrink: as wide as the text, at most the space left.
     with_tooltip(container(pill).width(Length::Shrink).clip(true), names)
 }
 

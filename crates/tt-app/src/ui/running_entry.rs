@@ -8,14 +8,14 @@ use jiff::Timestamp;
 use tt_core::breaks;
 use tt_core::model::{BreakType, Rgb, TimeEntry};
 use tt_core::timer::{self, format_hms};
-use tt_core::worker::Command;
+use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
-use super::inline_names::{self, InlineNames};
-use super::style::{ACTION_WIDTH, STYLE, action_button, edit_surface, one_line, small};
+use super::inline_edit::{self, InlineEdit, Target};
+use super::style::{self, ACTION_WIDTH, STYLE, action_button, small};
 use super::time_input::{self, TimeInput};
 
-/// Widget id of the running entry's clickable summary.
+/// Widget id of the running entry's summary.
 pub const SUMMARY_ID: &str = "running";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,13 +25,11 @@ pub enum Msg {
     /// Choose an end time (`true`) or go back to now.
     StopAt(bool),
     Time(time_input::Msg),
-    /// Open the edit dialog (handled by the app).
-    Edit,
     /// Take a break of this type now.
     TakeBreak(String),
     EndBreak,
-    /// The inline client/project drop-down (handled by the app).
-    Names(inline_names::Msg),
+    /// The in-place editor (handled by the app).
+    Inline(inline_edit::Msg),
 }
 
 /// "Stop at" input while the user picks an earlier end.
@@ -40,7 +38,7 @@ pub struct RunningView {
     pub stop_at: Option<TimeInput>,
 }
 
-/// "Project · Client · Activity", "No project", or the break's name.
+/// "Client / Project · Activity", "No project", or the break's name.
 pub fn title(entry: &TimeEntry) -> String {
     if entry.is_break() {
         return breaks::name(entry).to_owned();
@@ -78,7 +76,7 @@ impl RunningView {
         match msg {
             Msg::StopAt(on) => time_input::toggle(&mut self.stop_at, on, now),
             Msg::Time(m) => time_input::edit(&mut self.stop_at, m),
-            Msg::Edit | Msg::Names(_) => {}
+            Msg::Inline(_) => {}
             Msg::TakeBreak(break_type) => {
                 entry.filter(|e| !e.is_break())?;
                 return Some(Command::TakeBreak {
@@ -127,9 +125,9 @@ fn break_control<'a, M: Clone + 'static>(
 }
 
 /// The middle of the top row: elapsed time and start, names on one line
-/// (on the project's `color`; click to change them inline) and the
-/// description. A click elsewhere on it opens the edit dialog, unless
-/// `edit_blocked` gives why not.
+/// (on the project's `color`) and the description, each edited in place on
+/// a click (the elapsed time and start open the start), unless
+/// `edit_blocked` gives why not; the open editor's notice below them.
 #[allow(clippy::too_many_arguments)]
 pub fn summary<'a, M: Clone + 'static>(
     entry: &'a TimeEntry,
@@ -137,38 +135,49 @@ pub fn summary<'a, M: Clone + 'static>(
     time: TimeFormat,
     color: Option<Rgb>,
     edit_blocked: Option<&str>,
-    editing: Option<&'a InlineNames>,
+    editing: Option<&'a InlineEdit>,
+    core: &AppState,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let names = inline_names::view(
-        &title(entry),
-        color,
-        STYLE.text_size,
-        (edit_blocked.is_none() && !entry.is_break()).then_some(entry.id),
-        editing,
-        move |m| wrap(Msg::Names(m)),
-    );
+    let inline = move |m| wrap(Msg::Inline(m));
+    let open = edit_blocked.is_none().then_some(entry.id);
+    let since = inline_edit::times_editor(entry.id, editing, &core.capabilities.sync_modes, inline)
+        .unwrap_or_else(|| {
+            inline_edit::value(
+                column![
+                    text(format_hms(now.duration_since(entry.start))).size(STYLE.title_size),
+                    small(format!("since {}", time.clock(entry.start))),
+                ],
+                open.map(|id| inline(inline_edit::Msg::Open(id, Target::Start))),
+            )
+        });
     let content = row![
+        since,
         column![
-            text(format_hms(now.duration_since(entry.start))).size(STYLE.title_size),
-            small(format!("since {}", time.clock(entry.start))),
-        ],
-        column![
-            names,
-            one_line(&entry.description, None, STYLE.small_text_size),
+            inline_edit::names(&title(entry), color, STYLE.text_size, open, editing, inline),
+            inline_edit::description(
+                &entry.description,
+                open.filter(|_| !entry.is_break()),
+                editing,
+                inline
+            ),
         ]
         .spacing(2)
         .width(Length::Fill),
     ]
     .spacing(STYLE.spacing)
     .align_y(Alignment::Center);
-    let surface = edit_surface(
-        content,
-        editing.is_some_and(|e| e.id == entry.id),
-        edit_blocked,
-        wrap(Msg::Edit),
-    );
-    container(surface).id(SUMMARY_ID).width(Length::Fill).into()
+    let content = style::blocked(content, edit_blocked);
+    let col = column![content]
+        .push(inline_edit::notice(
+            entry.id, editing, core, now, time, inline,
+        ))
+        .spacing(STYLE.spacing / 2.0);
+    let summary = container(col).id(SUMMARY_ID).width(Length::Fill);
+    inline_edit::area(
+        summary,
+        editing.filter(|e| e.id == entry.id).map(|e| &e.dismissal),
+    )
 }
 
 /// The right of the top row: Stop over "Stop at…" and the break control;
@@ -241,8 +250,10 @@ mod tests {
         now: Timestamp,
         types: &[BreakType],
     ) -> Element<'a, Msg> {
+        // Leaked: lives as long as the test's widgets.
+        let core: &'static AppState = Box::leak(Box::default());
         iced::widget::column![row![
-            summary(e, now, H24, None, None, None, |m| m),
+            summary(e, now, H24, None, None, None, core, |m| m),
             actions(state, e, now, types, |m| m)
         ]]
         .push(stop_at(state, e, now, |m| m))
@@ -256,36 +267,68 @@ mod tests {
         let now = at(10, 5) + SignedDuration::from_secs(3);
         let tz = jiff::tz::TimeZone::system();
         let mut ui = iced_test::simulator(top(&state, &e, now, &[]));
-        assert!(ui.find("Website · Acme").is_ok());
+        assert!(ui.find("Acme / Website").is_ok(), "client first");
         assert!(ui.find("01:05:03").is_ok());
-        assert!(
-            ui.find(format!("since {}", H24.clock_in(at(9, 0), &tz)))
-                .is_ok()
-        );
+        let since = format!("since {}", H24.clock_in(at(9, 0), &tz));
+        assert!(ui.find(since.as_str()).is_ok());
         assert!(ui.find("homepage").is_ok());
-        ui.click("homepage").unwrap();
+        let open = |target| Msg::Inline(inline_edit::Msg::Open(e.id, target));
+        let msgs = |label: &str| {
+            let mut ui = iced_test::simulator(top(&state, &e, now, &[]));
+            ui.click(label).unwrap();
+            ui.into_messages().collect::<Vec<_>>()
+        };
+        assert_eq!(msgs("homepage"), [open(Target::Description)]);
+        assert_eq!(msgs("Acme / Website"), [open(Target::Names)]);
         assert_eq!(
-            ui.into_messages().collect::<Vec<_>>(),
-            [Msg::Edit],
-            "a click on it edits"
+            msgs("01:05:03"),
+            [open(Target::Start)],
+            "elapsed opens the start"
         );
-        let mut ui = iced_test::simulator(top(&state, &e, now, &[]));
-        ui.click("Website · Acme").unwrap();
-        assert_eq!(
-            ui.into_messages().collect::<Vec<_>>(),
-            [Msg::Names(inline_names::Msg::Open(e.id))],
-            "the names label opens the drop-down instead"
-        );
+        assert_eq!(msgs(&since), [open(Target::Start)]);
         assert_eq!(title(&TimeEntry::started(at(9, 0))), "No project");
+    }
+
+    #[test]
+    fn start_editor_in_place_without_end() {
+        let e = running();
+        let core = AppState::default();
+        let edit = InlineEdit::open(1, e.clone(), Target::Start, &core);
+        let mut ui = iced_test::simulator(summary(
+            &e,
+            at(10, 0),
+            H24,
+            None,
+            None,
+            Some(&edit),
+            &core,
+            |m| m,
+        ));
+        assert!(ui.find(Id::new(inline_edit::START_TIME_ID)).is_ok());
+        assert!(
+            ui.find(Id::new(inline_edit::END_TIME_ID)).is_err(),
+            "no end while running"
+        );
+        assert!(ui.find("Acme / Website").is_ok(), "names stay");
     }
 
     #[test]
     fn blocked_edit_sends_nothing() {
         let e = running();
-        let mut ui =
-            iced_test::simulator(summary(&e, at(10, 0), H24, None, Some("No"), None, |m| m));
+        let core = AppState::default();
+        let mut ui = iced_test::simulator(summary(
+            &e,
+            at(10, 0),
+            H24,
+            None,
+            Some("No"),
+            None,
+            &core,
+            |m| m,
+        ));
         ui.click(Id::new(SUMMARY_ID)).unwrap();
-        ui.click("Website · Acme").unwrap();
+        ui.click("Acme / Website").unwrap();
+        ui.click("homepage").unwrap();
         assert_eq!(ui.into_messages().count(), 0);
     }
 

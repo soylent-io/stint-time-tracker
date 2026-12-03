@@ -18,22 +18,22 @@ The app SHALL let the user start a time entry with an optional client, optional 
 - **THEN** the running entry has that project, the project's client and the description
 
 ### Requirement: Project choice filtered by client
-When a client is chosen, the project selector SHALL list only that client's projects. When no client is chosen it SHALL list all projects. Choosing a project that belongs to a client MUST set that client.
+The Start dialog SHALL offer the project as one searchable list of "Client / Project" items (the project alone without a client; with "· Activity" variants when the provider has activities, and "No project"), so typing a client's name narrows the list to that client's projects. Picking a project MUST set its client.
 
 #### Scenario: Client narrows projects
-- **WHEN** the user chooses client "Acme"
+- **WHEN** the user types "acme" into the project choice
 - **THEN** only Acme's projects are offered
 
 #### Scenario: Project implies client
-- **WHEN** no client is chosen and the user picks a project belonging to "Acme"
-- **THEN** the client field shows "Acme"
+- **WHEN** the user picks "Acme / Website"
+- **THEN** the entry to start has client Acme and project Website
 
 ### Requirement: Recently used first
-Client, project and activity selectors SHALL list the five most recently used items first, followed by all items alphabetically.
+The Start dialog's project list SHALL list the recently used projects first (most recent first), followed by all others alphabetically.
 
 #### Scenario: Recent project on top
-- **WHEN** the user opens the project selector after tracking project "Website" yesterday
-- **THEN** "Website" appears in the recent section
+- **WHEN** the user opens the project choice after tracking project "Website" yesterday
+- **THEN** "Website" (with its client) appears before projects not used recently
 
 ### Requirement: Start time rules
 The start time SHALL default to now. It MAY be set in the past when the provider supports backdated starts. It MUST NOT be in the future.
@@ -80,7 +80,7 @@ The app SHALL let the user stop the running entry. The end time SHALL default to
 - **THEN** Stop is disabled and the form explains why
 
 ### Requirement: Running entry display
-While an entry runs, the main window's top row SHALL show the elapsed time as `HH:MM:SS` updated every second, the start time, the client, project and activity on one line, and the description. Clicking the running entry SHALL open its edit dialog (see `time-entry-editing`).
+While an entry runs, the main window's top row SHALL show the elapsed time as `HH:MM:SS` updated every second, the start time, the client, project and activity on one line as `Client / Project · Activity`, and the description. Each of these SHALL be edited in place on click (see `time-entry-editing`): the elapsed time and start time open the start time, the label opens the project choice, the description its text field.
 
 #### Scenario: Elapsed time updates
 - **WHEN** an entry has run for 1 hour 5 minutes 3 seconds
@@ -92,7 +92,7 @@ While an entry runs, the main window's top row SHALL show the elapsed time as `H
 
 #### Scenario: Click to edit
 - **WHEN** the user clicks the running entry's elapsed time
-- **THEN** the edit dialog opens for the running entry
+- **THEN** its start date and time inputs open in place in the top row, focused
 
 ### Requirement: Start again
 The app SHALL let the user start a new entry from any previous entry, copying its client, project, activity and description, starting now.
@@ -102,15 +102,23 @@ The app SHALL let the user start a new entry from any previous entry, copying it
 - **THEN** a running entry starts now with the same client, project, activity and description
 
 ### Requirement: Start dialog
-The main window SHALL offer a "Start…" button at the right of its top row while no entry runs; it opens the start form in a modal dialog over the window. Starting an entry or choosing Cancel SHALL close the dialog; while the start time is invalid the dialog stays open and shows why.
+The "Start…" button at the right of the top row (while no entry runs) SHALL open the start form in a modal dialog. The form SHALL show the project (with client and activity) and the start time as values that open in place on click (Enter accepts, Escape restores), and the description field. Start (with Start Pomodoro when offered) and Cancel SHALL share one row; there is no "Set time" button. Start and Cancel SHALL close the dialog; an invalid start time keeps it open and shows why.
 
 #### Scenario: Open and start
-- **WHEN** the user presses "Start…" in the main window, picks a project and presses Start in the dialog
+- **WHEN** the user presses "Start…" in the main window, clicks the project value, picks a project and presses Start in the dialog
 - **THEN** the entry starts and the dialog closes
 
 #### Scenario: Cancel
 - **WHEN** the Start dialog is open and the user chooses Cancel
 - **THEN** the dialog closes and no entry starts
+
+#### Scenario: One button row
+- **WHEN** the Start dialog is open
+- **THEN** Start and Cancel sit side by side in one row, and no "Set time" button is shown
+
+#### Scenario: Start time in place
+- **WHEN** the user clicks the start value "now (10:05)", enters 09:30 and presses Enter
+- **THEN** the start value shows 09:30; pressing Escape instead keeps "now"
 
 #### Scenario: Invalid start time
 - **WHEN** the user sets a start time in the future in the Start dialog

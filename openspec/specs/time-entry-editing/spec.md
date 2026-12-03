@@ -7,40 +7,52 @@ Lets the user correct or remove existing time entries, including the running one
 ## Requirements
 
 ### Requirement: Edit all attributes
-The app SHALL let the user edit an entry's start date and time, end date and time, client, project, activity (when supported), and description, using the same selectors and rules as the start form.
+The app SHALL let the user edit an entry's start date and time, end date and time, client, project, activity (when supported), description, and a break's type, each in place where the entry shows it, using the same rules as the start form. There SHALL be no edit dialog.
 
 #### Scenario: Change project and description
-- **WHEN** the user changes an entry's project and description and saves
+- **WHEN** the user changes an entry's project and then its description in place
 - **THEN** the history shows the new values with a pending sync state, and the provider receives the change
 
 #### Scenario: Change times
-- **WHEN** the user moves an entry's start from 09:00 to 08:30 and saves
+- **WHEN** the user moves an entry's start from 09:00 to 08:30 in place and presses Enter
 - **THEN** the entry's duration grows by 30 minutes and the day total updates
 
+#### Scenario: No dialog
+- **WHEN** the user clicks any value of a history row or the running entry
+- **THEN** no dialog opens over the window; the value turns into its input where it was shown
+
 ### Requirement: Edit time validation
-The end MUST be later than the start, and neither MUST be in the future. Invalid values SHALL disable Save and show the reason.
+The end MUST be later than the start, and neither MUST be in the future. While edited times are invalid, the reason SHALL be shown in place under the edited entry and Enter SHALL NOT save.
 
 #### Scenario: End before start
 - **WHEN** the user sets the end earlier than the start
-- **THEN** Save is disabled and the dialog says the end must be after the start
+- **THEN** the row says the end must be after the start, and Enter saves nothing
 
 #### Scenario: Future end
 - **WHEN** the user sets the end later than now
-- **THEN** Save is disabled and the dialog says the end cannot be in the future
+- **THEN** the row says the time cannot be in the future, and Enter saves nothing
 
 ### Requirement: Overlap warning
-When edited times overlap another entry, the app SHALL warn and name the overlapping entry, offering to adjust the times or save anyway. Save anyway MUST NOT be offered when the entry's sync mode cannot represent overlaps.
+When edited times overlap another entry, the app SHALL warn in place under the edited entry and name the overlapping entry, offering to adjust the times or save anyway; Enter SHALL NOT save while the warning shows. Save anyway MUST NOT be offered when the entry's sync mode cannot represent overlaps.
 
 #### Scenario: Overlap with neighbour
 - **WHEN** the user extends an entry's end past the next entry's start
-- **THEN** the dialog warns, names the next entry and offers "Adjust" and "Save anyway"
+- **THEN** the row warns, names the next entry and offers "Adjust" and "Save anyway"
+
+#### Scenario: Adjust
+- **WHEN** the overlap warning shows and the user chooses Adjust
+- **THEN** the edited times move to the other entry's boundary and stay open for saving
 
 ### Requirement: Edit the running entry
-The app SHALL let the user edit the running entry's start, client, project, activity and description. Its end MUST NOT be editable while it runs.
+The app SHALL let the user edit the running entry's start, client, project, activity and description in place in the main window's top row. Its end MUST NOT be editable while it runs.
 
 #### Scenario: Fix running start time
-- **WHEN** the user changes the running entry's start to 15 minutes earlier
+- **WHEN** the user clicks the running entry's start time, changes it to 15 minutes earlier and presses Enter
 - **THEN** the elapsed time increases by 15 minutes and the change syncs
+
+#### Scenario: No end while running
+- **WHEN** the user opens the running entry's start time
+- **THEN** only the start date and time are offered
 
 ### Requirement: Change sync mode
 Where the provider offers more than one sync mode, the app SHALL let the user change an entry's sync mode. The app MUST remove the entry at the provider in the old mode and create it in the new mode, and MUST keep the local entry if either step fails.
@@ -83,53 +95,73 @@ When the provider does not support editing or deleting, the corresponding action
 - **THEN** the delete action is disabled and its tooltip names the limitation
 
 ### Requirement: Linked changes shown before saving
-When the provider reports that an edit also changes other entries, such as a neighbour sharing a boundary or an entry being split, the edit view SHALL list each affected entry with its new times before saving, and saving SHALL apply the edit and all listed changes together.
+When the provider reports that an edit also changes other entries, such as a neighbour sharing a boundary (a Jibble punch shared with the neighbouring entry) or an entry being split, the app SHALL list each affected entry with its new times in place under the edited entry before saving, and saving SHALL apply the edit and all listed changes together.
 
 #### Scenario: Neighbour shares the boundary
 - **WHEN** the provider reports that changing B's start from 10:30 to 10:15 also ends A at 10:15
-- **THEN** the edit view shows that A will end at 10:15 instead of 10:30, and after saving both entries show the new times
+- **THEN** B's row shows that A will end at 10:15 instead of 10:30, and after Enter both entries show the new times
+
+#### Scenario: Linked change from a sync mode change
+- **WHEN** a sync mode change also moves another entry
+- **THEN** the row lists the moved entry with Save and Cancel, and nothing is saved until the user chooses Save
 
 ### Requirement: Click to edit
-Clicking a history row or the running entry SHALL open the edit dialog for that entry. Rows and the running entry SHALL show a hover background, a pointer cursor and an "Edit entry" tooltip. Buttons inside them (start again, delete, the not-synced mark, the project label, Stop, Stop at…, break controls) SHALL only do their own action. When the provider does not allow editing, clicking does nothing and the tooltip gives the reason.
+Each value of a history row or the running entry SHALL be its own click target: the client/project label, the description, the start time and the end time (the elapsed time of the running entry too). Clicking one SHALL open only that value's editor in place, with keyboard focus in it. Targets SHALL show a hover background. Icon buttons and Stop SHALL only do their own action. When the provider does not allow editing, clicking does nothing and the row's tooltip gives the reason.
 
 #### Scenario: Click a row
 - **WHEN** the user clicks a row's description
-- **THEN** the edit dialog opens for that entry
+- **THEN** the description becomes a text field holding it, focused, and the rest of the row stays as it was
+
+#### Scenario: Click a time
+- **WHEN** the user clicks a row's end time
+- **THEN** the start and end inputs open in place and the end time input has focus
 
 #### Scenario: Inner button
 - **WHEN** the user clicks a row's trash bin icon
-- **THEN** only the delete question opens, not the edit dialog
+- **THEN** only the delete question opens, and no editor opens
 
 #### Scenario: Editing not allowed
-- **WHEN** the provider does not allow editing and the user clicks a row
+- **WHEN** the provider does not allow editing and the user clicks a row's value
 - **THEN** nothing opens and the row's tooltip says why
 
 ### Requirement: Inline client and project change
-Clicking the client/project label of a history row or the running entry SHALL turn it into a searchable drop-down in place, listing every active project as "Client / Project" (or "Project" without a client) and matching typed text against both names. Picking an item SHALL save at once through the sync queue: the entry gets that project and its client, and an activity not belonging to it is cleared. Without edit permission the label stays read-only.
+Clicking the client/project label of a history row or the running entry SHALL turn it into a searchable drop-down in place, listing every active project as "Client / Project" and, with activities, each "Client / Project · Activity" it allows; typed text matches all names. Picking an item SHALL save at once: the entry gets that project, its client and the picked activity; a project alone keeps an activity it allows and clears another. A break's label lists the break types instead.
 
 #### Scenario: Pick a project
 - **WHEN** the user clicks a row's label, types "acme web" and picks "Acme / Website"
-- **THEN** the row shows Website and Acme at once and the change is queued for sync
+- **THEN** the row shows Acme / Website at once and the change is queued for sync
+
+#### Scenario: Pick a project with an activity
+- **WHEN** the provider has activities and the user picks "Acme / Website · Design"
+- **THEN** the entry gets client Acme, project Website and activity Design
 
 #### Scenario: Activity of another project cleared
 - **WHEN** an entry has the activity "Design" that belongs only to Website and the user picks "Internal"
 - **THEN** the entry's project is Internal and its activity is empty
+
+#### Scenario: Break type
+- **WHEN** the user clicks a break's label and picks "Coffee"
+- **THEN** the break's type is Coffee and the change is queued
 
 #### Scenario: Read-only entry
 - **WHEN** the provider does not allow editing
 - **THEN** clicking the label opens nothing
 
 ### Requirement: Enter and Escape in inline fields
-In every inline field (a field that replaces a label in place), Enter SHALL accept and save the highlighted or typed choice, and Escape SHALL leave the field and restore the value from before editing without saving or queuing anything. Clicking outside the field SHALL behave like Escape.
+In every inline field (a field that replaces a value in place: names, description, start and end time, and the values of the Start dialog), Enter SHALL accept and save the highlighted, typed or entered value, and Escape SHALL leave the field and restore the value from before editing without saving or queuing anything. Clicking outside the edited entry SHALL behave like Escape. A save the app refuses SHALL reopen the field with the user's value and show the reason.
 
 #### Scenario: Enter saves
 - **WHEN** the inline drop-down highlights "Acme / Website" and the user presses Enter
 - **THEN** the entry gets Website and Acme and the change is queued
 
 #### Scenario: Escape rolls back
-- **WHEN** the user typed "glob" in the inline drop-down and presses Escape
-- **THEN** the label shows the old client and project again and nothing is saved or queued
+- **WHEN** the user typed "glob" in the inline drop-down, or changed a description or a time, and presses Escape
+- **THEN** the old value shows again and nothing is saved or queued
 
 #### Scenario: Click away
-- **WHEN** the inline drop-down is open and the user clicks elsewhere in the window
+- **WHEN** an inline field is open and the user clicks elsewhere in the window, outside that entry
 - **THEN** the field closes with the old value and nothing is saved
+
+#### Scenario: Refused save
+- **WHEN** core refuses a saved in-place change (e.g. another entry changed meanwhile)
+- **THEN** the field opens again with the user's value and the reason is shown

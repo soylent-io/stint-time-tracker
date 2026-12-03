@@ -1,6 +1,5 @@
-//! Client, project and activity selectors, shared by the start form and the
-//! edit dialog: recently used first, projects filtered by client, the client
-//! filled in from the project.
+//! Client, project and activity selectors (idle prompt): recently used
+//! first, projects filtered by client, the client filled in from the project.
 
 use std::fmt;
 use std::sync::Arc;
@@ -87,20 +86,27 @@ pub fn client_of(catalog: &Catalog, project: &str) -> Option<String> {
     catalog.client_name(client_id).map(str::to_owned)
 }
 
-/// Activity names for the chosen project: workspace-wide ones plus the
-/// project's own.
+/// Active activities a project allows: workspace-wide ones and its own.
+pub fn allowed_activities<'c>(
+    catalog: &'c Catalog,
+    project_id: Option<&'c str>,
+) -> impl Iterator<Item = &'c str> {
+    catalog
+        .activities
+        .iter()
+        .filter(move |a| {
+            !a.archived && (a.project_id.is_none() || a.project_id.as_deref() == project_id)
+        })
+        .map(|a| a.name.as_str())
+}
+
+/// [`allowed_activities`] of the chosen project, by name.
 pub fn activity_names(catalog: &Catalog, project: Option<&str>) -> Vec<String> {
     let project_id = project
         .and_then(|p| catalog.project_by_name(p))
         .map(|p| p.id.as_str());
-    catalog
-        .activities
-        .iter()
-        .filter(|a| {
-            a.project_id.is_none()
-                || (project_id.is_some() && a.project_id.as_deref() == project_id)
-        })
-        .map(|a| a.name.clone())
+    allowed_activities(catalog, project_id)
+        .map(str::to_owned)
         .collect()
 }
 
@@ -118,26 +124,18 @@ impl Names {
             activity,
             ..Self::default()
         };
-        names.refresh(core, false);
+        names.refresh(core);
         names
     }
 
-    /// Rebuilds the options when the catalog or recent names changed. With
-    /// `last_used`, the first build picks the last used project.
-    pub fn refresh(&mut self, core: &AppState, last_used: bool) {
+    /// Rebuilds the options when the catalog or recent names changed.
+    pub fn refresh(&mut self, core: &AppState) {
         let same = self
             .built_from
             .as_ref()
             .is_some_and(|(c, r)| Arc::ptr_eq(c, &core.catalog) && *r == core.recent);
         if same {
             return;
-        }
-        if self.built_from.is_none() && last_used {
-            self.project = core.recent.projects.first().cloned();
-            self.client = self
-                .project
-                .as_deref()
-                .and_then(|p| client_of(&core.catalog, p));
         }
         self.built_from = Some((core.catalog.clone(), core.recent.clone()));
         self.clients = combo_box::State::new(ordered(
@@ -201,16 +199,6 @@ impl Names {
         }
     }
 
-    /// The options a selector offers (for tests).
-    #[cfg(test)]
-    pub fn project_options(&self) -> Vec<String> {
-        self.projects
-            .options()
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-    }
-
     /// Client and project selectors, plus activity when the provider has
     /// activities.
     pub fn view<'a, M: Clone + 'a>(
@@ -254,4 +242,63 @@ fn selector<'a, M: Clone + 'a>(
     .spacing(2)
     .width(Length::Fill)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use tt_core::model::{Activity, Client, Project};
+
+    use super::*;
+
+    fn catalog() -> Catalog {
+        let project = |id: &str, name: &str, client: Option<&str>| Project {
+            id: id.into(),
+            name: name.into(),
+            client_id: client.map(Into::into),
+            archived: false,
+            color: None,
+        };
+        let activity = |id: &str, name: &str, project: Option<&str>, archived| Activity {
+            id: id.into(),
+            name: name.into(),
+            project_id: project.map(Into::into),
+            archived,
+        };
+        Catalog {
+            clients: vec![Client {
+                id: "c-acme".into(),
+                name: "Acme".into(),
+                archived: false,
+                color: None,
+            }],
+            projects: vec![
+                project("p-web", "Website", Some("c-acme")),
+                project("p-shop", "Shop", Some("c-acme")),
+                project("p-int", "Internal", None),
+            ],
+            activities: vec![
+                activity("a-dev", "Development", None, false),
+                activity("a-qa", "QA", Some("p-shop"), false),
+                activity("a-old", "Old", None, true),
+            ],
+            break_types: vec![],
+        }
+    }
+
+    #[test]
+    fn helpers() {
+        let opts = ordered(
+            &["Website".into(), "website ".into()],
+            ["Shop".into(), "website".into(), "Internal".into()],
+        );
+        let names: Vec<String> = opts.iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["None", "Website", "Internal", "Shop"]);
+        let c = catalog();
+        assert_eq!(project_names(&c, Some("acme")), ["Website", "Shop"]);
+        assert_eq!(client_of(&c, "Shop").as_deref(), Some("Acme"));
+        assert_eq!(client_of(&c, "Internal"), None);
+        assert_eq!(activity_names(&c, Some("Shop")), ["Development", "QA"]);
+        assert_eq!(activity_names(&c, None), ["Development"]);
+        assert_eq!(Pick(None).to_string(), "None");
+    }
 }

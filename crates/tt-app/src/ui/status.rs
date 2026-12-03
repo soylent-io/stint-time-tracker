@@ -97,7 +97,11 @@ pub fn bar<'a>(state: &Connectivity, time: TimeFormat) -> Element<'a, Message> {
     } else {
         content.into()
     };
-    container(inner).width(Length::Fill).into()
+    // Fills the rest of the footer, the status at its right edge.
+    container(inner)
+        .width(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Right)
+        .into()
 }
 
 #[cfg(test)]

@@ -4,28 +4,31 @@ The main window's top row has the reload icon (**Refresh**) at the left, the run
 
 ## Starting
 
-1. Optionally pick a **Client**, **Project** and **Activity** (activity only when the
-   provider has activities). Type to filter; the five most recently used items come
-   first, then everything alphabetically. Choose **None** to leave a field empty.
-   - Picking a client lists only that client's projects.
-   - Picking a project that belongs to a client fills in the client.
-   - The project defaults to the one you used last.
+1. The dialog shows the **Project** (with its client, and activity when the provider has
+   activities) and the **Start time** as values. Click the project to open a search field
+   with a drop-down of "Client / Project" items (and "Client / Project · Activity"):
+   recently used projects come first, then everything alphabetically, and typing a
+   client's name narrows the list to its projects. Pick one, or **No project**, with the
+   mouse or **Enter**; **Escape** or a click elsewhere keeps the previous value. The
+   project defaults to the one you used last.
 2. Optionally type a **Description**.
-3. Press **Start** (or Enter in the description). The entry starts now and the dialog closes.
+3. Press **Start** (or Enter in the description). The entry starts now and the dialog
+   closes. **Start**, **Start Pomodoro** (when Pomodoro is on) and **Cancel** sit in one row.
 
 Every field is optional unless your provider requires it; the form then says which
 one is missing.
 
 ## Starting earlier (backdating)
 
-Press **Set time** next to "Start: now" and enter the date (`YYYY-MM-DD`) and time
-(`HH:MM`) in your local time zone. **Now** goes back to starting now.
+Click the start time ("now (10:05)") and enter the date (`YYYY-MM-DD`) and time
+(`HH:MM`) in your local time zone; **Enter** accepts it, **Escape** keeps the previous
+value. **Now** next to a chosen time goes back to starting now.
 
 - A start in the future is not allowed; Start stays disabled and the form says why.
 - If the start is before the end of your previous entry, the form warns and offers
   **Start at <previous end>** or **Use now**. Entries never overlap silently.
-- If the provider cannot start entries in the past, **Set time** is disabled and the
-  form says so (e.g. "Jibble only starts entries now.").
+- If the provider cannot start entries in the past, the start time cannot be clicked
+  and the form says so (e.g. "Jibble only starts entries now.").
 
 ## Stopping
 
@@ -35,8 +38,8 @@ Press **Set time** next to "Start: now" and enter the date (`YYYY-MM-DD`) and ti
   says why. **Cancel** goes back.
 
 The running entry shows the elapsed time (`HH:MM:SS`, updated every second
-while the window is open), its start time, its project, client and activity on one line,
-and its description. Click it to edit it, or click its project label to change client and project inline (see [Editing](editing.md)).
+while the window is open), its start time, its client, project and activity on one line ("Acme / Website · Design"),
+and its description. Click any of them to edit it in place (see [Editing](editing.md)).
 
 ## Switching
 

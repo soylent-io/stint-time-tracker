@@ -1,28 +1,46 @@
-//! Start form: client, project (filtered by client), activity (when the
-//! provider has activities), start time (now or a custom time), description.
-//! Validation uses the core rules (`tt_core::timer::check_start`), so the form
-//! and core agree.
+//! Start form: the project (with client and activity) and the start time
+//! shown as values that open in place on a click (Enter accepts, Escape or a
+//! click elsewhere restores), and the description. Validation uses the core
+//! rules (`tt_core::timer::check_start`), so the form and core agree.
 
 use std::fmt;
 
-use iced::widget::{Column, button, column, row, text_input};
-use iced::{Alignment, Element};
+use iced::widget::{Column, button, column, combo_box, row, text_input};
+use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use tt_core::timer::{self, StartRequest, TimeError};
 use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
-use super::names::{self, Names};
+use super::inline_edit::{self, Choice, Dismissal};
+use super::names::client_of;
 use super::style::{STYLE, body, small};
 use super::time_input::{self, TimeInput};
 
+/// Width of the "Project" and "Start time" labels.
+const LABEL_WIDTH: f32 = 64.0;
+
+/// A value of the form that opens in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Project,
+    Time,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
-    Names(names::Msg),
-    Description(String),
-    /// Use a custom start time (`true`) or now.
-    CustomTime(bool),
+    Open(Field),
+    /// A pick in the project drop-down.
+    Pick(Choice),
+    /// An edit of the open start time.
     Time(time_input::Msg),
+    /// Enter in the open start time.
+    AcceptTime,
+    /// Escape or a click elsewhere, for the field opened as this serial.
+    Cancel(u64),
+    /// Start now instead of at a chosen time.
+    Now,
+    Description(String),
     Start,
     /// Start, and start a Pomodoro with it.
     StartPomodoro,
@@ -47,29 +65,68 @@ impl fmt::Display for Problem {
     }
 }
 
+/// What the app does after a message.
+#[derive(Debug, PartialEq)]
+#[allow(clippy::large_enum_variant, reason = "a short-lived return value")]
+pub enum Outcome {
+    Stay,
+    /// Start: send this and close the dialog.
+    Send(Command),
+    /// A value opened: focus this input.
+    Focus(&'static str),
+}
+
+/// The open value.
+enum Editing {
+    Project(combo_box::State<Choice>),
+    Time(TimeInput),
+}
+
 #[derive(Default)]
 pub struct StartForm {
-    pub names: Names,
+    pub project: Choice,
     pub description: String,
     /// `None` = start now.
     pub custom: Option<TimeInput>,
+    editing: Option<Editing>,
+    dismissal: Dismissal,
+    /// The default project was picked (on the first state).
+    defaulted: bool,
 }
 
 impl StartForm {
-    /// Rebuilds the selector options when the catalog or recent names changed;
-    /// on the first state, applies the last used project.
+    /// On the first state, picks the last used project (with its client).
     pub fn refresh(&mut self, core: &AppState) {
-        self.names.refresh(core, true);
+        if self.defaulted {
+            return;
+        }
+        self.defaulted = true;
+        if let Some(project) = core.recent.projects.first() {
+            self.project = Choice::Project {
+                client: client_of(&core.catalog, project),
+                project: project.clone(),
+                activity: None,
+            };
+        }
     }
 
-    /// The request; a hidden activity field (e.g. after a catalog refresh
-    /// archived the activities) does not count.
+    /// The request; an activity the provider does not offer does not count.
     fn request(&self, start: Option<Timestamp>, core: &AppState) -> StartRequest {
-        let mut request = self.names.request(&self.description, start);
-        if !core.capabilities.activities {
-            request.activity = None;
+        let (client, project, activity) = match &self.project {
+            Choice::Project {
+                client,
+                project,
+                activity,
+            } => (client.clone(), Some(project.clone()), activity.clone()),
+            _ => (None, None, None),
+        };
+        StartRequest {
+            client,
+            project,
+            activity: activity.filter(|_| core.capabilities.activities),
+            description: self.description.trim().to_owned(),
+            start,
         }
-        request
     }
 
     /// The start to send (`None` = now), or why Start is not possible.
@@ -102,86 +159,195 @@ impl StartForm {
         )
     }
 
-    /// The start command; the form keeps client and project (now the last used).
+    /// The start command; the form keeps the project (now the last used)
+    /// without its activity.
     fn start(&mut self, start: Option<Timestamp>, core: &AppState) -> Command {
         let request = self.request(start, core);
         self.description.clear();
-        self.names.activity = None;
+        if let Choice::Project { activity, .. } = &mut self.project {
+            *activity = None;
+        }
         self.custom = None;
+        self.editing = None;
         Command::Start {
             request,
             mode: None,
         }
     }
 
-    pub fn update(&mut self, msg: Msg, core: &AppState, now: Timestamp) -> Option<Command> {
+    /// Closes the open value (the dialog closed).
+    pub fn close_value(&mut self) {
+        self.editing = None;
+    }
+
+    /// Whether a value is open.
+    #[cfg(test)]
+    fn editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub fn update(&mut self, msg: Msg, core: &AppState, now: Timestamp) -> Outcome {
         match msg {
-            Msg::Names(m) => self.names.update(m, core),
+            Msg::Open(field) => {
+                self.dismissal.serial += 1;
+                self.editing = Some(match field {
+                    Field::Project => {
+                        let mut all = inline_edit::choices(
+                            &core.catalog,
+                            core.capabilities.activities,
+                            &core.recent.projects,
+                        );
+                        all.insert(0, Choice::NoProject);
+                        Editing::Project(combo_box::State::new(all))
+                    }
+                    Field::Time => {
+                        Editing::Time(self.custom.clone().unwrap_or_else(|| TimeInput::local(now)))
+                    }
+                });
+                return Outcome::Focus(match field {
+                    Field::Project => inline_edit::NAMES_ID,
+                    Field::Time => inline_edit::START_TIME_ID,
+                });
+            }
+            Msg::Pick(choice) => {
+                self.project = choice;
+                self.editing = None;
+            }
+            Msg::Time(m) => {
+                if let Some(Editing::Time(input)) = &mut self.editing {
+                    input.apply(m);
+                }
+            }
+            Msg::AcceptTime => {
+                if let Some(Editing::Time(input)) = &self.editing
+                    && input.parse("start").is_ok()
+                {
+                    self.custom = Some(input.clone());
+                    self.editing = None;
+                }
+            }
+            Msg::Cancel(serial) => {
+                if serial == self.dismissal.serial {
+                    self.editing = None;
+                }
+            }
+            Msg::Now => {
+                self.custom = None;
+                self.editing = None;
+            }
             Msg::Description(d) => self.description = d,
-            Msg::CustomTime(on) => time_input::toggle(&mut self.custom, on, now),
-            Msg::Time(m) => time_input::edit(&mut self.custom, m),
             Msg::Start | Msg::StartPomodoro => {
-                let start = self.check(core, now).ok()?;
-                return Some(self.start(start, core));
+                if let Ok(start) = self.check(core, now) {
+                    return Outcome::Send(self.start(start, core));
+                }
             }
             Msg::StartAtPreviousEnd => {
                 // Exactly at the end: the time fields have only minutes.
                 if let Err(Problem::Time(TimeError::Overlap { previous_end })) =
                     self.check(core, now)
+                    && self.check_at(Some(previous_end), core, now).is_ok()
                 {
-                    self.check_at(Some(previous_end), core, now).ok()?;
-                    return Some(self.start(Some(previous_end), core));
+                    return Outcome::Send(self.start(Some(previous_end), core));
                 }
             }
         }
-        None
+        Outcome::Stay
     }
 }
 
-/// "Start: now" with Set time, or the custom date and time with Now.
-fn time_row<'a, M: Clone + 'a>(
+/// "Project" with the project value, or its drop-down while open.
+fn project_row<M: Clone + 'static>(
+    form: &StartForm,
+    wrap: impl Fn(Msg) -> M + Copy + 'static,
+) -> Element<'_, M> {
+    let label = form.project.to_string();
+    let value = match &form.editing {
+        Some(Editing::Project(state)) => inline_edit::area(
+            inline_edit::combo(
+                state,
+                &label,
+                None,
+                STYLE.text_size,
+                wrap(Msg::Cancel(form.dismissal.serial)),
+                move |c| wrap(Msg::Pick(c)),
+            ),
+            Some(&form.dismissal),
+        ),
+        _ => inline_edit::value(body(label), Some(wrap(Msg::Open(Field::Project)))),
+    };
+    row![small("Project").width(LABEL_WIDTH), value]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// "Start time" with "now (10:05)" or the chosen time (with Now to go back),
+/// or its date and time inputs while open; fixed to now without backdating.
+fn time_row<'a, M: Clone + 'static>(
     form: &'a StartForm,
     core: &'a AppState,
     now: Timestamp,
     time: TimeFormat,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let row = match &form.custom {
-        None => row![
-            small(format!("Start: now ({})", time.clock(now))),
-            button(small("Set time")).on_press_maybe(
-                core.capabilities
-                    .backdated_start
-                    .then(|| wrap(Msg::CustomTime(true)))
-            ),
-        ],
-        Some(input) => row![
-            time_input::view(input, "Start", move |m| wrap(Msg::Time(m))),
-            button(small("Now")).on_press(wrap(Msg::CustomTime(false))),
-        ],
+    let mut line = row![small("Start time").width(LABEL_WIDTH)]
+        .spacing(STYLE.spacing)
+        .align_y(Alignment::Center);
+    if let Some(Editing::Time(input)) = &form.editing {
+        let inputs = time_input::fields(
+            input,
+            Some((inline_edit::START_DATE_ID, inline_edit::START_TIME_ID)),
+            STYLE.text_size,
+            move |m| wrap(Msg::Time(m)),
+            Some(wrap(Msg::AcceptTime)),
+        );
+        let mut col = column![inputs].spacing(STYLE.spacing / 2.0);
+        if let Err(problem) = input.parse("start") {
+            col = col.push(small(problem));
+        }
+        line = line.push(inline_edit::area(col, Some(&form.dismissal)));
+        return line.into();
+    }
+    let shown = match &form.custom {
+        None => format!("now ({})", time.clock(now)),
+        Some(input) => input
+            .parse("start")
+            .map_or_else(|e| e, |t| time.date_time(t)),
     };
-    row.spacing(STYLE.spacing).align_y(Alignment::Center).into()
+    let open = core
+        .capabilities
+        .backdated_start
+        .then(|| wrap(Msg::Open(Field::Time)));
+    line = line.push(inline_edit::value(body(shown), open));
+    if form.custom.is_some() {
+        line = line.push(
+            button(small("Now"))
+                .style(button::text)
+                .on_press(wrap(Msg::Now)),
+        );
+    }
+    line.into()
 }
 
-/// The form; `pomodoro` adds "Start Pomodoro" next to Start.
-pub fn view<'a, M: Clone + 'a>(
+/// The form with its buttons in one row (Start, Start Pomodoro when
+/// `pomodoro`, `cancel`); while a value is open, Escape or a click outside
+/// it restores that value.
+pub fn view<'a, M: Clone + 'static>(
     form: &'a StartForm,
     core: &'a AppState,
     now: Timestamp,
     time: TimeFormat,
     pomodoro: bool,
+    cancel: M,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let selectors = form
-        .names
-        .view(core.capabilities.activities, move |m| wrap(Msg::Names(m)));
     let mut col: Column<'a, M> = column![
-        selectors,
+        project_row(form, wrap),
+        time_row(form, core, now, time, wrap),
         text_input("Description", &form.description)
             .size(STYLE.text_size)
             .on_input(move |d| wrap(Msg::Description(d)))
             .on_submit(wrap(Msg::Start)),
-        time_row(form, core, now, time, wrap),
     ]
     .spacing(STYLE.spacing);
     if !core.capabilities.backdated_start {
@@ -192,7 +358,7 @@ pub fn view<'a, M: Clone + 'a>(
             .to_string(),
         ));
     }
-    match form.check(core, now) {
+    let col = match form.check(core, now) {
         Err(Problem::Time(TimeError::Overlap { previous_end })) => {
             let at = time.clock(previous_end);
             col.push(body(format!(
@@ -201,24 +367,29 @@ pub fn view<'a, M: Clone + 'a>(
             .push(
                 row![
                     button(body(format!("Start at {at}"))).on_press(wrap(Msg::StartAtPreviousEnd)),
-                    button(body("Use now")).on_press(wrap(Msg::CustomTime(false))),
+                    button(body("Use now")).on_press(wrap(Msg::Now)),
+                    button(body("Cancel")).on_press(cancel),
                 ]
                 .spacing(STYLE.spacing),
             )
-            .into()
         }
         Err(problem) => col
             .push(small(problem.to_string()))
-            .push(start_buttons(false, pomodoro, wrap))
-            .into(),
-        Ok(_) => col.push(start_buttons(true, pomodoro, wrap)).into(),
-    }
+            .push(buttons(false, pomodoro, cancel, wrap)),
+        Ok(_) => col.push(buttons(true, pomodoro, cancel, wrap)),
+    };
+    inline_edit::root(
+        col.width(Length::Fill),
+        form.editing.as_ref().map(|_| &form.dismissal),
+        move |serial| wrap(Msg::Cancel(serial)),
+    )
 }
 
-/// Start, and "Start Pomodoro" when `pomodoro`.
-fn start_buttons<'a, M: Clone + 'a>(
+/// Start, "Start Pomodoro" when `pomodoro`, and Cancel, in one row.
+fn buttons<'a, M: Clone + 'a>(
     enabled: bool,
     pomodoro: bool,
+    cancel: M,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let mut buttons = row![button(body("Start")).on_press_maybe(enabled.then(|| wrap(Msg::Start)))];
@@ -228,18 +399,22 @@ fn start_buttons<'a, M: Clone + 'a>(
                 .on_press_maybe(enabled.then(|| wrap(Msg::StartPomodoro))),
         );
     }
-    buttons.spacing(STYLE.spacing).into()
+    buttons
+        .push(button(body("Cancel")).on_press(cancel))
+        .spacing(STYLE.spacing)
+        .into()
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use iced::keyboard::Key;
+    use iced::keyboard::key::Named;
+    use iced::widget::Id;
     use tt_core::model::{Activity, Catalog, Client, Project};
-    use tt_core::worker::Recent;
-
-    use super::names::{Pick, activity_names, client_of, ordered, project_names};
     use tt_core::provider::Capabilities;
+    use tt_core::worker::Recent;
 
     use super::*;
 
@@ -248,50 +423,26 @@ mod tests {
     }
 
     fn catalog() -> Catalog {
+        let client = |id: &str, name: &str| Client {
+            id: id.into(),
+            name: name.into(),
+            archived: false,
+            color: None,
+        };
+        let project = |id: &str, name: &str, client: Option<&str>| Project {
+            id: id.into(),
+            name: name.into(),
+            client_id: client.map(Into::into),
+            archived: false,
+            color: None,
+        };
         Catalog {
-            clients: vec![
-                Client {
-                    id: "c-acme".into(),
-                    name: "Acme".into(),
-                    archived: false,
-                    color: None,
-                },
-                Client {
-                    id: "c-globex".into(),
-                    name: "Globex".into(),
-                    archived: false,
-                    color: None,
-                },
-            ],
+            clients: vec![client("c-acme", "Acme"), client("c-globex", "Globex")],
             projects: vec![
-                Project {
-                    id: "p-web".into(),
-                    name: "Website".into(),
-                    client_id: Some("c-acme".into()),
-                    archived: false,
-                    color: None,
-                },
-                Project {
-                    id: "p-shop".into(),
-                    name: "Shop".into(),
-                    client_id: Some("c-acme".into()),
-                    archived: false,
-                    color: None,
-                },
-                Project {
-                    id: "p-ops".into(),
-                    name: "Ops".into(),
-                    client_id: Some("c-globex".into()),
-                    archived: false,
-                    color: None,
-                },
-                Project {
-                    id: "p-int".into(),
-                    name: "Internal".into(),
-                    client_id: None,
-                    archived: false,
-                    color: None,
-                },
+                project("p-web", "Website", Some("c-acme")),
+                project("p-shop", "Shop", Some("c-acme")),
+                project("p-ops", "Ops", Some("c-globex")),
+                project("p-int", "Internal", None),
             ],
             activities: vec![
                 Activity {
@@ -318,45 +469,181 @@ mod tests {
         }
     }
 
-    #[test]
-    fn options_put_recent_first() {
-        let opts = ordered(
-            &["Website".into(), "website ".into()],
-            ["Shop".into(), "website".into(), "Internal".into()],
-        );
-        let names: Vec<String> = opts.iter().map(ToString::to_string).collect();
-        assert_eq!(names, ["None", "Website", "Internal", "Shop"]);
+    fn project(client: Option<&str>, project: &str, activity: Option<&str>) -> Choice {
+        Choice::Project {
+            client: client.map(Into::into),
+            project: project.into(),
+            activity: activity.map(Into::into),
+        }
+    }
+
+    fn ui<'a>(form: &'a StartForm, core: &'a AppState, now: Timestamp) -> Element<'a, Msg> {
+        view(
+            form,
+            core,
+            now,
+            TimeFormat::default(),
+            false,
+            Msg::Now,
+            |m| m,
+        )
+    }
+
+    /// Feeds the simulator's messages back into the form; the last outcome.
+    fn feed(form: &mut StartForm, core: &AppState, now: Timestamp, msgs: Vec<Msg>) -> Outcome {
+        msgs.into_iter()
+            .map(|m| form.update(m, core, now))
+            .last()
+            .unwrap_or(Outcome::Stay)
     }
 
     #[test]
-    fn client_narrows_projects_and_project_fills_client() {
+    fn project_list_recent_first_client_first_with_activities() {
         let c = catalog();
-        assert_eq!(project_names(&c, Some("acme")), ["Website", "Shop"]);
-        assert_eq!(project_names(&c, None).len(), 4);
-        assert_eq!(project_names(&c, Some("Unknown")), Vec::<String>::new());
-        assert_eq!(client_of(&c, "Ops").as_deref(), Some("Globex"));
-        assert_eq!(client_of(&c, "Internal"), None);
-        assert_eq!(activity_names(&c, Some("Shop")), ["Development", "QA"]);
-        assert_eq!(activity_names(&c, None), ["Development"]);
+        let labels = |all: Vec<Choice>| all.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            labels(inline_edit::choices(&c, false, &["Ops".into()])),
+            ["Globex / Ops", "Acme / Shop", "Acme / Website", "Internal"],
+            "recent first, then alphabetically by client / project"
+        );
+        assert_eq!(
+            labels(inline_edit::choices(&c, true, &[]))[..4],
+            [
+                "Acme / Shop",
+                "Acme / Shop · Development",
+                "Acme / Shop · QA",
+                "Acme / Website"
+            ],
+            "each project with the activities it allows"
+        );
+    }
 
+    #[test]
+    fn project_value_opens_a_drop_down_and_picks_client_with_project() {
         let core = state();
         let mut form = StartForm::default();
         form.refresh(&core);
+        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
+        assert!(sim.find("Set time").is_err(), "no Set time button");
+        sim.click("No project").unwrap();
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        assert_eq!(msgs, [Msg::Open(Field::Project)]);
+        assert_eq!(
+            feed(&mut form, &core, at(10, 0), msgs),
+            Outcome::Focus(inline_edit::NAMES_ID)
+        );
+        // Typing a client's name narrows to its projects; Enter picks.
+        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
+        sim.click(Id::new(inline_edit::NAMES_ID)).unwrap();
+        sim.typewrite("globex");
+        sim.tap_key(Key::Named(Named::Enter));
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        feed(&mut form, &core, at(10, 0), msgs);
+        assert_eq!(form.project, project(Some("Globex"), "Ops", None));
+        assert!(!form.editing(), "closed after the pick");
+        let Outcome::Send(Command::Start { request, .. }) =
+            form.update(Msg::Start, &core, at(10, 0))
+        else {
+            panic!("not started")
+        };
+        assert_eq!(
+            (request.client.as_deref(), request.project.as_deref()),
+            (Some("Globex"), Some("Ops"))
+        );
+    }
+
+    #[test]
+    fn escape_and_click_away_restore_the_value() {
+        let core = state();
+        let mut form = StartForm {
+            project: project(Some("Acme"), "Website", None),
+            ..StartForm::default()
+        };
+        form.update(Msg::Open(Field::Project), &core, at(10, 0));
+        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
+        sim.click(Id::new(inline_edit::NAMES_ID)).unwrap();
+        sim.typewrite("glob");
+        sim.tap_key(Key::Named(Named::Escape));
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        assert!(msgs.iter().all(|m| matches!(m, Msg::Cancel(_))), "{msgs:?}");
+        feed(&mut form, &core, at(10, 0), msgs);
+        assert!(!form.editing());
+        assert_eq!(form.project, project(Some("Acme"), "Website", None));
+        // The start time: typed, then a click on the description closes it.
+        form.update(Msg::Open(Field::Time), &core, at(10, 0));
         form.update(
-            Msg::Names(names::Msg::Project(Pick(Some("Ops".into())))),
+            Msg::Time(time_input::Msg::Time("09:30".into())),
             &core,
             at(10, 0),
         );
-        assert_eq!(form.names.client.as_deref(), Some("Globex"));
-        // Choosing another client drops a project that does not belong to it.
+        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
+        sim.click("Description").unwrap();
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        feed(&mut form, &core, at(10, 0), msgs);
+        assert!(!form.editing());
+        assert_eq!(form.custom, None, "still now");
+    }
+
+    #[test]
+    fn start_time_in_place_enter_accepts_and_now_goes_back() {
+        let core = state();
+        let mut form = StartForm::default();
+        let now = at(10, 5);
+        let mut sim = iced_test::simulator(ui(&form, &core, now));
+        let shown = format!("now ({})", TimeFormat::default().clock(now));
+        sim.click(shown.as_str()).unwrap();
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        assert_eq!(
+            feed(&mut form, &core, now, msgs),
+            Outcome::Focus(inline_edit::START_TIME_ID)
+        );
+        let half_past_nine = TimeInput::local(at(9, 30));
         form.update(
-            Msg::Names(names::Msg::Client(Pick(Some("Acme".into())))),
+            Msg::Time(time_input::Msg::Date(half_past_nine.date.clone())),
+            &core,
+            now,
+        );
+        form.update(Msg::Time(time_input::Msg::Time("9".into())), &core, now);
+        {
+            let mut sim = iced_test::simulator(ui(&form, &core, now));
+            assert!(sim.find("Enter the start as YYYY-MM-DD and HH:MM.").is_ok());
+        }
+        form.update(Msg::AcceptTime, &core, now);
+        assert!(form.editing(), "unreadable: stays open");
+        form.update(
+            Msg::Time(time_input::Msg::Time(half_past_nine.time.clone())),
+            &core,
+            now,
+        );
+        form.update(Msg::AcceptTime, &core, now);
+        assert!(!form.editing());
+        assert_eq!(form.custom, Some(half_past_nine));
+        assert_eq!(form.check(&core, now), Ok(Some(at(9, 30))));
+        let mut sim = iced_test::simulator(ui(&form, &core, now));
+        sim.click("Now").unwrap();
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        feed(&mut form, &core, now, msgs);
+        assert_eq!(form.custom, None);
+    }
+
+    #[test]
+    fn start_and_cancel_share_one_row() {
+        let core = state();
+        let form = StartForm::default();
+        let mut sim = iced_test::simulator(view(
+            &form,
             &core,
             at(10, 0),
-        );
-        assert_eq!(form.names.project, None);
-        let offered: Vec<String> = form.names.project_options();
-        assert_eq!(offered, ["None", "Shop", "Website"]);
+            TimeFormat::default(),
+            true,
+            Msg::Now,
+            |m| m,
+        ));
+        let start = sim.find("Start").unwrap().bounds();
+        let pomodoro = sim.find(super::super::pomodoro::START).unwrap().bounds();
+        let cancel = sim.find("Cancel").unwrap().bounds();
+        assert!((start.y - cancel.y).abs() < 1.0 && (pomodoro.y - cancel.y).abs() < 1.0);
+        assert!(start.x < pomodoro.x && pomodoro.x < cancel.x);
     }
 
     #[test]
@@ -366,34 +653,39 @@ mod tests {
         form.refresh(&core);
         assert_eq!(
             form.update(Msg::Start, &core, at(10, 0)),
-            Some(Command::Start {
+            Outcome::Send(Command::Start {
                 request: StartRequest::default(),
                 mode: None
             })
         );
         form.update(
-            Msg::Names(names::Msg::Project(Pick(Some("Website".into())))),
+            Msg::Pick(project(Some("Acme"), "Shop", Some("QA"))),
             &core,
             at(10, 0),
         );
         form.update(Msg::Description(" homepage ".into()), &core, at(10, 0));
-        let Some(Command::Start { request, .. }) = form.update(Msg::Start, &core, at(10, 0)) else {
+        let Outcome::Send(Command::Start { request, .. }) =
+            form.update(Msg::Start, &core, at(10, 0))
+        else {
             panic!()
         };
         assert_eq!(
             (
                 request.client.as_deref(),
                 request.project.as_deref(),
+                request.activity.as_deref(),
                 request.description.as_str()
             ),
-            (Some("Acme"), Some("Website"), "homepage")
+            (Some("Acme"), Some("Shop"), Some("QA"), "homepage")
         );
         assert_eq!(form.description, "", "description cleared after start");
         assert_eq!(
-            form.names.project.as_deref(),
-            Some("Website"),
+            form.project,
+            project(Some("Acme"), "Shop", None),
             "project kept: it is the last used"
         );
+        form.update(Msg::Pick(Choice::NoProject), &core, at(10, 0));
+        assert_eq!(form.project, Choice::NoProject);
     }
 
     #[test]
@@ -401,38 +693,18 @@ mod tests {
         let mut core = state();
         let mut form = StartForm::default();
         form.refresh(&core);
-        assert_eq!(form.names.project, None, "empty history: none");
+        assert_eq!(form.project, Choice::NoProject, "empty history: none");
         core.recent = Recent {
             projects: vec!["Website".into(), "Ops".into()],
             ..Recent::default()
         };
         let mut form = StartForm::default();
         form.refresh(&core);
-        assert_eq!(
-            (form.names.project.as_deref(), form.names.client.as_deref()),
-            (Some("Website"), Some("Acme"))
-        );
-        let first: Vec<String> = form.names.project_options().into_iter().take(3).collect();
-        assert_eq!(first, ["None", "Website", "Shop"]);
-    }
-
-    #[test]
-    fn unchanged_state_keeps_the_options() {
-        let core = state();
-        let mut form = StartForm::default();
+        assert_eq!(form.project, project(Some("Acme"), "Website", None));
+        // Later snapshots keep the user's choice.
+        form.update(Msg::Pick(Choice::NoProject), &core, at(10, 0));
         form.refresh(&core);
-        form.update(
-            Msg::Names(names::Msg::Client(Pick(Some("Acme".into())))),
-            &core,
-            at(10, 0),
-        );
-        // Another snapshot with the same catalog and history (e.g. a status change).
-        form.refresh(&AppState {
-            pings: 5,
-            ..core.clone()
-        });
-        let offered: Vec<String> = form.names.project_options();
-        assert_eq!(offered, ["None", "Shop", "Website"]);
+        assert_eq!(form.project, Choice::NoProject);
     }
 
     #[test]
@@ -447,18 +719,13 @@ mod tests {
             form.check(&core, now).unwrap_err().to_string(),
             "The time cannot be in the future."
         );
-        assert_eq!(form.update(Msg::Start, &core, now), None);
-        // Unreadable.
-        form.custom = Some(TimeInput {
-            date: "x".into(),
-            time: "y".into(),
-        });
-        assert!(
-            form.check(&core, now)
-                .unwrap_err()
-                .to_string()
-                .contains("YYYY-MM-DD")
-        );
+        assert_eq!(form.update(Msg::Start, &core, now), Outcome::Stay);
+        {
+            let mut sim = iced_test::simulator(ui(&form, &core, now));
+            assert!(sim.find("The time cannot be in the future.").is_ok());
+            sim.click("Start").unwrap();
+            assert_eq!(sim.into_messages().count(), 0, "Start disabled");
+        }
         // Overlap: previous ended 10:00, start 09:45 → prompt; "Start at" uses 10:00.
         core.last_end = Some(at(10, 0));
         form.custom = Some(TimeInput::local(at(9, 45)));
@@ -468,7 +735,7 @@ mod tests {
                 previous_end: at(10, 0)
             }))
         );
-        let Some(Command::Start { request, .. }) =
+        let Outcome::Send(Command::Start { request, .. }) =
             form.update(Msg::StartAtPreviousEnd, &core, at(10, 5))
         else {
             panic!()
@@ -478,13 +745,13 @@ mod tests {
         let end = at(10, 0) + jiff::SignedDuration::from_secs(30);
         core.last_end = Some(end);
         form.custom = Some(TimeInput::local(at(9, 45)));
-        let Some(Command::Start { request, .. }) =
+        let Outcome::Send(Command::Start { request, .. }) =
             form.update(Msg::StartAtPreviousEnd, &core, at(10, 5))
         else {
             panic!()
         };
         assert_eq!(request.start, Some(end));
-        // Provider without backdating.
+        // Provider without backdating: the start is plain text.
         core.capabilities = Capabilities {
             backdated_start: false,
             ..Capabilities::default()
@@ -496,44 +763,30 @@ mod tests {
             form.check(&core, now).unwrap_err().to_string(),
             "Jibble only starts entries now."
         );
+        form.custom = None;
+        let mut sim = iced_test::simulator(ui(&form, &core, now));
+        sim.click(format!("now ({})", TimeFormat::default().clock(now)).as_str())
+            .unwrap();
+        assert_eq!(sim.into_messages().count(), 0, "not editable");
     }
 
     #[test]
-    fn ui_fills_fields_and_starts() {
+    fn ui_fills_description_and_starts() {
         let core = state();
         let mut form = StartForm::default();
-        form.refresh(&core);
-        form.update(
-            Msg::Names(names::Msg::Project(Pick(Some("Internal".into())))),
-            &core,
-            at(10, 0),
-        );
-        let mut ui = iced_test::simulator(view(
-            &form,
-            &core,
-            at(10, 0),
-            TimeFormat::default(),
-            false,
-            |m| m,
-        ));
-        ui.click("Description").unwrap();
-        ui.typewrite("planning");
-        let msgs: Vec<Msg> = ui.into_messages().collect();
-        for m in msgs {
-            form.update(m, &core, at(10, 0));
-        }
-        let mut ui = iced_test::simulator(view(
-            &form,
-            &core,
-            at(10, 0),
-            TimeFormat::default(),
-            false,
-            |m| m,
-        ));
-        ui.click("Start").unwrap();
-        let msgs: Vec<Msg> = ui.into_messages().collect();
+        form.update(Msg::Pick(project(None, "Internal", None)), &core, at(10, 0));
+        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
+        sim.click("Description").unwrap();
+        sim.typewrite("planning");
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        feed(&mut form, &core, at(10, 0), msgs);
+        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
+        sim.click("Start").unwrap();
+        let msgs: Vec<Msg> = sim.into_messages().collect();
         assert_eq!(msgs, [Msg::Start]);
-        let Some(Command::Start { request, .. }) = form.update(Msg::Start, &core, at(10, 0)) else {
+        let Outcome::Send(Command::Start { request, .. }) =
+            form.update(Msg::Start, &core, at(10, 0))
+        else {
             panic!()
         };
         assert_eq!(
@@ -543,43 +796,16 @@ mod tests {
     }
 
     #[test]
-    fn activity_field_follows_capabilities() {
-        let mut core = state();
-        let form = StartForm::default();
-        assert!(
-            iced_test::simulator(view(
-                &form,
-                &core,
-                at(10, 0),
-                TimeFormat::default(),
-                false,
-                |m| m
-            ))
-            .find("Activity")
-            .is_ok()
-        );
-        core.capabilities.activities = false;
-        assert!(
-            iced_test::simulator(view(
-                &form,
-                &core,
-                at(10, 0),
-                TimeFormat::default(),
-                false,
-                |m| m
-            ))
-            .find("Activity")
-            .is_err()
-        );
-    }
-
-    #[test]
     fn hidden_activity_is_left_out() {
         let mut core = state();
         core.capabilities.activities = false;
-        let mut form = StartForm::default();
-        form.names.activity = Some("Development".into());
-        let Some(Command::Start { request, .. }) = form.update(Msg::Start, &core, at(10, 0)) else {
+        let mut form = StartForm {
+            project: project(None, "Internal", Some("Development")),
+            ..StartForm::default()
+        };
+        let Outcome::Send(Command::Start { request, .. }) =
+            form.update(Msg::Start, &core, at(10, 0))
+        else {
             panic!("not started");
         };
         assert_eq!(request.activity, None);
@@ -587,9 +813,9 @@ mod tests {
 
     #[test]
     fn start_pomodoro_button_only_with_pomodoro_on() {
-        let mut off = iced_test::simulator(start_buttons(true, false, |m| m));
+        let mut off = iced_test::simulator(buttons(true, false, Msg::Now, |m| m));
         assert!(off.find(super::super::pomodoro::START).is_err());
-        let mut on = iced_test::simulator(start_buttons(true, true, |m| m));
+        let mut on = iced_test::simulator(buttons(true, true, Msg::Now, |m| m));
         on.click(super::super::pomodoro::START).unwrap();
         assert_eq!(on.into_messages().collect::<Vec<_>>(), [Msg::StartPomodoro]);
     }

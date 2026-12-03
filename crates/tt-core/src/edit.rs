@@ -6,17 +6,28 @@ use jiff::Timestamp;
 use crate::model::{EntryId, SyncMode, TimeEntry};
 use crate::provider::{DateRange, EntryChange};
 
-/// "Project · Client · Activity" (activity only with `activities`); empty
-/// when none is set.
+/// "Client / Project · Activity"; the client or project alone when the
+/// other is unset, the activity alone without both; empty when none is set.
+pub fn names_label(client: Option<&str>, project: Option<&str>, activity: Option<&str>) -> String {
+    let names = match (client, project) {
+        (Some(client), Some(project)) => format!("{client} / {project}"),
+        (Some(one), None) | (None, Some(one)) => one.to_owned(),
+        (None, None) => String::new(),
+    };
+    match activity {
+        Some(activity) if names.is_empty() => activity.to_owned(),
+        Some(activity) => format!("{names} · {activity}"),
+        None => names,
+    }
+}
+
+/// [`names_label`] of an entry (its activity only with `activities`).
 pub fn entry_names(entry: &TimeEntry, activities: bool) -> String {
-    let activity = entry.activity.as_ref().filter(|_| activities);
-    [&entry.project, &entry.client]
-        .into_iter()
-        .flatten()
-        .chain(activity)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" · ")
+    names_label(
+        entry.client.as_deref(),
+        entry.project.as_deref(),
+        entry.activity.as_deref().filter(|_| activities),
+    )
 }
 
 /// A short name for an entry in messages: its names and description, or
@@ -170,7 +181,9 @@ mod tests {
         assert_eq!(entry_label(&e), "Web · standup");
         e.client = Some("Acme".into());
         e.activity = Some("Dev".into());
-        assert_eq!(entry_names(&e, false), "Web · Acme");
-        assert_eq!(entry_label(&e), "Web · Acme · Dev · standup");
+        assert_eq!(entry_names(&e, false), "Acme / Web", "client first");
+        assert_eq!(entry_label(&e), "Acme / Web · Dev · standup");
+        e.project = None;
+        assert_eq!(entry_names(&e, true), "Acme · Dev", "client alone");
     }
 }

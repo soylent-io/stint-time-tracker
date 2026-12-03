@@ -15,11 +15,11 @@ An entry that ends on a later day shows how many days later, e.g. `23:30 – 01:
 
 ## Rows
 
-Each row shows the start and end time, the duration (`HH:MM:SS`), the project, client and activity (activity only when the provider has activities), and the description. Fields that are not set stay empty.
+Each row shows, from the left, the sync mark, the start and end time with the duration (`HH:MM:SS`), the client, project and activity as "Acme / Website · Design" (activity only when the provider has activities), and the description. Fields that are not set stay empty.
 
-Project, client and activity stay on one line; a long label is cut off at the row's width, and hovering it shows the full text. When the provider gives the project a color (Clockify, Toggl, solidtime, Kimai), the label is drawn on that color, else on the client's color (Kimai); the text is black or white, whichever reads better on it. Jibble and local-only entries have no colors.
+Client, project and activity stay on one line; a long label is cut off at the row's width, and hovering it shows the full text. When the provider gives the project a color (Clockify, Toggl, solidtime, Kimai), the label is drawn on that color, else on the client's color (Kimai); the text is black or white, whichever reads better on it. Jibble and local-only entries have no colors.
 
-Click a row to edit it (see [Editing](editing.md)); the row is highlighted while the pointer is over it. Click its project/client label to change them right there. The row's own icons act on their own; hover one for its name: **Start again** (round arrow) and **Delete** (trash bin).
+Click a value of a row (a time, the client/project label or the description) to edit it in place (see [Editing](editing.md)); the value is highlighted while the pointer is over it. The row's own icons act on their own; hover one for its name: **Start again** (round arrow) and **Delete** (trash bin).
 
 The scrollbar sits beside the rows, so it never covers their icons.
 

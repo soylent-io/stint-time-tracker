@@ -2,7 +2,7 @@
 //! time zone, minute precision. Parsing and formatting are pure so they are
 //! tested without a UI.
 
-use iced::widget::{row, text_input};
+use iced::widget::{Row, row, text_input};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
 use jiff::civil::{Date, Time};
@@ -78,6 +78,7 @@ pub fn edit(slot: &mut Option<TimeInput>, msg: Msg) {
     }
 }
 
+/// "label [date] [time]" for a time typed in one line.
 pub fn view<'a, M: Clone + 'a>(
     input: &'a TimeInput,
     label: &'a str,
@@ -85,18 +86,40 @@ pub fn view<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     row![
         small(label),
-        text_input("YYYY-MM-DD", &input.date)
-            .size(STYLE.text_size)
-            .width(110)
-            .on_input(move |d| wrap(Msg::Date(d))),
-        text_input("HH:MM", &input.time)
-            .size(STYLE.text_size)
-            .width(70)
-            .on_input(move |t| wrap(Msg::Time(t))),
+        fields(input, None, STYLE.text_size, wrap, None)
     ]
     .spacing(STYLE.spacing)
     .align_y(Alignment::Center)
     .into()
+}
+
+/// The date and time fields at text `size`; `ids` make them focusable,
+/// `submit` is sent on Enter.
+pub fn fields<'a, M: Clone + 'a>(
+    input: &'a TimeInput,
+    ids: Option<(&'static str, &'static str)>,
+    size: f32,
+    wrap: impl Fn(Msg) -> M + Copy + 'a,
+    submit: Option<M>,
+) -> Row<'a, M> {
+    let scale = size / STYLE.text_size;
+    let mut date = text_input("YYYY-MM-DD", &input.date)
+        .size(size)
+        .width(110.0 * scale)
+        .on_input(move |d| wrap(Msg::Date(d)))
+        .on_submit_maybe(submit.clone());
+    let mut time = text_input("HH:MM", &input.time)
+        .size(size)
+        .width(70.0 * scale)
+        .on_input(move |t| wrap(Msg::Time(t)))
+        .on_submit_maybe(submit);
+    if let Some((date_id, time_id)) = ids {
+        date = date.id(date_id);
+        time = time.id(time_id);
+    }
+    row![date, time]
+        .spacing(STYLE.spacing / 2.0)
+        .align_y(Alignment::Center)
 }
 
 #[cfg(test)]

@@ -84,7 +84,8 @@ pub enum Message {
     StartForm(ui::start_form::Msg),
     Running(ui::running_entry::Msg),
     History(ui::history::Msg),
-    Edit(ui::edit_entry::Msg),
+    /// The in-place editor of a history row or the running entry.
+    Inline(ui::inline_edit::Msg),
     /// Answer to "Delete this entry?".
     ConfirmDelete(bool),
     /// Every minute while the main window is open and nothing runs.
@@ -173,8 +174,8 @@ pub enum Effect {
         title: String,
         body: String,
     },
-    /// Focus the inline client/project drop-down just opened.
-    FocusInlineNames,
+    /// Focus the input with this id (an in-place editor just opened).
+    Focus(&'static str),
     /// macOS: show or hide the Dock icon; `activate` brings the app to front.
     SetDockIcon {
         visible: bool,
@@ -334,14 +335,6 @@ impl Deps {
     }
 }
 
-/// A saved edit until core accepts it; a refusal reopens the edit dialog.
-#[allow(clippy::large_enum_variant)] // one instance, like `App::edit`
-enum SavedEdit {
-    Dialog(ui::edit_entry::EditDialog),
-    /// An inline client/project change: the dialog opens with it.
-    Inline(tt_core::model::TimeEntry),
-}
-
 #[allow(clippy::struct_excessive_bools)] // independent flags
 pub struct App {
     windows: Windows,
@@ -378,11 +371,12 @@ pub struct App {
     start_form: ui::start_form::StartForm,
     running_view: ui::running_entry::RunningView,
     history: ui::history::HistoryView,
-    edit: Option<ui::edit_entry::EditDialog>,
-    /// A saved edit until core accepts or refuses it.
-    saved: Option<SavedEdit>,
-    /// The open inline client/project drop-down.
-    inline_names: Option<ui::inline_names::InlineNames>,
+    /// The open in-place editor.
+    inline: Option<ui::inline_edit::InlineEdit>,
+    /// Serial of the last opened in-place editor.
+    inline_serial: u64,
+    /// A saved in-place edit until core accepts it; a refusal reopens it.
+    saved: Option<ui::inline_edit::InlineEdit>,
     /// The running entry's label color, from the last snapshot.
     running_color: Option<tt_core::model::Rgb>,
     /// The entry the delete question is about, with its label.
@@ -450,9 +444,9 @@ impl App {
             start_form: ui::start_form::StartForm::default(),
             running_view: ui::running_entry::RunningView::default(),
             history: ui::history::HistoryView::default(),
-            edit: None,
+            inline: None,
+            inline_serial: 0,
             saved: None,
-            inline_names: None,
             running_color: None,
             confirm_delete: None,
             now: jiff::Timestamp::now(),
@@ -564,55 +558,55 @@ impl App {
             .find(|e| e.id == id)
     }
 
-    /// Opens the edit dialog for `entry` and asks core for its preview.
-    fn edit_entry(&mut self, entry: &tt_core::model::TimeEntry) {
-        let (dialog, preview) = ui::edit_entry::EditDialog::open(entry, &self.core_state);
-        self.edit = Some(dialog);
-        self.send(preview);
-    }
-
-    /// Opens the edit dialog for a listed or the running entry.
-    fn open_edit(&mut self, id: EntryId) {
-        if let Some(entry) = self.entry(id).cloned() {
-            self.edit_entry(&entry);
-        }
-    }
-
-    /// The inline client/project drop-down: open, close (nothing saved) or
-    /// save the picked project at once.
-    fn on_inline_names(&mut self, msg: ui::inline_names::Msg) -> Vec<Effect> {
-        use ui::inline_names::{InlineNames, Msg};
-        match msg {
-            Msg::Open(id) => {
-                self.inline_names = Some(InlineNames::open(id, &self.core_state.catalog));
-                return vec![Effect::FocusInlineNames];
+    /// The in-place editor: open a value of an entry, edit, save or close.
+    fn on_inline(&mut self, msg: ui::inline_edit::Msg) -> Vec<Effect> {
+        use ui::inline_edit::{InlineEdit, Msg};
+        self.now = jiff::Timestamp::now();
+        let outcome = match msg {
+            Msg::Open(id, target) => {
+                let Some(entry) = self.entry(id).cloned() else {
+                    return vec![];
+                };
+                self.inline_serial += 1;
+                let edit = InlineEdit::open(self.inline_serial, entry, target, &self.core_state);
+                return self.show_inline(edit);
             }
-            Msg::Close => self.inline_names = None,
-            Msg::Pick(choice) => {
-                let id = self.inline_names.take().map(|e| e.id);
-                if let Some(entry) = id.and_then(|id| self.entry(id)) {
-                    let edited = ui::inline_names::apply(entry, &choice, &self.core_state.catalog);
-                    if edited == *entry {
-                        return vec![];
-                    }
-                    self.saved = Some(SavedEdit::Inline(edited.clone()));
-                    self.send(Command::Change(Change::Edit {
-                        entry: edited,
-                        mode: None,
-                        linked: vec![],
-                    }));
+            Msg::Cancel(serial) => {
+                if self
+                    .inline
+                    .as_ref()
+                    .is_some_and(|e| e.dismissal.serial == serial)
+                {
+                    self.inline = None;
                 }
+                return vec![];
+            }
+            msg => match &mut self.inline {
+                Some(edit) => edit.update(msg, &self.core_state, self.now),
+                None => return vec![],
+            },
+        };
+        self.on_inline_outcome(outcome);
+        vec![]
+    }
+
+    fn on_inline_outcome(&mut self, outcome: ui::inline_edit::Outcome) {
+        use ui::inline_edit::Outcome;
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Send(command) => self.send(command),
+            Outcome::Close => self.inline = None,
+            Outcome::Save(command) => {
+                // Kept until core answers: a refusal reopens it.
+                self.saved = self.inline.take();
+                self.send(command);
             }
         }
-        vec![]
     }
 
     /// A dialog over the main window's content.
     fn dialog_open(&self) -> bool {
-        self.edit.is_some()
-            || self.confirm_delete.is_some()
-            || self.start_open
-            || self.core_state.catch_up.is_some()
+        self.confirm_delete.is_some() || self.start_open || self.core_state.catch_up.is_some()
     }
 
     fn send(&mut self, command: Command) {
@@ -627,8 +621,11 @@ impl App {
         tracing::debug!(?message, "update");
         let effects = self.handle(message);
         if self.dialog_open() {
-            // A modal covers the rows: its menu must not stay on top.
-            self.inline_names = None;
+            // A modal covers the rows: no editor stays open under it.
+            self.inline = None;
+        }
+        if !self.start_open {
+            self.start_form.close_value();
         }
         // The Dock icon goes first, so a window opened next can take focus.
         let mut all = self.dock_icon_effects();
@@ -890,23 +887,22 @@ impl App {
             Message::StartForm(msg) => {
                 self.now = jiff::Timestamp::now();
                 let pomodoro = msg == ui::start_form::Msg::StartPomodoro;
-                if let Some(command) = self.start_form.update(msg, &self.core_state, self.now) {
-                    self.send(command);
-                    self.start_open = false;
-                    if pomodoro {
-                        self.pomodoro_started_with_entry();
+                match self.start_form.update(msg, &self.core_state, self.now) {
+                    ui::start_form::Outcome::Send(command) => {
+                        self.send(command);
+                        self.start_open = false;
+                        if pomodoro {
+                            self.pomodoro_started_with_entry();
+                        }
+                        vec![]
                     }
+                    ui::start_form::Outcome::Focus(id) => vec![Effect::Focus(id)],
+                    ui::start_form::Outcome::Stay => vec![],
                 }
-                vec![]
             }
-            Message::Running(ui::running_entry::Msg::Names(msg))
-            | Message::History(ui::history::Msg::Names(msg)) => self.on_inline_names(msg),
-            Message::Running(ui::running_entry::Msg::Edit) => {
-                if let Some(id) = self.core_state.running.as_ref().map(|e| e.id) {
-                    self.open_edit(id);
-                }
-                vec![]
-            }
+            Message::Running(ui::running_entry::Msg::Inline(msg))
+            | Message::History(ui::history::Msg::Inline(msg))
+            | Message::Inline(msg) => self.on_inline(msg),
             Message::Running(msg) => {
                 self.now = jiff::Timestamp::now();
                 if let Some(command) =
@@ -917,10 +913,6 @@ impl App {
                 }
                 vec![]
             }
-            Message::History(ui::history::Msg::Edit(id)) => {
-                self.open_edit(id);
-                vec![]
-            }
             Message::History(ui::history::Msg::Delete(id)) => {
                 self.confirm_delete = self.entry(id).cloned();
                 vec![]
@@ -928,25 +920,6 @@ impl App {
             Message::ConfirmDelete(yes) => {
                 if let (true, Some(entry)) = (yes, self.confirm_delete.take()) {
                     self.send(Command::Change(Change::Delete(entry.id)));
-                }
-                vec![]
-            }
-            Message::Edit(msg) => {
-                self.now = jiff::Timestamp::now();
-                let Some(dialog) = &mut self.edit else {
-                    return vec![];
-                };
-                match dialog.update(msg, &self.core_state, self.now) {
-                    ui::edit_entry::Outcome::Stay => {}
-                    ui::edit_entry::Outcome::Send(command) => self.send(command),
-                    ui::edit_entry::Outcome::Close(command) => {
-                        let dialog = self.edit.take();
-                        if let Some(command) = command {
-                            // Kept until core answers: a refusal reopens it.
-                            self.saved = dialog.map(SavedEdit::Dialog);
-                            self.send(command);
-                        }
-                    }
                 }
                 vec![]
             }
@@ -1033,6 +1006,7 @@ impl App {
                     self.running_view.reset();
                 }
                 self.core_state = *state;
+                self.close_unfit_editor();
                 self.running_color = self.core_state.running.as_ref().and_then(|e| {
                     tt_core::catalog::entry_color(
                         &self.core_state.catalog,
@@ -1094,18 +1068,12 @@ impl App {
                 }
                 vec![]
             }
-            worker::Event::Notice(message) => {
-                self.notice = Some(message);
-                match self.saved.take() {
-                    Some(SavedEdit::Dialog(dialog)) => self.edit = Some(dialog),
-                    Some(SavedEdit::Inline(entry)) => self.edit_entry(&entry),
-                    None => {}
-                }
-                vec![]
-            }
+            worker::Event::Notice(message) => self.on_notice(message),
             worker::Event::EditPreview(preview) => {
-                if let Some(dialog) = &mut self.edit {
-                    dialog.preview(preview);
+                self.now = jiff::Timestamp::now();
+                if let Some(edit) = &mut self.inline {
+                    let outcome = edit.preview(preview, &self.core_state, self.now);
+                    self.on_inline_outcome(outcome);
                 }
                 vec![]
             }
@@ -1114,6 +1082,43 @@ impl App {
                 self.finish_quit()
             }
         }
+    }
+
+    /// Closes the editor when its entry is gone (deleted, or no longer
+    /// loaded) or was stopped or started: the editor no longer fits it.
+    fn close_unfit_editor(&mut self) {
+        if let Some(edit) = &self.inline
+            && self
+                .entry(edit.id)
+                .is_none_or(|e| e.end.is_some() != edit.original().end.is_some())
+        {
+            self.inline = None;
+        }
+    }
+
+    /// A refused command: shown above the history; a refused in-place save
+    /// opens again with the user's value, unless another editor is open.
+    fn on_notice(&mut self, message: String) -> Vec<Effect> {
+        self.notice = Some(message);
+        let Some(mut edit) = self.saved.take() else {
+            return vec![];
+        };
+        if self.inline.is_some() {
+            return vec![];
+        }
+        self.inline_serial += 1;
+        edit.refused(self.inline_serial);
+        self.show_inline(edit)
+    }
+
+    /// Shows `edit` with its input focused; the times ask for a preview.
+    fn show_inline(&mut self, mut edit: ui::inline_edit::InlineEdit) -> Vec<Effect> {
+        if let Some(command) = edit.ask_preview() {
+            self.send(command);
+        }
+        let focus = edit.focus_id;
+        self.inline = Some(edit);
+        vec![Effect::Focus(focus)]
     }
 
     fn create_tray(&mut self) -> Vec<Effect> {
@@ -1315,7 +1320,7 @@ impl App {
             Some(WindowKind::Main) => {
                 self.windows.main = WindowState::Closed;
                 self.start_open = false;
-                self.inline_names = None;
+                self.inline = None;
                 self.send(Command::WindowClosed);
                 if quit_without_tray && matches!(self.tray, TrayState::Absent(_)) {
                     return self.quit();
@@ -1446,7 +1451,7 @@ impl App {
                     Task::perform(apply_start_at_login(enabled), Message::StartAtLoginApplied)
                 }
                 Effect::CreateTray => Task::done(Message::CreateTray),
-                Effect::FocusInlineNames => ui::inline_names::focus(),
+                Effect::Focus(id) => iced::widget::operation::focus(id),
                 Effect::OpenIdleSource(threshold) => {
                     Task::perform(idle::open_source(threshold), Message::IdleSource)
                 }
@@ -1578,9 +1583,8 @@ impl App {
                 running_view: &self.running_view,
                 break_types: self.break_types(),
                 history: &self.history,
-                inline_names: self.inline_names.as_ref(),
+                inline: self.inline.as_ref(),
                 running_color: self.running_color,
-                edit: self.edit.as_ref(),
                 confirm_delete: self.confirm_delete.as_ref(),
                 now: self.now,
                 time: self.options.time_format,

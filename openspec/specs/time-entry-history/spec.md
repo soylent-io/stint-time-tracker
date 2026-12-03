@@ -18,7 +18,7 @@ The history SHALL list finished entries sorted by end time, newest first. A runn
 - **THEN** it is the first row, marked as running, with its elapsed time
 
 ### Requirement: Entry row content
-Each row SHALL show start time, end time, duration, client, project, activity (when the provider supports activities), description and a synced / not synced indicator for the current provider (no indicator in local-only mode). Missing optional values MUST be shown as empty, not as placeholders that look like data. The synced indicator SHALL be a blue thin checkmark and the not-synced indicator a gray thin cross in a circle, each with a tooltip naming its state.
+Each row SHALL show, from left to right: a synced / not synced indicator for the current provider (no indicator in local-only mode), the start time, end time and duration, then client, project, activity (when the provider supports activities) and description. Missing optional values MUST be shown as empty, not as placeholders that look like data. The synced indicator SHALL be a blue thin checkmark and the not-synced indicator a gray thin cross in a circle, each with a tooltip naming its state.
 
 #### Scenario: Entry without project
 - **WHEN** an entry has no client or project
@@ -35,6 +35,10 @@ Each row SHALL show start time, end time, duration, client, project, activity (w
 #### Scenario: Synced
 - **WHEN** an entry is synced to the current provider
 - **THEN** its row shows the blue checkmark and no text
+
+#### Scenario: Sync mark first
+- **WHEN** a row has a sync indicator
+- **THEN** the indicator is the leftmost item of the row, before the times
 
 ### Requirement: Grouped by day with totals
 Rows SHALL be grouped under day headers in the local time zone, each showing that day's total tracked time as `HH:MM:SS`. An entry SHALL appear under the day of its end time.
@@ -102,11 +106,15 @@ Each finished row SHALL show its duration as `HH:MM:SS`, hours at least two digi
 - **THEN** its row shows 01:30:00
 
 ### Requirement: Project label on one line
-The client, project and activity of a row and of the running entry SHALL be shown on one line that never wraps; a label wider than the space left is cut off at that width and its full text is shown as a tooltip.
+The client, project and activity of a row and of the running entry SHALL be shown on one line that never wraps, as `Client / Project` (client first; the project alone without a client) followed by ` · Activity` when there is one; a label wider than the space left is cut off at that width and its full text is shown as a tooltip.
 
 #### Scenario: Long project name
 - **WHEN** a project name is wider than the row
 - **THEN** the label stays on one line, cut off at the row's width, and hovering it shows the full name
+
+#### Scenario: Client first
+- **WHEN** an entry has client Acme, project Website and activity Design
+- **THEN** its label reads "Acme / Website · Design"
 
 ### Requirement: Project colors
 When the entry's project has a color in the cached catalog, its label SHALL be drawn on that color; else the client's color; else no background. The label text SHALL be black or white, whichever contrasts more with the color, in light and dark themes alike.
@@ -125,3 +133,10 @@ The history's vertical scrollbar SHALL sit in its own space at the right of the 
 #### Scenario: Long history
 - **WHEN** the history is longer than the window and its scrollbar shows
 - **THEN** every row's delete icon lies fully left of the scrollbar
+
+### Requirement: Aligned time inputs
+When a row's times are edited in place, the start and end inputs SHALL open together, one under the other, with their date and time fields starting at the same horizontal position; with more than one sync mode, "Sync as" SHALL follow below them, aligned the same way.
+
+#### Scenario: Start and end aligned
+- **WHEN** the user clicks a row's start time
+- **THEN** a Start and an End line show date and time inputs whose left edges line up

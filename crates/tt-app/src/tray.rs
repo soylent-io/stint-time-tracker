@@ -171,8 +171,8 @@ fn pomodoro_item(pomodoro: Option<bool>) -> MenuItem {
     }
 }
 
-/// The tray menu: summary, Start…, Start recent ▸, Stop, the break item
-/// (with `breaks`), the Pomodoro item, Open window, Settings, About, Quit.
+/// The tray menu: Open Stint, summary, Start…, Start recent ▸, Stop, the
+/// break item (with `breaks`), the Pomodoro item, Settings, About, Quit.
 /// Check for updates stays hidden until its feature exists.
 pub fn menu(
     state: &AppState,
@@ -198,6 +198,8 @@ pub fn menu(
     }
     let writable = state.store_error.is_none();
     let mut items = vec![
+        MenuItem::action(OPEN, "Open Stint", true),
+        MenuItem::separator(),
         MenuItem::action(SUMMARY, summary(state, time), false),
         MenuItem::action(START_FORM, "Start…", true),
         MenuItem::submenu(START, "Start recent", writable, start_items),
@@ -207,9 +209,8 @@ pub fn menu(
     items.extend([
         pomodoro_item(pomodoro),
         MenuItem::separator(),
-        MenuItem::action(OPEN, "Open window", true),
         MenuItem::action(SETTINGS, "Settings…", true),
-        MenuItem::action(ABOUT, "About Stint…", true),
+        MenuItem::action(ABOUT, "About Stint", true),
         MenuItem::action(CHECK_UPDATES, "Check for updates…", false).hidden(),
         MenuItem::separator(),
         MenuItem::action(QUIT, "Quit", true),
@@ -257,8 +258,10 @@ mod tests {
 
     use super::*;
 
-    const START_INDEX: usize = 2;
-    const STOP_INDEX: usize = 3;
+    const SUMMARY_INDEX: usize = 2;
+    const START_INDEX: usize = 4;
+    const STOP_INDEX: usize = 5;
+    const BREAK_INDEX: usize = 6;
 
     fn labels(menu: &TrayMenu) -> Vec<(&str, bool, bool)> {
         menu.items
@@ -282,14 +285,14 @@ mod tests {
         assert_eq!(
             labels(&menu),
             [
+                ("Open Stint", true, true),
                 ("Not tracking", false, true),
                 ("Start…", true, true),
                 ("Start recent", true, true),
                 ("Stop", false, true),
                 ("Pomodoro", false, false),
-                ("Open window", true, true),
                 ("Settings…", true, true),
-                ("About Stint…", true, true),
+                ("About Stint", true, true),
                 ("Check for updates…", false, false),
                 ("Quit", true, true),
             ]
@@ -320,8 +323,11 @@ mod tests {
         };
         let menu = menu(&state, ui::TimeFormat::default(), &[], None);
         let time = ui::TimeFormat::default().clock(start);
-        assert_eq!(menu.items[0].label, format!("Website — since {time}"));
-        assert!(!menu.items[0].enabled);
+        assert_eq!(
+            menu.items[SUMMARY_INDEX].label,
+            format!("Website — since {time}")
+        );
+        assert!(!menu.items[SUMMARY_INDEX].enabled);
         assert!(menu.items[STOP_INDEX].enabled, "Stop");
         let ItemKind::Submenu(start) = &menu.items[START_INDEX].kind else {
             panic!("Start recent is a submenu")
@@ -402,9 +408,9 @@ mod tests {
         assert_eq!(
             ids,
             [
+                Some(MenuAction::OpenWindow),
                 Some(MenuAction::StartForm),
                 Some(MenuAction::StartRecent(recent_key(&a))),
-                Some(MenuAction::OpenWindow),
                 Some(MenuAction::Settings),
                 Some(MenuAction::About),
                 Some(MenuAction::Quit),
@@ -420,17 +426,17 @@ mod tests {
         let time = ui::TimeFormat::default();
         let mut state = AppState::default();
         // No break types: no item.
-        assert_eq!(labels(&menu(&state, time, &[], None))[3].0, "Stop");
-        assert_eq!(labels(&menu(&state, time, &[], None))[4].0, "Pomodoro");
+        assert_eq!(labels(&menu(&state, time, &[], None))[4].0, "Stop");
+        assert_eq!(labels(&menu(&state, time, &[], None))[5].0, "Pomodoro");
         // One type: an action, disabled while nothing runs.
         let lunch = break_type("Lunch", 30);
         let one = menu(&state, time, std::slice::from_ref(&lunch), None);
-        assert_eq!(labels(&one)[4], ("Take a break", false, true));
+        assert_eq!(labels(&one)[5], ("Take a break", false, true));
         state.running = Some(TimeEntry::started(jiff::Timestamp::UNIX_EPOCH));
         let one = menu(&state, time, std::slice::from_ref(&lunch), None);
-        assert_eq!(labels(&one)[4], ("Take a break", true, true));
+        assert_eq!(labels(&one)[5], ("Take a break", true, true));
         assert_eq!(
-            MenuAction::parse(&one.items[4].id),
+            MenuAction::parse(&one.items[BREAK_INDEX].id),
             Some(MenuAction::TakeBreak(break_key("Lunch")))
         );
         // Two types: a submenu with names and planned durations.
@@ -440,7 +446,7 @@ mod tests {
             &[lunch.clone(), break_type("Coffee break", 15)],
             None,
         );
-        let ItemKind::Submenu(children) = &two.items[4].kind else {
+        let ItemKind::Submenu(children) = &two.items[BREAK_INDEX].kind else {
             panic!("a submenu of break types")
         };
         let names: Vec<_> = children.iter().map(|i| i.label.as_str()).collect();
@@ -456,11 +462,15 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
         ));
         let on_break = menu(&state, time, &[lunch], None);
-        assert_eq!(labels(&on_break)[4], ("End break", true, true));
+        assert_eq!(labels(&on_break)[5], ("End break", true, true));
         // Breaks off (no types) while a break runs: still "End break".
-        assert_eq!(labels(&menu(&state, time, &[], None))[4].0, "End break");
+        assert_eq!(labels(&menu(&state, time, &[], None))[5].0, "End break");
         assert_eq!(MenuAction::parse(END_BREAK), Some(MenuAction::EndBreak));
-        assert!(on_break.items[0].label.starts_with("Lunch — since"));
+        assert!(
+            on_break.items[SUMMARY_INDEX]
+                .label
+                .starts_with("Lunch — since")
+        );
     }
 
     #[test]
@@ -476,12 +486,11 @@ mod tests {
         let time = ui::TimeFormat::default();
         let state = AppState::default();
         let off = menu(&state, time, &[], None);
-        assert_eq!(labels(&off)[4], ("Pomodoro", false, false), "off: hidden");
+        assert_eq!(labels(&off)[5], ("Pomodoro", false, false), "off: hidden");
         let idle = menu(&state, time, &[], Some(false));
-        assert_eq!(labels(&idle)[4], ("Start Pomodoro", true, true));
+        assert_eq!(labels(&idle)[5], ("Start Pomodoro", true, true));
         let active = menu(&state, time, &[], Some(true));
-        let item = &active.items[4];
-        assert_eq!(item.label, "Pomodoro");
+        let item = active.items.iter().find(|i| i.label == "Pomodoro").unwrap();
         let ItemKind::Submenu(children) = &item.kind else {
             panic!("Pomodoro is a submenu while active")
         };
