@@ -68,6 +68,3 @@ jobs:
           name: junit-${{ matrix.target }}
           path: target/nextest/ci/junit.xml
       - run: cargo build --release -p tt-app --locked
-      # Warns above the binary target in openspec/config.yaml; never fails.
-      - name: Size report
-        run: cargo xtask size-report "target/release/stint${{ runner.os == 'Windows' && '.exe' || '' }}" "stint (${{ matrix.target }})"

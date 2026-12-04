@@ -65,7 +65,7 @@ Windows SHALL use the theme chosen in the theme setting. Changing the setting SH
 - **THEN** the window uses the dark theme
 
 ### Requirement: Footprint targets
-The release build's footprint SHALL be measured and reported against these targets on every supported platform: binary ~20 MB; resident memory (RSS) ~50 MB with no window open and ~100 MB with the main window open, measured 10 s after reaching that state; ~0% CPU when nothing on screen changes. The targets are desired values, not hard limits: a miss is reported as a warning and recorded in `docs/footprint.md`, and never fails a test or build.
+The release build's footprint SHALL be measurable on demand with `cargo xtask footprint` against these targets on every supported platform: binary ~20 MB; resident memory (RSS) ~50 MB with no window open and ~100 MB with the main window open, measured 10 s after reaching that state; ~0% CPU when nothing on screen changes. The targets are desired values, not hard limits: a miss is reported as a warning and recorded in `docs/footprint.md`, and never fails a test or build. CI and release builds do not measure the footprint.
 
 #### Scenario: Binary size
 - **WHEN** the footprint tool runs against a release binary
@@ -86,6 +86,10 @@ The release build's footprint SHALL be measured and reported against these targe
 #### Scenario: Target missed
 - **WHEN** a measurement misses its target
 - **THEN** the footprint tool prints a warning and still exits with code 0
+
+#### Scenario: CI build
+- **WHEN** CI or the release workflow builds the app or its installers
+- **THEN** no size or footprint is measured or reported
 
 ### Requirement: Rendering fallback
 The application SHALL fall back to software rendering when hardware-accelerated rendering cannot be initialized.

@@ -113,9 +113,6 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # Warns above the installer target in openspec/config.yaml; never fails.
-      - name: Size report
-        run: for f in dist/*; do cargo xtask size-report --installer "$f" "$(basename "$f")"; done
       - name: Checksums
         working-directory: dist
         run: |

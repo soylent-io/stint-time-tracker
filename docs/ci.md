@@ -7,12 +7,12 @@
 | Job | Runner | Steps |
 |---|---|---|
 | `lint` | `ubuntu-latest` | `cargo fmt --check`, clippy with `-D warnings`, `cargo deny check` |
-| `test (aarch64-apple-darwin)` | `macos-latest` | clippy (not on Linux, which `lint` covers), nextest, release build, size report |
+| `test (aarch64-apple-darwin)` | `macos-latest` | clippy (not on Linux, which `lint` covers), nextest, release build |
 | `test (x86_64-apple-darwin)` | `macos-15-intel` | same |
 | `test (x86_64-pc-windows-msvc)` | `windows-latest` | same |
 | `test (x86_64-unknown-linux-gnu)` | `ubuntu-latest` | same |
 
-The `test` jobs start after `lint` passes and don't cancel each other when one fails. Each uploads its JUnit report (`junit-<target>`) and writes the release binary size to the job summary (`cargo xtask size-report`). A binary above the target in `openspec/config.yaml` adds a warning; it never fails the job.
+The `test` jobs start after `lint` passes and don't cancel each other when one fails. Each uploads its JUnit report (`junit-<target>`).
 
 `macos-15-intel` is GitHub's last Intel macOS image. When it is retired, build `x86_64-apple-darwin` on `macos-latest` with `--target` and skip its tests.
 
