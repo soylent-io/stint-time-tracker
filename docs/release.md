@@ -11,8 +11,8 @@
    ```
 3. The workflow runs:
    - `verify-version`: the tag must equal `v` + the app version (`scripts/check-version-tag.sh`), otherwise nothing is built.
-   - `build`: native runners build `stint_<version>_macos_arm64.dmg`, `…_macos_x86_64.dmg`, `…_windows_x86_64.msi`, `…_linux_x86_64.deb` and `…_linux_x86_64.rpm` (`-unsigned` added where signing credentials are missing).
-   - `publish`: reports each size against the installer target in `openspec/config.yaml` (warning only), writes `SHA256SUMS`, checks it, and creates the draft release with generated notes. It runs only when every build succeeded.
+   - `build`: GitHub-hosted runners build `stint_<version>_macos_arm64.dmg`, `…_macos_x86_64.dmg`, `…_windows_x86_64.msi`, `…_linux_x86_64.deb` and `…_linux_x86_64.rpm` (`-unsigned` added where signing credentials are missing). Both `.dmg` files are built on Apple Silicon (`macos-latest`), x86_64 cross-compiled; `package-macos.sh` checks the binary's architecture.
+   - `publish`: writes `SHA256SUMS`, checks it, and creates the draft release with generated notes. It runs only when every build succeeded.
    - Release candidates: the draft is marked **pre-release**. The macOS bundle and the MSI carry `X.Y.Z` (they accept only numbers), so the final `X.Y.Z` MSI installs over the candidate (and, the other way round, a candidate MSI also installs over the final without a downgrade warning); `.deb` and `.rpm` use `X.Y.Z~rcN`, which sorts before `X.Y.Z`. File names keep `X.Y.Z-rcN`.
 4. Open the draft under Releases, check the assets and notes, and click **Publish**.
 

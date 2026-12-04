@@ -8,13 +8,13 @@
 |---|---|---|
 | `lint` | `ubuntu-latest` | `cargo fmt --check`, clippy with `-D warnings`, `cargo deny check` |
 | `test (aarch64-apple-darwin)` | `macos-latest` | clippy (not on Linux, which `lint` covers), nextest, release build |
-| `test (x86_64-apple-darwin)` | `macos-15-intel` | same |
 | `test (x86_64-pc-windows-msvc)` | `windows-latest` | same |
 | `test (x86_64-unknown-linux-gnu)` | `ubuntu-latest` | same |
+| `test (x86_64-apple-darwin)` | `macos-latest` | nextest (under Rosetta 2) and release build for x86_64; no clippy (the arm64 job lints macOS code) |
 
 The `test` jobs start after `lint` passes and don't cancel each other when one fails. Each uploads its JUnit report (`junit-<target>`).
 
-`macos-15-intel` is GitHub's last Intel macOS image. When it is retired, build `x86_64-apple-darwin` on `macos-latest` with `--target` and skip its tests.
+No job uses an Intel runner (GitHub retires them in August 2027). The x86_64 macOS job sets `CARGO_BUILD_TARGET` on Apple Silicon and installs Rosetta 2 if the image lacks it. Each `test` job caches under its own key (the target), since both macOS jobs share runner OS and architecture.
 
 Linux system packages come from the composite action `.github/actions/linux-deps`, which other workflows reuse. Actions are pinned to commit SHAs; Dependabot (`.github/dependabot.yml`) updates them and Cargo dependencies weekly. cargo-deny and cargo-nextest versions are pinned in `ci.yml` and bumped by hand.
 
@@ -36,6 +36,12 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 ```bash
 cargo nextest run --workspace --locked
+```
+
+x86_64 macOS tests on an Apple Silicon Mac (needs Rosetta 2 and `rustup target add x86_64-apple-darwin`):
+
+```bash
+cargo nextest run --workspace --locked --target x86_64-apple-darwin
 ```
 
 `--profile ci` also writes `target/nextest/ci/junit.xml` (profile in `.config/nextest.toml`).

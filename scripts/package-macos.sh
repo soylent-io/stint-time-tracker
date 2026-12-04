@@ -39,6 +39,9 @@ if [[ $BUILD -eq 1 ]]; then
 fi
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/$TARGET/release/$APP_SHORT_NAME"
 [[ -x "$BIN" ]] || { echo "binary not found: $BIN" >&2; exit 1; }
+# Fail unless the binary has exactly the installer's architecture.
+archs="$(lipo -archs "$BIN")"
+[[ "$archs" == "$ARCH" ]] || { echo "$BIN has architecture '$archs', expected '$ARCH'" >&2; exit 1; }
 
 work="$(mktemp -d)"
 KEYCHAIN=""
