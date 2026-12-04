@@ -4,7 +4,7 @@ While an entry runs, Stint notices when you are away: no keyboard or pointer inp
 
 ## Settings
 
-Settings → **Away from the computer**: one group per event, in the order they usually happen: **Idle** (no input; its time, 1–120 minutes, on the same line), **Screen lock** and **Sleep** (both react at once). Each has two drop-downs:
+Settings → **Away from the computer**: one line per event, in the order they usually happen: **Idle** (no input; its time, 1–120 minutes, on the same line), **Screen lock** and **Sleep** (both react at once). Each has two drop-downs, the event's and *On return*:
 
 | At the event | Effect |
 |---|---|
@@ -21,7 +21,7 @@ Settings → **Away from the computer**: one group per event, in the order they 
 
 Defaults: **Idle** → *Nothing* (On return preset to *Ask to continue*); **Screen lock** and **Sleep** → *Stop*, *Ask to continue*.
 
-Settings files from earlier versions (one action per event) are converted when read: *Ask* → Stop + Ask to continue, *Pause* → Stop + Continue, *Stop* → Stop + Nothing, *Notify* and *Nothing* → Nothing. The Notify action no longer exists.
+Settings files from earlier versions (one action per event) are converted when read: *Ask* → that event's default (Idle: Nothing; Screen lock and Sleep: Stop + Ask to continue), *Pause* → Stop + Continue, *Stop* → Stop + Nothing, *Notify* and *Nothing* → Nothing. The Notify action no longer exists.
 
 The prompt is sized to its content; *Assign to…* makes it taller for the selectors.
 

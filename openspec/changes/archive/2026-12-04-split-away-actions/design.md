@@ -38,9 +38,9 @@ Alternative considered: flat keys (`inactivity_on_return`) next to the old ones.
 
 ### Migration
 
-Each trigger field has its own `deserialize_with` that reads a `toml::Value`: a string is an old action (`ask` → Stop + Ask, `pause` → Stop + Continue, `stop` → Stop + Nothing, `notify`/`none` → Nothing), a table is the new form (each key read leniently, a missing or unreadable key taking that trigger's default), anything else is that trigger's default. The next save writes the new form. No version field is needed: the value's type tells old from new.
+Each trigger field has its own `deserialize_with` that reads a `toml::Value`: a string is an old action (`ask` → that trigger's new default: Nothing for inactivity, Stop + Ask for sleep and lock, `pause` → Stop + Continue, `stop` → Stop + Nothing, `notify`/`none` → Nothing), a table is the new form (each key read leniently, a missing or unreadable key taking that trigger's default), anything else is that trigger's default. The next save writes the new form. No version field is needed: the value's type tells old from new.
 
-Note: files written by earlier versions always contain `inactivity = "ask"` (the old default), so existing users keep Stop + Ask to continue for Idle; only new installs get Idle → Nothing.
+Files written by earlier versions always contain `inactivity = "ask"` (the old default). The maintainer chose that `ask` takes each trigger's new default, so existing users get Idle → Nothing too.
 
 ### State machine
 
@@ -54,20 +54,15 @@ iced 0.14's `pick_list` has no disabled state. `ui::style::disabled(element)` st
 
 ### Layout
 
-The requested one-line rows do not fit. Measured with iced_test at the macOS text size (13 pt), the Idle row `Idle [Nothing] On return: [Ask to continue] after [120 min]` is 591 px wide; the Settings content is 520 px wide in the default window (560 − 2 × 20 padding) and 380 px at the old minimum width (420). Screen lock and Sleep (458 px) fit the default window but not the minimum.
-
-Chosen: two lines per trigger, "On return" under the at-event drop-down, indented to the control column:
+One line per trigger, as the brief asks:
 
 ```
-Idle          [Nothing ▾]  after [5 min ▾]
-              On return: [Ask to continue ▾]
-Screen lock   [Stop ▾]
-              On return: [Ask to continue ▾]
-Sleep         [Stop ▾]
-              On return: [Ask to continue ▾]
+Idle          [Nothing ▾]  On return: [Ask to continue ▾]  after [5 min ▾]
+Screen lock   [Stop ▾]     On return: [Ask to continue ▾]
+Sleep         [Stop ▾]     On return: [Ask to continue ▾]
 ```
 
-The two lines of a trigger are half the usual spacing apart, so each trigger reads as one group. The widest line, Idle with "120 min", is 380 px at 13 pt and 391 px at 14 pt (Linux, Windows); the Settings window's minimum width goes from 420 to 440 (`ui::settings::MIN_WIDTH`) so it fits on every OS with its padding. A test lays the section out at its natural width and checks it against `MIN_WIDTH`.
+Measured with iced_test, the widest row, Idle with "120 min", is 591 px at the macOS text size (13 pt) and 615 px at 14 pt (Linux, Windows). With the window padding (20 px macOS, 16 px Linux, 18 px Windows) it needs 631, 647 and 651 px. The Settings window's minimum width goes from 420 to 660 (`ui::settings::MIN_WIDTH`) and its default width from 560 to 680 (`ui::settings::WIDTH`). A test lays the section out at its natural width and checks it against `MIN_WIDTH`. With the wider window the "Record idle time as break" checkbox names its condition: "Record idle time as break (Stop, then Ask to continue or Continue)" (445 px at 14 pt).
 
 ### "You were away" prompt size
 

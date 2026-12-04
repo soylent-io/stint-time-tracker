@@ -127,7 +127,6 @@ fn settings_round_trip_in_the_new_form() {
 #[test]
 fn earlier_actions_are_converted() {
     for (old, new) in [
-        ("ask", ASK),
         ("pause", CONTINUE),
         ("stop", STOP),
         ("notify", IGNORE),
@@ -139,6 +138,16 @@ fn earlier_actions_are_converted() {
             assert_eq!(s.action(trigger), new, "{old} for {trigger:?}");
         }
     }
+}
+
+#[test]
+fn earlier_ask_becomes_each_triggers_new_default() {
+    // Ask was the old default everywhere; Idle now defaults to Nothing.
+    let s: IdleSettings =
+        toml::from_str("inactivity = \"ask\"\nsleep = \"ask\"\nlock = \"ask\"\n").unwrap();
+    assert_eq!(s.inactivity, IGNORE);
+    assert_eq!(s.sleep, ASK);
+    assert_eq!(s.lock, ASK);
 }
 
 #[test]

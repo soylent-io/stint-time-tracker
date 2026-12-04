@@ -1,7 +1,7 @@
 ## 1. Settings model and migration (tt-core)
 
 - [x] 1.1 Replace `IdleAction` with `AtEvent`, `OnReturn` and `AwayAction` (Display labels Nothing / Stop and Nothing / Ask to continue / Continue); per-trigger defaults: inactivity Nothing + Ask, lock and sleep Stop + Ask
-- [x] 1.2 Per-trigger deserializers: old string values migrated, new tables read leniently, unreadable values → that trigger's default
+- [x] 1.2 Per-trigger deserializers: old string values migrated (`ask` → that trigger's default), new tables read leniently, unreadable values → that trigger's default
 - [x] 1.3 Settings tests: defaults, migration of every old value, unreadable values per trigger, partial tables, round trip of the new form, the saved-file snapshot
 
 ## 2. State machine (tt-core)
@@ -16,7 +16,7 @@
 ## 3. App and Settings UI (tt-app)
 
 - [x] 3.1 `ui::style::disabled` (a not-allowed layer over the control) and `dimmed_drop_down` style
-- [x] 3.2 Away rows on two lines per trigger (see design): at-event drop-down with "after" + threshold on the Idle line, "On return" drop-down under it (disabled while Nothing); Settings minimum width 440; remove `IDLE_HELP`; update `IDLE_AS_BREAK`
+- [x] 3.2 Away rows on one line per trigger (see design): at-event drop-down, "On return:" drop-down (disabled while Nothing), and on the Idle line "after" + threshold; Settings width 680, minimum 660; remove `IDLE_HELP`; `IDLE_AS_BREAK` names its condition
 - [x] 3.3 Messages: at-event and on-return changes per trigger, saved like today
 - [x] 3.4 Drop the idle Notify output handling in `app/idle.rs`
 - [x] 3.5 Adapt `app/tests/idle.rs` and Settings view tests: defaults shown, disabled On return produces no message, row fits the smallest Settings width, combinations end-to-end

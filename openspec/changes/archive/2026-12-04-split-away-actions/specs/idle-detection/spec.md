@@ -3,7 +3,7 @@
 ### Requirement: Idle detection settings
 Settings SHALL offer an idle threshold in minutes (default 5, range 1–120) and two settings for each trigger (inactivity, screen lock, sleep): what happens at the event, `nothing` or `stop`, and what happens on return, `nothing`, `ask to continue` or `continue`. The on-return setting SHALL apply only while the at-event setting is `stop`. Defaults: inactivity `nothing` (on return `ask to continue`), screen lock and sleep `stop` with `ask to continue`.
 
-Settings saved by earlier versions, with one action per trigger, SHALL be converted when read: `ask` → `stop` + `ask to continue`, `pause` → `stop` + `continue`, `stop` → `stop` + `nothing`, `notify` and `none` → `nothing`. A value that cannot be read SHALL take that trigger's default.
+Settings saved by earlier versions, with one action per trigger, SHALL be converted when read: `ask` → that trigger's default (inactivity `nothing`; screen lock and sleep `stop` + `ask to continue`), `pause` → `stop` + `continue`, `stop` → `stop` + `nothing`, `notify` and `none` → `nothing`. A value that cannot be read SHALL take that trigger's default.
 
 #### Scenario: Defaults
 - **WHEN** the app starts for the first time
@@ -25,12 +25,16 @@ Settings saved by earlier versions, with one action per trigger, SHALL be conver
 - **WHEN** a settings file from an earlier version has inactivity `pause`, screen lock `notify` and sleep `ask`
 - **THEN** inactivity is `stop` + `continue`, screen lock is `nothing`, and sleep is `stop` + `ask to continue`
 
+#### Scenario: Earlier ask takes the new defaults
+- **WHEN** a settings file from an earlier version has inactivity `ask`, screen lock `ask` and sleep `ask`
+- **THEN** inactivity is `nothing` (on return `ask to continue`), and screen lock and sleep are `stop` + `ask to continue`
+
 #### Scenario: Unreadable value
 - **WHEN** a settings file has an unknown value for screen lock
 - **THEN** screen lock is `stop` + `ask to continue`, its default
 
 ### Requirement: Away from the computer layout
-The "Away from the computer" settings SHALL list the triggers in the order they usually happen: "Idle" (inactivity), then "Screen lock", then "Sleep". Each trigger SHALL show its at-event drop-down (Nothing, Stop) on the label's line and its "On return" drop-down (Nothing, Ask to continue, Continue) on the line under it, in the control column; "Idle" SHALL also show "after" and the threshold on its first line. The "On return" drop-down SHALL be disabled while the trigger's at-event setting is Nothing. There SHALL be no help text explaining the choices. Every line SHALL fit the Settings window at its smallest width.
+The "Away from the computer" settings SHALL list the triggers in the order they usually happen: "Idle" (inactivity), then "Screen lock", then "Sleep". Each trigger SHALL show, on one line after its label, its at-event drop-down (Nothing, Stop), then "On return:" and its "On return" drop-down (Nothing, Ask to continue, Continue); "Idle" SHALL also show "after" and the threshold at the end of its line. The "On return" drop-down SHALL be disabled while the trigger's at-event setting is Nothing. There SHALL be no help text explaining the choices. Every trigger's line SHALL fit the Settings window at its smallest width, at each OS's text size.
 
 #### Scenario: Row order and idle time
 - **WHEN** the user opens Settings → Away from the computer
@@ -38,7 +42,7 @@ The "Away from the computer" settings SHALL list the triggers in the order they 
 
 #### Scenario: Smallest window
 - **WHEN** the Settings window has its smallest width and the threshold is 120 minutes
-- **THEN** every Away line is shown in full
+- **THEN** every Away row is shown in full on one line
 
 #### Scenario: On return disabled
 - **WHEN** Idle is Nothing and the user clicks its "On return" drop-down

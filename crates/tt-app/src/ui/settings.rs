@@ -22,10 +22,13 @@ pub const USE_BREAKS: &str = "Use breaks";
 pub const ON_RETURN: &str = "On return:";
 /// Widget id of the "Away from the computer" section.
 pub const AWAY_ID: &str = "settings-away";
-/// The Settings window's smallest width: the Away rows' widest line (Idle
-/// with "120 min") fits.
-pub const MIN_WIDTH: f32 = 440.0;
-pub const IDLE_AS_BREAK: &str = "Record idle time as break";
+/// The Settings window's smallest width: the widest Away row (Idle with
+/// "120 min", 615 px at 14 pt) fits on one line with the padding.
+pub const MIN_WIDTH: f32 = 660.0;
+/// The Settings window's width when it opens.
+pub const WIDTH: f32 = 680.0;
+pub const IDLE_AS_BREAK: &str =
+    "Record idle time as break (Stop, then Ask to continue or Continue)";
 
 pub struct SettingsView<'a> {
     pub settings: &'a Settings,
@@ -316,23 +319,15 @@ pub(super) fn minute_choices(presets: &[u32], current: u32) -> Vec<Minutes> {
     all.into_iter().map(Minutes).collect()
 }
 
-/// A trigger: its at-event drop-down and `more` on the label's line,
-/// "On return" under it (disabled while the event is ignored). Two lines:
-/// one is wider than the Settings window.
-fn away_rows<'a>(
+/// A trigger's line: its at-event drop-down, "On return" (disabled while
+/// the event is ignored), then `more`.
+fn away_row<'a>(
     label: &'a str,
     trigger: Trigger,
     action: AwayAction,
     more: Option<Row<'a, Message>>,
-) -> Element<'a, Message> {
+) -> Row<'a, Message> {
     let send = move |action| Message::AwayAction(trigger, action);
-    let at_event = labeled(
-        label,
-        drop_down(AtEvent::ALL, Some(action.at_event), move |at_event| {
-            send(AwayAction { at_event, ..action })
-        }),
-    )
-    .push(more);
     let on_return = drop_down(OnReturn::ALL, Some(action.on_return), move |on_return| {
         send(AwayAction {
             on_return,
@@ -344,17 +339,15 @@ fn away_rows<'a>(
     } else {
         disabled(on_return.style(dimmed_drop_down))
     };
-    column![
-        at_event,
-        labeled(
-            "",
-            row![body(ON_RETURN), on_return]
-                .spacing(STYLE.spacing)
-                .align_y(Alignment::Center)
-        ),
-    ]
-    .spacing(STYLE.spacing / 2.0)
-    .into()
+    labeled(
+        label,
+        drop_down(AtEvent::ALL, Some(action.at_event), move |at_event| {
+            send(AwayAction { at_event, ..action })
+        }),
+    )
+    .push(body(ON_RETURN))
+    .push(on_return)
+    .push(more)
 }
 
 fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
@@ -363,7 +356,7 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     // In the order they usually happen; only Idle waits for its time.
     let mut col = column![
         title("Away from the computer"),
-        away_rows(
+        away_row(
             "Idle",
             Trigger::Inactivity,
             settings.inactivity,
@@ -378,8 +371,8 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
                 .align_y(Alignment::Center)
             ),
         ),
-        away_rows("Screen lock", Trigger::Lock, settings.lock, None),
-        away_rows("Sleep", Trigger::Sleep, settings.sleep, None),
+        away_row("Screen lock", Trigger::Lock, settings.lock, None),
+        away_row("Sleep", Trigger::Sleep, settings.sleep, None),
     ]
     .spacing(STYLE.spacing);
     if view.breaks_supported && view.settings.use_breaks {
@@ -391,8 +384,7 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         );
         if settings.record_as_break {
             col = col.push(small(
-                "With Stop and On return Ask to continue or Continue, idle time becomes a break \
-                 instead of a gap. Unpaid breaks are not paid time.",
+                "Idle time becomes a break instead of a gap. Unpaid breaks are not paid time.",
             ));
         }
     }

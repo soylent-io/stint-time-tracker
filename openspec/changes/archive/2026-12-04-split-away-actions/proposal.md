@@ -11,7 +11,7 @@ Settings → Away from the computer offers one action per trigger (Ask, Pause, S
 - **BREAKING** The Notify action goes away (no "Idle since …, the timer is still running" notification).
 - The help text under the Away rows goes away; row order (Idle / Screen lock / Sleep), the label "Screen lock" and the threshold on the Idle row stay.
 - Defaults: Idle → Nothing (its On return preset to "Ask to continue"); Screen lock and Sleep → Stop + "Ask to continue".
-- Settings files with the old `[idle]` keys are migrated when read: `ask` → Stop + Ask to continue, `pause` → Stop + Continue, `stop` → Stop + Nothing, `notify` and `none` → Nothing; unreadable values take that trigger's own default.
+- Settings files with the old `[idle]` keys are migrated when read: `ask` → that trigger's new default (Idle → Nothing; Screen lock and Sleep → Stop + Ask to continue), `pause` → Stop + Continue, `stop` → Stop + Nothing, `notify` and `none` → Nothing; unreadable values take that trigger's own default.
 - "Record idle time as break" applies when the at-event setting is Stop and On return is "Ask to continue" or Continue.
 - Ignored inactivity and screen lock still count as away for Pomodoro (the work countdown waits), as Notify and the old default Ask did.
 - The "You were away" prompt (shown for "Ask to continue") is sized to its content like the About window: no empty space, not resizable, and it grows when "Assign to…" shows the selectors.

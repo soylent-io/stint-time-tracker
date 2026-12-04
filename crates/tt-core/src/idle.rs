@@ -95,9 +95,10 @@ impl AwayAction {
     }
 
     /// An action saved by earlier versions (one value per trigger).
-    fn from_old(value: &str) -> Option<Self> {
+    /// "ask", their default, becomes this trigger's new `default`.
+    fn from_old(value: &str, default: Self) -> Option<Self> {
         Some(match value {
-            "ask" => Self::ASK,
+            "ask" => default,
             "pause" => Self::CONTINUE,
             "stop" => Self::STOP,
             "notify" | "none" => Self::IGNORE,
@@ -112,7 +113,7 @@ impl AwayAction {
             t.remove(k)?.try_into().ok()
         }
         match value {
-            toml::Value::String(old) => Self::from_old(&old).unwrap_or(default),
+            toml::Value::String(old) => Self::from_old(&old, default).unwrap_or(default),
             toml::Value::Table(mut t) => Self {
                 at_event: key(&mut t, "at_event").unwrap_or(default.at_event),
                 on_return: key(&mut t, "on_return").unwrap_or(default.on_return),

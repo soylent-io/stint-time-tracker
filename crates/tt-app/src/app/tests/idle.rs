@@ -549,7 +549,10 @@ fn on_return_is_disabled_while_the_event_is_ignored() {
         let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
         let label = ui.find("Idle").unwrap().bounds();
         let on_return = ui.find(ui::settings::ON_RETURN).unwrap().bounds();
-        assert!(on_return.y > label.y + label.height / 2.0, "under Idle");
+        assert!(
+            (on_return.center_y() - label.center_y()).abs() < 1.0 && on_return.x > label.x,
+            "on the Idle line"
+        );
         let at = iced::Point::new(
             on_return.x + on_return.width + style.spacing + 20.0,
             on_return.center_y(),
