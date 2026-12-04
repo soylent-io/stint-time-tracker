@@ -6,8 +6,8 @@
 
 use std::fmt;
 
-use iced::widget::{button, column, pick_list, row, text_input};
-use iced::{Alignment, Element};
+use iced::Element;
+use iced::widget::{button, column, text_input};
 use tt_core::model::{
     AccountId, Identity, ORGANIZATION_KEY, OrganizationChoice, ProviderKind, SyncMode,
 };
@@ -15,7 +15,7 @@ use tt_core::provider::{CredentialField, Credentials};
 use tt_core::registry::ProviderInfo;
 use tt_core::worker::{Command, VerifyFailure};
 
-use super::style::{STYLE, body, dialog_button, dialog_buttons, small, title};
+use super::style::{STYLE, body, dialog_button, dialog_buttons, drop_down, labeled, small, title};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Step {
@@ -307,18 +307,15 @@ pub fn picker<'a, M: Clone + 'a>(
     providers: &[ProviderInfo],
     wrap: impl Fn(Msg) -> M + 'a,
 ) -> Element<'a, M> {
-    row![
-        body(PROVIDER_LABEL),
-        pick_list(
+    labeled(
+        PROVIDER_LABEL,
+        drop_down(
             provider_choices(providers),
             None::<ProviderChoice>,
-            move |c| { wrap(Msg::Choose(c.kind)) }
+            move |c| wrap(Msg::Choose(c.kind)),
         )
-        .placeholder(CHOOSE_PROVIDER)
-        .text_size(STYLE.text_size),
-    ]
-    .spacing(STYLE.spacing)
-    .align_y(Alignment::Center)
+        .placeholder(CHOOSE_PROVIDER),
+    )
     .into()
 }
 
@@ -360,14 +357,6 @@ fn connected_as(identity: &Identity) -> String {
             identity.person, identity.organization
         )
     }
-}
-
-/// A control with its label in front.
-fn labeled<'a, M: 'a>(label: &'a str, control: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    row![body(label), control.into()]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center)
-        .into()
 }
 
 /// One credential field with its label; Enter verifies unless verifying.
@@ -460,22 +449,20 @@ pub fn view<'a, M: Clone + 'a>(
             if identity.organizations.len() > 1 {
                 col = col.push(labeled(
                     "Organization",
-                    pick_list(
+                    drop_down(
                         identity.organizations.clone(),
                         organization.clone(),
                         move |o| wrap(Msg::Organization(o)),
                     )
-                    .placeholder("Choose…")
-                    .text_size(STYLE.text_size),
+                    .placeholder("Choose…"),
                 ));
             }
             if p.capabilities.sync_modes.len() > 1 {
                 col = col.push(labeled(
                     "Default sync mode",
-                    pick_list(p.capabilities.sync_modes.clone(), Some(*mode), move |m| {
+                    drop_down(p.capabilities.sync_modes.clone(), Some(*mode), move |m| {
                         wrap(Msg::Mode(m))
-                    })
-                    .text_size(STYLE.text_size),
+                    }),
                 ));
             }
             for warning in &shown.warnings {

@@ -518,3 +518,27 @@ fn history_lists_finished_entries_newest_end_first() {
         "running, deleted and older ends left out"
     );
 }
+
+#[test]
+fn entries_counted_by_client_and_project() {
+    let store = Store::open_in_memory().unwrap();
+    for (h, client, project, deleted) in [
+        (8, Some("Acme"), Some("Website"), false),
+        (9, Some("Acme"), Some("Shop"), false),
+        (10, Some("Acme"), Some("Website"), true),
+        (11, None, Some("Website"), false),
+    ] {
+        let mut e = finished(at(h, 0), at(h, 30));
+        e.client = client.map(Into::into);
+        e.project = project.map(Into::into);
+        e.deleted = deleted;
+        store.save_entry(&e).unwrap();
+    }
+    assert_eq!(store.count_entries(Some("Acme"), None).unwrap(), 2);
+    assert_eq!(
+        store.count_entries(Some("Acme"), Some("Website")).unwrap(),
+        1
+    );
+    assert_eq!(store.count_entries(None, Some("Website")).unwrap(), 1);
+    assert_eq!(store.count_entries(Some("Globex"), None).unwrap(), 0);
+}

@@ -39,6 +39,17 @@ One edge gap, smaller than the window's side margin, SHALL separate the main win
 - **WHEN** the footer also shows "N entries not in <provider>"
 - **THEN** the gaps around the status line stay the same
 
+### Requirement: Main window side gaps
+One side gap SHALL separate the main window's left edge from the top row, the history and the footer, and the same gap SHALL separate their right ends from the window's right edge. When the history's scrollbar shows, it SHALL sit at the window's right edge and the history's rows SHALL end the same side gap before it.
+
+#### Scenario: No scrollbar
+- **WHEN** the history fits the window
+- **THEN** the reload icon, the day headers, the rows and the footer divider start one side gap from the left edge, and "Start…", the day totals, the rows' Delete buttons and the footer divider end one side gap from the right edge
+
+#### Scenario: With scrollbar
+- **WHEN** the history is longer than the window and its scrollbar shows
+- **THEN** the scrollbar sits at the window's right edge, and the day totals and the rows' Delete buttons end one side gap before it
+
 ### Requirement: Dialog buttons
 Every dialog and prompt SHALL show its action buttons in one row aligned to the right edge of its content, and every dialog button in the app SHALL have the same height and text size. Dialogs shown over a window SHALL share one width, narrower on a narrow window, so the row always fits.
 
@@ -51,7 +62,7 @@ Every dialog and prompt SHALL show its action buttons in one row aligned to the 
 - **THEN** the right edge of its Cancel button is the right edge of the dialog's content
 
 #### Scenario: Equal height everywhere
-- **WHEN** the delete confirmation, the Start dialog and its overlap choices, the catch-up offer, the add-account dialog (each step, with Cancel), the remove-account confirmation, the idle prompt and its Confirm, and the About window are shown
+- **WHEN** the delete confirmation, the Start dialog and its overlap choices, the catch-up offer, the add-account dialog (each step, with Cancel), the remove-account confirmation, the local client dialog and the local catalog's delete questions, the idle prompt and its Confirm, and the About window are shown
 - **THEN** all their buttons have the same height and text size, in one right-aligned row each
 
 ### Requirement: Windows open on their own

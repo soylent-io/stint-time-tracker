@@ -119,6 +119,10 @@ fn break_control<'a, M: Clone + 'static>(
         })
         .placeholder("Take a break…")
         .text_size(STYLE.small_text_size)
+        .menu_height(super::style::menu_height(
+            several.len(),
+            STYLE.small_text_size,
+        ))
         .width(ACTION_WIDTH)
         .into(),
     })

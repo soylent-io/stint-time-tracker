@@ -889,7 +889,7 @@ fn select_account_then_remove_with_confirmation() {
     click(&mut app, id, "Remove");
     app.update(Message::ConfirmRemove(current_id));
     assert_eq!(next_command(&mut rx), Command::RemoveAccount(current_id));
-    // Local: neither Refresh catalog nor Remove.
+    // Local: no Remove; the local catalog.
     choose(
         &mut app,
         id,
@@ -900,9 +900,8 @@ fn select_account_then_remove_with_confirmation() {
     let mut local = state(vec![]);
     local.current = None;
     core_state(&mut app, local);
-    assert!(!find(&app, id, "Refresh catalog"));
     assert!(!find(&app, id, "Remove"));
-    assert!(find(&app, id, "Local clients, projects and activities"));
+    assert!(find(&app, id, "Local catalog"));
 }
 
 #[test]
@@ -935,14 +934,25 @@ fn needs_attention_badge_and_reconnect() {
 }
 
 #[test]
-fn refresh_catalog_button() {
+fn remove_sits_right_of_the_account_selector() {
     let (mut app, _dir) = app();
-    let mut rx = with_core(&mut app);
+    let _rx = with_core(&mut app);
     app.settings.onboarding_done = true;
-    core_state(&mut app, state(vec![account_view(0, None)]));
+    let account = account_view(0, None);
+    let mut s = state(vec![account.clone()]);
+    s.accounts[0].current = true;
+    s.current = Some(account.account.id);
+    core_state(&mut app, s);
     let id = open_kind(&mut app, WindowKind::Settings);
-    click(&mut app, id, "Refresh catalog");
-    assert_eq!(next_command(&mut rx), Command::RefreshCatalog);
+    let mut ui = iced_test::simulator(app.view(id));
+    let label = ui.find(ui::settings::ACCOUNT_LABEL).unwrap().bounds();
+    let remove = ui.find("Remove").unwrap().bounds();
+    assert!(
+        (remove.center_y() - label.center_y()).abs() < 1.0 && remove.x > label.x + 150.0,
+        "Remove on the selector's line, after it: {remove:?}"
+    );
+    assert!(ui.find("Refresh catalog").is_err());
+    assert!(ui.find("Local catalog").is_err(), "only for Local");
 }
 
 #[test]
@@ -1011,18 +1021,6 @@ fn catch_up_question_in_main_window() {
     assert_eq!(next_command(&mut rx), Command::OfferCatchUp);
     core_state(&mut app, state(vec![]));
     assert!(!find(&app, id, "2 entries not in Fake"), "none waiting");
-}
-
-#[test]
-fn local_items_are_added_from_settings() {
-    let (mut app, _dir) = app();
-    let mut rx = with_core(&mut app);
-    app.settings.onboarding_done = true;
-    core_state(&mut app, state(vec![]));
-    let id = open_kind(&mut app, WindowKind::Settings);
-    app.update(Message::LocalNameChanged("Acme".into()));
-    click(&mut app, id, "Add");
-    assert!(matches!(next_command(&mut rx), Command::AddLocalItem { name, .. } if name == "Acme"));
 }
 
 #[test]
@@ -1515,6 +1513,14 @@ fn delete_asks_first() {
     ] {
         assert!(find(&app, id, &line), "{line}");
     }
+    assert!(
+        !find(
+            &app,
+            id,
+            "It is removed here at once and at the provider when it syncs."
+        ),
+        "no help text about the provider"
+    );
     click(&mut app, id, "Cancel");
     assert!(!find(&app, id, "Delete finished one?"));
     assert_eq!(no_commands(&mut rx), 0, "cancel sends nothing");
@@ -1936,6 +1942,7 @@ fn a_dialog_closes_the_inline_drop_down() {
 }
 
 mod idle;
+mod local_catalog;
 mod pomodoro;
 mod tray;
 
@@ -1996,6 +2003,141 @@ fn main_window_edges_are_symmetrical() {
     );
     assert!(find(&app, id, "2 entries not in Fake"));
     check(&app, "with the catch-up link");
+}
+
+/// Shows `count` finished entries of 5 minutes yesterday from 08:00, every
+/// 10 minutes, with delete on; returns the first.
+fn yesterday_entries(app: &mut App, count: i64) -> tt_core::model::TimeEntry {
+    let tz = jiff::tz::TimeZone::system();
+    let eight = app
+        .now
+        .to_zoned_datetime(tz.clone())
+        .date()
+        .yesterday()
+        .unwrap()
+        .at(8, 0, 0, 0)
+        .to_zoned_datetime(tz)
+        .unwrap()
+        .timestamp();
+    let entries: Vec<_> = (0..count)
+        .map(|i| {
+            let mut e =
+                tt_core::model::TimeEntry::started(eight + jiff::SignedDuration::from_mins(i * 10));
+            e.end = Some(e.start + jiff::SignedDuration::from_mins(5));
+            e.description = format!("entry {i}");
+            e
+        })
+        .collect();
+    let first = entries[0].clone();
+    core_state(
+        app,
+        AppState {
+            history: std::sync::Arc::new(entries),
+            capabilities: tt_core::provider::Capabilities {
+                delete: true,
+                ..Default::default()
+            },
+            ..state(vec![])
+        },
+    );
+    first
+}
+
+#[test]
+fn main_window_sides_are_symmetrical() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    let id = open(&mut app);
+    let size = window_settings(WindowKind::Main).size;
+    let gap = ui::style::STYLE.side;
+    let close = |a: f32, b: f32| (a - b).abs() < 0.5;
+    // The default scrollbar is 10 wide, at the window's right edge.
+    for (count, total, scrollbar) in [(1, "00:05:00", 0.0), (40, "03:20:00", 10.0)] {
+        let first = yesterday_entries(&mut app, count);
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+        let mut at = |s: iced::widget::Id| ui.find(s).unwrap().bounds();
+        let refresh = at(iced::widget::Id::new(ui::REFRESH_ID));
+        let divider = at(iced::widget::Id::new(ui::FOOTER_DIVIDER_ID));
+        let row = at(ui::history::row_id("row", first.id));
+        let delete = at(ui::history::row_id("delete", first.id));
+        let start = ui.find(ui::START_BUTTON).unwrap().bounds();
+        let day = ui.find("Yesterday").unwrap().bounds();
+        let sum = ui.find(total).unwrap().bounds();
+        let right = size.width - gap;
+        let case = format!("{count} entries");
+        assert!(
+            close(refresh.x, gap) && close(divider.x, gap),
+            "{case}: left"
+        );
+        assert!(
+            close(
+                start.x + start.width + iced::widget::button::DEFAULT_PADDING.right,
+                right
+            ) && close(divider.x + divider.width, right),
+            "{case}: right {start:?} {divider:?}"
+        );
+        // History: the rows start with the day headers; the totals end
+        // with the Delete buttons, the gap gap before the scrollbar.
+        assert!(
+            close(day.x, gap) && close(row.x, gap),
+            "{case}: {day:?} {row:?}"
+        );
+        let rows_right = right - scrollbar;
+        assert!(
+            close(delete.x + delete.width, rows_right) && close(sum.x + sum.width, rows_right),
+            "{case}: {delete:?} {sum:?}, right {rows_right}"
+        );
+    }
+}
+
+#[test]
+fn open_drop_downs_never_cover_their_selector() {
+    // iced opens a list on the larger side of its selector and squeezes a
+    // taller one into the window, over the selector: the cap fits that side
+    // wherever the selector is, down to the smallest window.
+    let style = ui::style::STYLE;
+    let selector =
+        ui::style::line_height(style.text_size) + iced::widget::button::DEFAULT_PADDING.y();
+    let menu = ui::style::menu_height(usize::MAX, style.text_size);
+    assert!(menu >= 4.0 * selector, "a few rows: {menu}");
+    for kind in [WindowKind::Main, WindowKind::Settings, WindowKind::Welcome] {
+        let min = window_settings(kind).min_size.unwrap().height;
+        assert!(
+            menu <= (min - selector) / 2.0,
+            "{kind:?}: {menu} fits beside a selector in {min}"
+        );
+    }
+}
+
+#[test]
+fn settings_controls_share_the_label_column() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    app.settings.pomodoro.enabled = true;
+    core_state(&mut app, state(vec![]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    let size = window_settings(WindowKind::Settings).size;
+    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+    let theme = ui.find("Theme").unwrap().bounds();
+    for label in [
+        "Idle",
+        "Screen lock",
+        "Sleep",
+        "Work",
+        "Long break",
+        "Long break interval",
+        "During breaks",
+        ui::settings::ACCOUNT_LABEL,
+        "Client",
+    ] {
+        let b = ui.find(label).unwrap().bounds();
+        assert!(
+            (b.x - theme.x).abs() < 0.01 && (b.width - theme.width).abs() < 0.01,
+            "{label} {b:?} like Theme {theme:?}"
+        );
+    }
 }
 
 /// Asserts that `labels` are dialog buttons in one row, in this order,
@@ -2140,9 +2282,12 @@ fn settings_edges_and_away_rows() {
         .find(iced::widget::Id::new(ui::settings::SETTINGS_CONTENT_ID))
         .unwrap()
         .bounds();
-    // The last row ends with the Add button (label plus button padding).
-    let add = ui.find("Add").unwrap().bounds();
-    let last = add.y + add.height + iced::widget::button::DEFAULT_PADDING.bottom;
+    // The last row (no local clients) ends with the client's Manage.
+    let manage = ui
+        .find(iced::widget::Id::new(ui::local_catalog::MANAGE_ID))
+        .unwrap()
+        .bounds();
+    let last = manage.y + manage.height;
     let bottom = content.y + content.height - last;
     assert!((bottom - edge).abs() < 0.5, "bottom gap {bottom}");
 

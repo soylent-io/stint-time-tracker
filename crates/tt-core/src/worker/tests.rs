@@ -4,6 +4,7 @@ use futures::StreamExt;
 
 use super::*;
 use crate::clock::{Clock, TokioClock};
+use crate::local_only::LocalItem;
 use crate::model::SyncState;
 use crate::secrets::{MemorySecrets, SecretError};
 use crate::store::tests::at;
@@ -249,16 +250,65 @@ async fn local_only_by_default_without_network() {
 #[tokio::test(start_paused = true)]
 async fn local_catalog_is_managed_by_the_user() {
     let mut h = Harness::new().await;
-    h.send(Command::AddLocalItem {
-        item: LocalItem::Client,
+    h.send(Command::EditLocalCatalog(LocalEdit::AddClient {
         name: "Acme".into(),
-    });
-    h.send(Command::AddLocalItem {
-        item: LocalItem::Activity,
-        name: "Design".into(),
-    });
-    h.wait(|s| s.catalog.clients.len() == 1 && s.catalog.activities.len() == 1)
+    }));
+    h.wait(|s| s.catalog.clients.len() == 1).await;
+    h.send(Command::EditLocalCatalog(LocalEdit::AddProject {
+        client_id: Some("acme".into()),
+        name: "Website".into(),
+    }));
+    h.wait(|s| s.catalog.projects.len() == 1).await;
+    assert_eq!(
+        h.state.catalog.projects[0].client_id.as_deref(),
+        Some("acme")
+    );
+    h.send(Command::EditLocalCatalog(LocalEdit::Rename {
+        item: LocalItem::Client,
+        id: "acme".into(),
+        name: "Acme Corp".into(),
+    }));
+    h.wait(|s| {
+        s.catalog
+            .clients
+            .first()
+            .is_some_and(|c| c.name == "Acme Corp")
+    })
+    .await;
+    // A duplicate name is refused with a notice.
+    h.send(Command::EditLocalCatalog(LocalEdit::AddClient {
+        name: "acme corp".into(),
+    }));
+    let Event::Notice(message) = h.event().await else {
+        panic!("no notice")
+    };
+    assert_eq!(message, "Client \"acme corp\" already exists.");
+    h.send(Command::EditLocalCatalog(LocalEdit::Delete {
+        item: LocalItem::Client,
+        id: "acme".into(),
+    }));
+    h.wait(|s| s.catalog.clients.is_empty() && s.catalog.projects.is_empty())
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn entries_are_counted_by_client_and_project() {
+    let mut h = Harness::new().await;
+    h.send(Command::CountEntries {
+        client: Some("Acme".into()),
+        project: None,
+    });
+    let Event::EntryCount(count) = h.event().await else {
+        panic!("no count")
+    };
+    assert_eq!(
+        count,
+        EntryCount {
+            client: Some("Acme".into()),
+            project: None,
+            count: 0,
+        }
+    );
 }
 
 #[tokio::test(start_paused = true)]

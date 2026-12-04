@@ -419,7 +419,7 @@ fn entry_row<'a, M: Clone + 'static>(
     .align_y(Alignment::Center);
     // Read-only: the reason instead of editors.
     let main = style::blocked(main, model.edit_blocked.as_deref());
-    let mut col = column![container(main).padding([2.0, 4.0]).id(row_id("row", d.id))]
+    let mut col = column![container(main).padding([2.0, 0.0]).id(row_id("row", d.id))]
         .spacing(super::style::LINE_GAP);
     if let Some(e) = editing {
         let time = model.inputs.time;
@@ -526,11 +526,11 @@ pub fn view<'a, M: Clone + 'static>(
             .on_press(wrap(Msg::More))
             .into(),
     });
-    // Embedded: the rows are laid out beside the scrollbar, not under it.
-    scrollable(container(list).padding([0.0, STYLE.spacing]))
-        .direction(Direction::Vertical(
-            Scrollbar::new().spacing(STYLE.spacing / 2.0),
-        ))
+    // Embedded: the rows are laid out beside the scrollbar, not under it;
+    // the same side gap left of the rows and right of them (before the
+    // scrollbar, which sits at the edge, when it is shown).
+    scrollable(container(list).padding([0.0, STYLE.side]))
+        .direction(Direction::Vertical(Scrollbar::new().spacing(0.0)))
         .on_scroll(move |v| {
             wrap(Msg::Scrolled {
                 offset: v.absolute_offset().y,

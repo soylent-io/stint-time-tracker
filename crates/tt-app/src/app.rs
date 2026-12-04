@@ -9,7 +9,6 @@ use std::time::Duration;
 use iced::{Element, Size, Subscription, Task, Theme, window};
 use tokio::sync::mpsc::UnboundedSender;
 use tt_core::clock::SystemClock;
-use tt_core::local_only::LocalItem;
 use tt_core::model::{AccountId, BreakType, EntryId, SyncMode};
 use tt_core::onboarding;
 use tt_core::os::Os;
@@ -132,15 +131,12 @@ pub enum Message {
     ChooseAccount(Owner, ui::settings::AccountChoice),
     AskRemove(Option<AccountId>),
     ConfirmRemove(AccountId),
-    RefreshCatalog,
     /// Ask the catch-up question for the current account.
     SyncEntries,
     /// Re-enter credentials for an account that needs attention.
     Reconnect(AccountId),
     DefaultSyncMode(AccountId, SyncMode),
-    LocalKindChanged(LocalItem),
-    LocalNameChanged(String),
-    AddLocalItem,
+    LocalCatalog(ui::local_catalog::Msg),
     // Catch-up question.
     CatchUp,
     DismissCatchUp,
@@ -368,8 +364,7 @@ pub struct App {
     confirm_remove: Option<AccountId>,
     catch_up_details: bool,
     include_unmatched: bool,
-    local_kind: LocalItem,
-    local_name: String,
+    local_catalog: ui::local_catalog::LocalCatalog,
     notice: Option<String>,
     start_form: ui::start_form::StartForm,
     running_view: ui::running_entry::RunningView,
@@ -441,8 +436,7 @@ impl App {
             confirm_remove: None,
             catch_up_details: false,
             include_unmatched: true,
-            local_kind: LocalItem::default(),
-            local_name: String::new(),
+            local_catalog: ui::local_catalog::LocalCatalog::default(),
             notice: None,
             start_form: ui::start_form::StartForm::default(),
             running_view: ui::running_entry::RunningView::default(),
@@ -828,10 +822,6 @@ impl App {
                 self.send(Command::RemoveAccount(id));
                 vec![]
             }
-            Message::RefreshCatalog => {
-                self.send(Command::RefreshCatalog);
-                vec![]
-            }
             Message::SyncEntries => {
                 self.send(Command::OfferCatchUp);
                 self.show(WindowKind::Main)
@@ -849,23 +839,15 @@ impl App {
                 self.send(Command::SetDefaultSyncMode(id, mode));
                 vec![]
             }
-            Message::LocalKindChanged(kind) => {
-                self.local_kind = kind;
-                vec![]
-            }
-            Message::LocalNameChanged(name) => {
-                self.local_name = name;
-                vec![]
-            }
-            Message::AddLocalItem => {
-                let name = std::mem::take(&mut self.local_name);
-                if !name.trim().is_empty() {
-                    self.send(Command::AddLocalItem {
-                        item: self.local_kind,
-                        name,
-                    });
+            Message::LocalCatalog(msg) => {
+                match self.local_catalog.update(msg, &self.core_state.catalog) {
+                    ui::local_catalog::Outcome::Stay => vec![],
+                    ui::local_catalog::Outcome::Focus(id) => vec![Effect::Focus(id)],
+                    ui::local_catalog::Outcome::Send(command) => {
+                        self.send(*command);
+                        vec![]
+                    }
                 }
-                vec![]
             }
             Message::CatchUp => {
                 self.catch_up_details = false;
@@ -1009,6 +991,7 @@ impl App {
                     self.running_view.reset();
                 }
                 self.core_state = *state;
+                self.local_catalog.catalog_changed(&self.core_state.catalog);
                 self.close_unfit_editor();
                 self.running_color = self.core_state.running.as_ref().and_then(|e| {
                     tt_core::catalog::entry_color(
@@ -1072,6 +1055,10 @@ impl App {
                 vec![]
             }
             worker::Event::Notice(message) => self.on_notice(message),
+            worker::Event::EntryCount(count) => {
+                self.local_catalog.counted(count);
+                vec![]
+            }
             worker::Event::EditPreview(preview) => {
                 self.now = jiff::Timestamp::now();
                 if let Some(edit) = &mut self.inline {
@@ -1333,6 +1320,7 @@ impl App {
                 self.windows.settings = WindowState::Closed;
                 self.settings_flow = None;
                 self.confirm_remove = None;
+                self.local_catalog = ui::local_catalog::LocalCatalog::default();
             }
             Some(WindowKind::Welcome) => {
                 self.windows.welcome = WindowState::Closed;
@@ -1570,8 +1558,7 @@ impl App {
                 core: &self.core_state,
                 flow: self.settings_flow.as_ref(),
                 confirm_remove: self.confirm_remove,
-                local_kind: self.local_kind,
-                local_name: &self.local_name,
+                local_catalog: &self.local_catalog,
                 notice: self.notice.as_deref(),
             }),
             Some(WindowKind::Welcome) => {

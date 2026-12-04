@@ -1,12 +1,12 @@
 //! Pomodoro: the row under the main window's toolbar and the settings section.
 
-use iced::widget::{Column, button, checkbox, column, pick_list, row, space};
+use iced::widget::{Column, button, checkbox, column, row, space};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
 use tt_core::pomodoro::{BreakBehavior, Phase, PhaseKind, PomodoroSettings};
 
-use super::settings::{Minutes, labeled, minute_choices};
-use super::style::{STYLE, body, small, title};
+use super::settings::{Minutes, minute_choices};
+use super::style::{STYLE, body, drop_down, labeled, small, title};
 use crate::status;
 
 pub const START: &str = "Start Pomodoro";
@@ -95,21 +95,19 @@ pub fn settings<'a, M: Clone + 'a>(
         let current = s.minutes(kind);
         col = col.push(labeled(
             label,
-            pick_list(
+            drop_down(
                 minute_choices(&DURATIONS, current),
                 Some(Minutes(current)),
                 move |m| wrap(Msg::Minutes(kind, m.0)),
-            )
-            .text_size(STYLE.text_size),
+            ),
         ));
     }
     let every: Vec<Every> = tt_core::pomodoro::EVERY.map(Every).collect();
     col = col.push(labeled(
         "Long break interval",
-        pick_list(every, Some(Every(s.every())), move |e| {
+        drop_down(every, Some(Every(s.every())), move |e| {
             wrap(Msg::Every(e.0))
-        })
-        .text_size(STYLE.text_size),
+        }),
     ));
     let behaviors: Vec<BreakBehavior> = BreakBehavior::ALL
         .into_iter()
@@ -117,10 +115,9 @@ pub fn settings<'a, M: Clone + 'a>(
         .collect();
     col = col.push(labeled(
         "During breaks",
-        pick_list(behaviors, Some(s.break_behavior), move |b| {
+        drop_down(behaviors, Some(s.break_behavior), move |b| {
             wrap(Msg::Behavior(b))
-        })
-        .text_size(STYLE.text_size),
+        }),
     ));
     col = col.push(small(match s.break_behavior {
         BreakBehavior::KeepTracking => "The running entry continues through breaks.",

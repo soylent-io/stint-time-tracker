@@ -134,6 +134,17 @@ The history's vertical scrollbar SHALL sit in its own space at the right of the 
 - **WHEN** the history is longer than the window and its scrollbar shows
 - **THEN** every row's delete icon lies fully left of the scrollbar
 
+### Requirement: Rows aligned with the day headers
+Entry rows SHALL start at the same left edge as the day headers, with no indent, and each day header's total SHALL end at the same right edge as the rows' Delete buttons.
+
+#### Scenario: Left edges
+- **WHEN** the history shows a day with entries
+- **THEN** each row starts where the day's header label starts
+
+#### Scenario: Right edges
+- **WHEN** the history shows a day with entries, with or without the scrollbar
+- **THEN** the day's total ends where the rows' Delete buttons end
+
 ### Requirement: Aligned time inputs
 When a row's times are edited in place, the start and end inputs SHALL open together, one under the other, with their date and time fields starting at the same horizontal position; with more than one sync mode, "Sync as" SHALL follow below them, aligned the same way.
 

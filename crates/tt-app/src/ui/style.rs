@@ -12,6 +12,10 @@ pub struct Style {
     /// Main window: gap above the top row, between the footer divider and
     /// the status line, and below the status line.
     pub edge: f32,
+    /// Main window: gap between the window's left edge and the content,
+    /// and between the content and the right edge (or the history's
+    /// scrollbar, which then sits at the window's right edge).
+    pub side: f32,
 }
 
 pub const fn for_os(os: Os) -> Style {
@@ -24,6 +28,7 @@ pub const fn for_os(os: Os) -> Style {
             small_text_size: 11.0,
             title_size: 20.0,
             edge: 6.0,
+            side: 16.0,
         },
         // Fluent: 14 px body, 12 px caption.
         Os::Windows => Style {
@@ -33,6 +38,7 @@ pub const fn for_os(os: Os) -> Style {
             small_text_size: 12.0,
             title_size: 20.0,
             edge: 6.0,
+            side: 12.0,
         },
         // GNOME/KDE: ~14.7 px (11 pt) body.
         Os::Linux => Style {
@@ -42,6 +48,7 @@ pub const fn for_os(os: Os) -> Style {
             small_text_size: 12.0,
             title_size: 20.0,
             edge: 5.0,
+            side: 14.0,
         },
     }
 }
@@ -84,6 +91,51 @@ pub fn line_height(size: f32) -> f32 {
     iced::widget::text::LineHeight::default()
         .to_absolute(size.into())
         .0
+}
+
+/// Width of the label column of label/control lines.
+pub const LABEL_WIDTH: f32 = 150.0;
+
+/// A label in the fixed-width label column, then its control.
+pub fn labeled<'a, M: 'a>(
+    label: &'a str,
+    control: impl Into<iced::Element<'a, M>>,
+) -> iced::widget::Row<'a, M> {
+    iced::widget::row![body(label).width(LABEL_WIDTH), control.into()]
+        .spacing(STYLE.spacing)
+        .align_y(iced::Alignment::Center)
+}
+
+/// Most rows an open drop-down list shows; it scrolls beyond them.
+pub const MENU_ROWS: usize = 5;
+
+/// Height of an open drop-down list of `options` in `text_size` with the
+/// default padding (at most [`MENU_ROWS`] rows). Short enough to fit above or below its selector anywhere in a
+/// window of the smallest size: iced 0.14 lays out a taller list into the
+/// window, where it can cover its own selector.
+pub fn menu_height(options: usize, text_size: f32) -> f32 {
+    #[allow(clippy::cast_precision_loss)] // at most MENU_ROWS
+    let rows = options.min(MENU_ROWS) as f32;
+    // iced's row: the line plus the pick list's padding (a button's).
+    rows * (line_height(text_size) + iced::widget::button::DEFAULT_PADDING.y())
+}
+
+/// A drop-down with body text whose open list is [`menu_height`] tall.
+pub fn drop_down<'a, T, L, V, M>(
+    options: L,
+    selected: Option<V>,
+    on_select: impl Fn(T) -> M + 'a,
+) -> iced::widget::PickList<'a, T, L, V, M>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    L: std::borrow::Borrow<[T]> + 'a,
+    V: std::borrow::Borrow<T> + 'a,
+    M: Clone,
+{
+    let height = menu_height(options.borrow().len(), STYLE.text_size);
+    iced::widget::pick_list(options, selected, on_select)
+        .text_size(STYLE.text_size)
+        .menu_height(height)
 }
 
 /// Padding of every dialog button.

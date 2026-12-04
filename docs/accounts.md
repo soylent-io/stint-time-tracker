@@ -48,19 +48,27 @@ account cannot be added and Stint names the missing service.
   account makes it current: Stint syncs with it from now on. Refused while an
   entry runs: stop it first. **Add new…** connects another account, which
   becomes current.
-- With **Local** selected you can add your own clients, projects and
-  activities.
+- **Remove** — right of the selector, for the selected account (not for
+  Local). Asks first and says how many unsynced changes would be lost.
+  Removing deletes the account's secret, cached catalog, sync status and
+  queued changes. Your entries stay on this computer.
 - With an account selected:
   - **Default sync mode** — when the provider offers several.
-  - **Refresh catalog** — reload clients, projects and activities now (also
-    done when the account becomes current, with **Refresh** in the main
-    window and every hour; archived items are not offered).
-  - **Remove** — asks first and says how many unsynced changes would be lost.
-    Removing deletes the account's secret, cached catalog, sync status and
-    queued changes. Your entries stay on this computer.
   - **⚠ Needs attention** — the provider rejected the credentials; syncing for
     the account is paused. **Enter new credentials** repeats the connection
     steps for that account.
+
+  The account's clients, projects and activities reload when it becomes
+  current, with **Refresh** in the main window and every hour; archived items
+  are not offered.
+- With **Local** selected, the **Local catalog** section has a **Client**
+  drop-down with **Manage**: rename the client, or delete it (Stint says how
+  many projects go with it and how many time entries have it). **Add new…** at
+  the end of the drop-down adds a client. Below, **Projects** lists the
+  client's projects: click a name to rename it (Enter saves, Escape keeps the
+  old name), the bin icon deletes one after asking (with its number of time
+  entries), and the last line with **Add project** adds one. Time entries keep
+  the names they were saved with.
 
 ## Which provider syncs
 

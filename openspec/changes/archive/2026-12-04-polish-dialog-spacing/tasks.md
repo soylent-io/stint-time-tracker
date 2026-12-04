@@ -26,6 +26,18 @@
 - [x] 5.4 `SHOW_PROJECT` = "Show project name in menu bar"; docs/menu-bar.md
 - [x] 5.5 `style::dialog_button` / `dialog_button_height`; every dialog uses it (Connect Cancel in the button row); app test checks every dialog's row (delete, Start, catch-up, add account per step, remove account, About), idle prompt test (actions and Confirm), Start form test (overlap row)
 
-## 6. Check
+## 6. Third pass
 
-- [x] 6.1 Screenshots in light and dark mode (main window, delete and Start dialogs, About, Settings top and whole, add-account dialog, remove-account confirmation). The app was launched on macOS with `STINT_BACKGROUND=1` and closed again, but this session has no Screen Recording permission, so the images are headless iced_test renders of the same views
+- [x] 6.1 `Style::side`; main window head and footer padded `[0, side]`, history content `[0, side]` with the scrollbar at the edge; rows without side padding; app test with and without a scrollbar (reload icon, Start…, day header and total, row, Delete, footer divider)
+- [x] 6.2 Delete confirmation without the provider text; app test
+- [x] 6.3 Settings label column for Theme, Default sync mode and the connect dialog's Provider / Organization / Default sync mode; app test for every Settings label
+- [x] 6.4 `style::drop_down` / `menu_height` (at most `MENU_ROWS` = 5) for every Settings and connect drop-down; test that the list fits beside a selector in the smallest Settings and Welcome window; renders of open lists at the top and bottom of the window
+- [x] 6.5 Remove on the account selector's line, no Refresh catalog; app test
+- [x] 6.6 `local_only::edit_local_catalog` (stable ids, per-client names, client delete takes its projects), `Store::count_entries`, worker `EditLocalCatalog` / `CountEntries`, with tests
+- [x] 6.7 Local catalog section: Client drop-down with Manage, client dialog (rename, delete with counts, Add new…), projects in place (Enter, Escape, bin icon with count, Add project), no activity controls; app tests
+- [x] 6.8 Simplify: `labeled` in `style.rs`; drop-down cap for the main window's pick lists; test covers the main window's minimum height
+
+## 7. Check
+
+- [x] 7.1 No binary or installer size check for this change (footprint targets are not strict; CI's size report still runs on releases)
+- [x] 7.2 Screenshots in light and dark mode (main window, delete and Start dialogs, About, Settings top and whole, add-account dialog, remove-account confirmation). The app was launched on macOS with `STINT_BACKGROUND=1` and closed again, but this session has no Screen Recording permission, so the images are headless iced_test renders of the same views

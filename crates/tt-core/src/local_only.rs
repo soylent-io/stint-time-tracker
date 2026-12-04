@@ -25,10 +25,9 @@ pub struct LocalOnly {
     entries: Mutex<BTreeMap<String, RemoteEntry>>,
 }
 
-/// Which catalog list a locally managed item goes to.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Which catalog list a locally managed item belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalItem {
-    #[default]
     Client,
     Project,
     Activity,
@@ -48,45 +47,204 @@ impl std::fmt::Display for LocalItem {
     }
 }
 
-/// Adds a user-managed item (id = name lowercased, so duplicates by name merge).
-/// Returns the item id.
-pub fn add_local_item(catalog: &mut Catalog, item: LocalItem, name: &str) -> String {
-    let name = name.trim().to_owned();
-    let id = name.to_lowercase();
+/// A change to the local-only catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalEdit {
+    AddClient {
+        name: String,
+    },
+    /// A project of client `client_id` (`None`: without a client).
+    AddProject {
+        client_id: Option<String>,
+        name: String,
+    },
+    Rename {
+        item: LocalItem,
+        id: String,
+        name: String,
+    },
+    /// Deletes the item; a client takes its projects along, a project its
+    /// activities.
+    Delete {
+        item: LocalItem,
+        id: String,
+    },
+}
+
+/// One item: its id, name and the parent its name is unique within (a
+/// project's client, an activity's project).
+struct Item<'a> {
+    id: &'a mut String,
+    name: &'a mut String,
+    parent: Option<&'a str>,
+}
+
+fn items_mut(catalog: &mut Catalog, item: LocalItem) -> Vec<Item<'_>> {
     match item {
-        LocalItem::Client => {
-            if !catalog.clients.iter().any(|c| c.id == id) {
-                catalog.clients.push(Client {
-                    id: id.clone(),
-                    name,
-                    archived: false,
-                    color: None,
-                });
-            }
+        LocalItem::Client => catalog
+            .clients
+            .iter_mut()
+            .map(|c| Item {
+                id: &mut c.id,
+                name: &mut c.name,
+                parent: None,
+            })
+            .collect(),
+        LocalItem::Project => catalog
+            .projects
+            .iter_mut()
+            .map(|p| Item {
+                id: &mut p.id,
+                name: &mut p.name,
+                parent: p.client_id.as_deref(),
+            })
+            .collect(),
+        LocalItem::Activity => catalog
+            .activities
+            .iter_mut()
+            .map(|a| Item {
+                id: &mut a.id,
+                name: &mut a.name,
+                parent: a.project_id.as_deref(),
+            })
+            .collect(),
+    }
+}
+
+/// The id of the item of `item` named `name` (any case) under `parent`.
+fn find(
+    catalog: &mut Catalog,
+    item: LocalItem,
+    parent: Option<&str>,
+    name: &str,
+) -> Option<String> {
+    items_mut(catalog, item)
+        .into_iter()
+        .find(|i| i.parent == parent && i.name.to_lowercase() == name.to_lowercase())
+        .map(|i| i.id.clone())
+}
+
+/// A new id for `name` in list `item`: the name lowercased, numbered when
+/// another item has it.
+fn new_id(catalog: &mut Catalog, item: LocalItem, name: &str) -> String {
+    let taken: Vec<String> = items_mut(catalog, item)
+        .into_iter()
+        .map(|i| i.id.clone())
+        .collect();
+    let base = name.to_lowercase();
+    let mut id = base.clone();
+    let mut n = 1;
+    while taken.contains(&id) {
+        n += 1;
+        id = format!("{base}-{n}");
+    }
+    id
+}
+
+/// Adds an item named `name` under `parent`, or finds the one that has
+/// that name (any case). Returns its id.
+fn add(catalog: &mut Catalog, item: LocalItem, parent: Option<&str>, name: &str) -> String {
+    let name = name.trim().to_owned();
+    if let Some(id) = find(catalog, item, parent, &name) {
+        return id;
+    }
+    let id = new_id(catalog, item, &name);
+    let parent = parent.map(str::to_owned);
+    match item {
+        LocalItem::Client => catalog.clients.push(Client {
+            id: id.clone(),
+            name,
+            archived: false,
+            color: None,
+        }),
+        LocalItem::Project => catalog.projects.push(Project {
+            id: id.clone(),
+            name,
+            client_id: parent,
+            archived: false,
+            color: None,
+        }),
+        LocalItem::Activity => catalog.activities.push(Activity {
+            id: id.clone(),
+            name,
+            project_id: parent,
+            archived: false,
+        }),
+    }
+    id
+}
+
+/// Adds a user-managed item without a parent; an item with the same name
+/// (any case) is not duplicated. Returns the item id.
+pub fn add_local_item(catalog: &mut Catalog, item: LocalItem, name: &str) -> String {
+    add(catalog, item, None, name)
+}
+
+/// Applies `edit`. Ids never change, so projects keep their client; entries
+/// keep the names they were saved with. Refused (with the reason) for an
+/// empty name or a name another item under the same parent has.
+pub fn edit_local_catalog(
+    catalog: &mut Catalog,
+    edit: LocalEdit,
+) -> std::result::Result<(), String> {
+    let (item, id, parent, name) = match edit {
+        LocalEdit::Delete { item, id } => {
+            delete(catalog, item, &id);
+            return Ok(());
         }
-        LocalItem::Project => {
-            if !catalog.projects.iter().any(|p| p.id == id) {
-                catalog.projects.push(Project {
-                    id: id.clone(),
-                    name,
-                    client_id: None,
-                    archived: false,
-                    color: None,
-                });
-            }
+        LocalEdit::AddClient { name } => (LocalItem::Client, None, None, name),
+        LocalEdit::AddProject { client_id, name } => (LocalItem::Project, None, client_id, name),
+        LocalEdit::Rename { item, id, name } => {
+            let parent = items_mut(catalog, item)
+                .into_iter()
+                .find(|i| *i.id == id)
+                .and_then(|i| i.parent.map(str::to_owned));
+            (item, Some(id), parent, name)
         }
-        LocalItem::Activity => {
-            if !catalog.activities.iter().any(|a| a.id == id) {
-                catalog.activities.push(Activity {
-                    id: id.clone(),
-                    name,
-                    project_id: None,
-                    archived: false,
-                });
+    };
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(format!("{item} names cannot be empty."));
+    }
+    if find(catalog, item, parent.as_deref(), name).is_some_and(|other| Some(&other) != id.as_ref())
+    {
+        return Err(format!("{item} \"{name}\" already exists."));
+    }
+    match id {
+        None => {
+            add(catalog, item, parent.as_deref(), name);
+        }
+        Some(id) => {
+            if let Some(i) = items_mut(catalog, item).into_iter().find(|i| *i.id == id) {
+                name.clone_into(i.name);
             }
         }
     }
-    id
+    Ok(())
+}
+
+fn delete(catalog: &mut Catalog, item: LocalItem, id: &str) {
+    match item {
+        LocalItem::Client => {
+            catalog.clients.retain(|c| c.id != id);
+            let gone: Vec<String> = catalog
+                .projects
+                .iter()
+                .filter(|p| p.client_id.as_deref() == Some(id))
+                .map(|p| p.id.clone())
+                .collect();
+            for project in gone {
+                delete(catalog, LocalItem::Project, &project);
+            }
+        }
+        LocalItem::Project => {
+            catalog.projects.retain(|p| p.id != id);
+            catalog
+                .activities
+                .retain(|a| a.project_id.as_deref() != Some(id));
+        }
+        LocalItem::Activity => catalog.activities.retain(|a| a.id != id),
+    }
 }
 
 impl LocalOnly {
@@ -232,5 +390,86 @@ mod tests {
         assert_eq!(catalog.clients[0].name, "Acme");
         assert_eq!(catalog.projects[0].name, "Website");
         assert_eq!(catalog.activities[0].name, "Design");
+    }
+
+    #[test]
+    fn local_catalog_edits() {
+        let mut c = Catalog::default();
+        let add = |c: &mut Catalog, e| edit_local_catalog(c, e);
+        add(
+            &mut c,
+            LocalEdit::AddClient {
+                name: "Acme".into(),
+            },
+        )
+        .unwrap();
+        add(
+            &mut c,
+            LocalEdit::AddClient {
+                name: "Globex".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            add(
+                &mut c,
+                LocalEdit::AddClient {
+                    name: " acme ".into()
+                }
+            ),
+            Err("Client \"acme\" already exists.".into())
+        );
+        let project = |name: &str, client: &str| LocalEdit::AddProject {
+            client_id: Some(client.into()),
+            name: name.into(),
+        };
+        add(&mut c, project("Website", "acme")).unwrap();
+        // The same name under another client is another project.
+        add(&mut c, project("Website", "globex")).unwrap();
+        add(&mut c, project("Shop", "globex")).unwrap();
+        assert!(add(&mut c, project("website", "globex")).is_err());
+        assert_eq!(
+            c.projects.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["website", "website-2", "shop"]
+        );
+
+        // Renames keep the id, so projects keep their client.
+        let rename = |item, id: &str, name: &str| LocalEdit::Rename {
+            item,
+            id: id.into(),
+            name: name.into(),
+        };
+        add(&mut c, rename(LocalItem::Client, "acme", "ACME Corp")).unwrap();
+        assert_eq!(
+            (c.clients[0].id.as_str(), c.clients[0].name.as_str()),
+            ("acme", "ACME Corp")
+        );
+        add(&mut c, rename(LocalItem::Client, "acme", "acme corp")).unwrap();
+        assert!(add(&mut c, rename(LocalItem::Client, "acme", "Globex")).is_err());
+        assert!(add(&mut c, rename(LocalItem::Client, "acme", " ")).is_err());
+        assert!(add(&mut c, rename(LocalItem::Project, "website-2", "Shop")).is_err());
+        add(&mut c, rename(LocalItem::Project, "website-2", "Web")).unwrap();
+        assert_eq!(c.projects[0].name, "Website", "the other client's project");
+
+        // A client takes its projects along.
+        add(
+            &mut c,
+            LocalEdit::Delete {
+                item: LocalItem::Client,
+                id: "globex".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(c.clients.len(), 1);
+        assert_eq!(c.projects.len(), 1);
+        add(
+            &mut c,
+            LocalEdit::Delete {
+                item: LocalItem::Project,
+                id: "website".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(c.projects, []);
     }
 }

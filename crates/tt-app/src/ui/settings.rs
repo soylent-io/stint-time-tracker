@@ -1,17 +1,15 @@
 //! Settings window: general settings and accounts.
 
-use iced::widget::{
-    Row, button, checkbox, column, container, pick_list, row, rule, scrollable, text_input,
-};
+use iced::widget::{Row, button, checkbox, column, container, row, rule, scrollable};
 use iced::{Alignment, Element, Length};
 use tt_core::idle::{IdleAction, Trigger};
-use tt_core::local_only::LocalItem;
 use tt_core::model::AccountId;
 use tt_core::settings::{Settings, ThemePreference};
 use tt_core::worker::{AccountView, AppState};
 
 use super::connect::{self, Flow};
-use super::style::{STYLE, body, dialog_button, dialog_buttons, small, title, with_tooltip};
+use super::local_catalog;
+use super::style::{STYLE, body, dialog_button, dialog_buttons, drop_down, labeled, small, title};
 use crate::app::{Message, Owner, StatusSetting};
 
 pub const SHOW_TIME: &str = "Show time in menu bar";
@@ -41,8 +39,7 @@ pub struct SettingsView<'a> {
     /// "Add account" / re-enter credentials flow, when open.
     pub flow: Option<&'a Flow>,
     pub confirm_remove: Option<AccountId>,
-    pub local_kind: LocalItem,
-    pub local_name: &'a str,
+    pub local_catalog: &'a local_catalog::LocalCatalog,
     pub notice: Option<&'a str>,
 }
 
@@ -57,17 +54,14 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
             .label("Start at login")
             .on_toggle(Message::StartAtLoginToggled)
             .text_size(STYLE.text_size),
-        row![
-            body("Theme"),
-            pick_list(
+        labeled(
+            "Theme",
+            drop_down(
                 ThemePreference::ALL,
                 Some(view.settings.theme),
                 Message::ThemeChanged
-            )
-            .text_size(STYLE.text_size),
-        ]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center),
+            ),
+        ),
     ]
     .spacing(STYLE.spacing);
     if view.menu_bar_only_setting {
@@ -133,8 +127,6 @@ pub const LOCAL: &str = "Local";
 /// Label of the account selector.
 pub const ACCOUNT_LABEL: &str = "Account";
 pub const ADD_NEW: &str = "Add new…";
-pub const REFRESH_CATALOG_TIP: &str =
-    "The catalog also refreshes when the account becomes current, with Refresh and every hour.";
 
 impl std::fmt::Display for AccountChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -174,7 +166,7 @@ pub fn account_selector<'a, M: Clone + 'a>(
     core: &AppState,
     selected: Option<AccountChoice>,
     on_choose: impl Fn(AccountChoice) -> M + 'a,
-) -> Element<'a, M> {
+) -> Row<'a, M> {
     let mut choices = vec![AccountChoice::Local];
     choices.extend(core.accounts.iter().map(AccountChoice::of));
     if !core.providers.is_empty() {
@@ -182,11 +174,8 @@ pub fn account_selector<'a, M: Clone + 'a>(
     }
     labeled(
         ACCOUNT_LABEL,
-        pick_list(choices, selected, on_choose)
-            .placeholder("Choose…")
-            .text_size(STYLE.text_size),
+        drop_down(choices, selected, on_choose).placeholder("Choose…"),
     )
-    .into()
 }
 
 /// Remove confirmation text: names lost changes before anything is deleted.
@@ -227,17 +216,12 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
         .map_or_default(|p| p.capabilities.sync_modes.clone());
     if modes.len() > 1 {
         let id = a.account.id;
-        col = col.push(
-            row![
-                small("Default sync mode"),
-                pick_list(modes, Some(a.account.default_sync_mode), move |m| {
-                    Message::DefaultSyncMode(id, m)
-                })
-                .text_size(STYLE.small_text_size),
-            ]
-            .spacing(STYLE.spacing)
-            .align_y(Alignment::Center),
-        );
+        col = col.push(labeled(
+            "Default sync mode",
+            drop_down(modes, Some(a.account.default_sync_mode), move |m| {
+                Message::DefaultSyncMode(id, m)
+            }),
+        ));
     }
     if view.confirm_remove == Some(a.account.id) {
         col = col.push(
@@ -251,82 +235,27 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
             ]
             .spacing(STYLE.spacing),
         );
-    } else {
-        col = col.push(
-            row![
-                with_tooltip(
-                    button(small("Refresh catalog")).on_press(Message::RefreshCatalog),
-                    REFRESH_CATALOG_TIP,
-                ),
-                button(small("Remove")).on_press(Message::AskRemove(Some(a.account.id))),
-            ]
-            .spacing(STYLE.spacing),
-        );
     }
     col.into()
 }
 
-fn local_catalog<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
-    let c = &view.core.catalog;
-    let names = |items: Vec<&'a str>| {
-        if items.is_empty() {
-            "none".to_owned()
-        } else {
-            items.join(", ")
-        }
-    };
-    column![
-        body("Local clients, projects and activities"),
-        small(format!(
-            "Clients: {}",
-            names(c.clients.iter().map(|x| x.name.as_str()).collect())
-        )),
-        small(format!(
-            "Projects: {}",
-            names(c.projects.iter().map(|x| x.name.as_str()).collect())
-        )),
-        small(format!(
-            "Activities: {}",
-            names(c.activities.iter().map(|x| x.name.as_str()).collect())
-        )),
-        row![
-            pick_list(
-                LocalItem::ALL,
-                Some(view.local_kind),
-                Message::LocalKindChanged
-            )
-            .text_size(STYLE.small_text_size),
-            text_input("Name", view.local_name)
-                .size(STYLE.small_text_size)
-                .on_input(Message::LocalNameChanged)
-                .on_submit(Message::AddLocalItem),
-            button(small("Add")).on_press_maybe(
-                (!view.local_name.trim().is_empty()).then_some(Message::AddLocalItem)
-            ),
-        ]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(4)
-    .into()
-}
-
-/// The account selector, then the selected account's details and actions
-/// (Local: its catalog editor).
+/// The account selector with the current account's Remove button, then
+/// the account's details and actions.
 fn accounts<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     let core = view.core;
-    let mut col = column![
-        title("Accounts"),
-        account_selector(core, Some(current_choice(core)), |c| {
-            Message::ChooseAccount(Owner::Settings, c)
-        }),
-    ]
-    .spacing(STYLE.spacing);
     let current = core.accounts.iter().find(|a| a.current);
-    col = col.push(match current {
-        Some(a) => account_row(view, a),
-        None => local_catalog(view),
-    });
+    let selector = account_selector(core, Some(current_choice(core)), |c| {
+        Message::ChooseAccount(Owner::Settings, c)
+    })
+    // Not while the remove question below offers its own Remove.
+    .push(
+        current
+            .filter(|a| view.confirm_remove != Some(a.account.id))
+            .map(|a| button(body("Remove")).on_press(Message::AskRemove(Some(a.account.id)))),
+    );
+    let mut col = column![title("Accounts"), selector]
+        .push(current.map(|a| account_row(view, a)))
+        .spacing(STYLE.spacing);
     if core.providers.is_empty() {
         col = col.push(small("No online providers are available in this version."));
     }
@@ -381,23 +310,15 @@ pub(super) fn minute_choices(presets: &[u32], current: u32) -> Vec<Minutes> {
     all.into_iter().map(Minutes).collect()
 }
 
-/// A setting's label in a fixed-width column, then its control.
-pub(super) fn labeled<'a, M: 'a>(label: &'a str, control: impl Into<Element<'a, M>>) -> Row<'a, M> {
-    row![body(label).width(Length::Fixed(150.0)), control.into()]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center)
-}
-
 fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     let settings = &view.settings.idle;
     let thresholds = minute_choices(&IDLE_THRESHOLDS, settings.threshold_minutes);
     let action = |label, trigger, value| {
         labeled(
             label,
-            pick_list(IdleAction::ALL, Some(value), move |a| {
+            drop_down(IdleAction::ALL, Some(value), move |a| {
                 Message::IdleAction(trigger, a)
-            })
-            .text_size(STYLE.text_size),
+            }),
         )
     };
     // In the order they usually happen; only Idle waits for its time.
@@ -405,12 +326,11 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         title("Away from the computer"),
         action("Idle", Trigger::Inactivity, settings.inactivity)
             .push(body("after"))
-            .push(
-                pick_list(thresholds, Some(Minutes(settings.threshold_minutes)), |m| {
-                    Message::IdleThreshold(m.0)
-                })
-                .text_size(STYLE.text_size),
-            ),
+            .push(drop_down(
+                thresholds,
+                Some(Minutes(settings.threshold_minutes)),
+                |m| { Message::IdleThreshold(m.0) }
+            ),),
         action("Screen lock", Trigger::Lock, settings.lock),
         action("Sleep", Trigger::Sleep, settings.sleep),
         small(IDLE_HELP),
@@ -455,6 +375,13 @@ pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         accounts(view)
     ]
     .spacing(STYLE.spacing * 2.0);
+    // Local items are offered while no account is current (Local).
+    if current_choice(view.core) == AccountChoice::Local {
+        col = col.push(rule::horizontal(1)).push(
+            view.local_catalog
+                .section(&view.core.catalog, Message::LocalCatalog),
+        );
+    }
     if let Some(notice) = view.notice {
         col = col.push(super::notice_row(notice));
     }
@@ -464,5 +391,13 @@ pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         scrollable(container(col.padding([STYLE.edge, STYLE.padding])).id(SETTINGS_CONTENT_ID))
             .height(Length::Fill),
     );
-    super::style::modal(content, view.flow.map(|f| connect_dialog(f, view.core)))
+    // A project's name edited in place: Escape or a click elsewhere.
+    let content = super::inline_edit::root(content, view.local_catalog.open_editor(), |serial| {
+        Message::LocalCatalog(local_catalog::Msg::CancelProject(serial))
+    });
+    let dialog = view.flow.map(|f| connect_dialog(f, view.core)).or_else(|| {
+        view.local_catalog
+            .dialog(&view.core.catalog, Message::LocalCatalog)
+    });
+    super::style::modal(content, dialog)
 }

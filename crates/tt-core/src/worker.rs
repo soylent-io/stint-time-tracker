@@ -23,7 +23,7 @@ use crate::catalog;
 use crate::clock::{SharedClock, SystemClock};
 use crate::edit::{self, EditPreview, LinkedChange};
 use crate::history;
-use crate::local_only::{self, LocalItem};
+use crate::local_only::{self, LocalEdit};
 use crate::model::{
     Account, AccountId, Catalog, EntryId, Identity, ProviderKind, SyncMode, TimeEntry,
 };
@@ -119,10 +119,13 @@ pub enum Command {
     SetDefaultSyncMode(AccountId, SyncMode),
     RemoveAccount(AccountId),
     RefreshCatalog,
-    /// Add a client, project or activity to the local-only catalog.
-    AddLocalItem {
-        item: LocalItem,
-        name: String,
+    /// Change the local-only catalog.
+    EditLocalCatalog(LocalEdit),
+    /// Count the entries with this client and, when given, this project;
+    /// answered with [`Event::EntryCount`].
+    CountEntries {
+        client: Option<String>,
+        project: Option<String>,
     },
     /// Ask "Sync N entries?" for the current account (from settings).
     OfferCatchUp,
@@ -173,7 +176,7 @@ impl Command {
                 | Self::SetCurrentAccount(_)
                 | Self::SetDefaultSyncMode(..)
                 | Self::RemoveAccount(_)
-                | Self::AddLocalItem { .. }
+                | Self::EditLocalCatalog(_)
                 | Self::CatchUp { .. }
                 | Self::Change(_)
                 | Self::Start { .. }
@@ -291,6 +294,14 @@ pub struct VerifyFailure {
     pub network: bool,
 }
 
+/// Entries (not deleted) with a client and, when given, a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryCount {
+    pub client: Option<String>,
+    pub project: Option<String>,
+    pub count: usize,
+}
+
 /// Core → UI events.
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -308,6 +319,8 @@ pub enum Event {
     /// A command was refused or failed; the message is for the user.
     Notice(String),
     EditPreview(EditPreview),
+    /// The answer to [`Command::CountEntries`].
+    EntryCount(EntryCount),
     /// The worker handled [`Command::Quit`]; no more events follow.
     Stopped,
 }
@@ -576,6 +589,24 @@ impl Worker {
         f(&self.store.lock().unwrap())
     }
 
+    /// Changes the local-only catalog and shows it; a refusal or store
+    /// error becomes a notice.
+    fn edit_local_catalog(&mut self, edit: LocalEdit) {
+        let result = self.with_store(|s| {
+            let mut catalog = s.catalog(AccountId::LOCAL)?;
+            let outcome = local_only::edit_local_catalog(&mut catalog, edit);
+            if outcome.is_ok() {
+                s.replace_catalog(AccountId::LOCAL, &catalog)?;
+            }
+            Ok(outcome)
+        });
+        match result {
+            Ok(Ok(())) => self.reload_catalog(),
+            Ok(Err(refused)) => self.notice(refused),
+            Err(e) => self.notice(e.to_string()),
+        }
+    }
+
     fn notice(&mut self, message: impl Into<String>) {
         self.out.push_back(Event::Notice(message.into()));
     }
@@ -692,14 +723,14 @@ impl Worker {
             }
             Command::RemoveAccount(id) => self.remove_account(id),
             Command::RefreshCatalog => self.spawn_catalog(),
-            Command::AddLocalItem { item, name } => {
-                let result = self.with_store(|s| {
-                    let mut catalog = s.catalog(AccountId::LOCAL)?;
-                    local_only::add_local_item(&mut catalog, item, &name);
-                    s.replace_catalog(AccountId::LOCAL, &catalog)
-                });
-                match result {
-                    Ok(()) => self.reload_catalog(),
+            Command::EditLocalCatalog(edit) => self.edit_local_catalog(edit),
+            Command::CountEntries { client, project } => {
+                match self.with_store(|s| s.count_entries(client.as_deref(), project.as_deref())) {
+                    Ok(count) => self.out.push_back(Event::EntryCount(EntryCount {
+                        client,
+                        project,
+                        count,
+                    })),
                     Err(e) => self.notice(e.to_string()),
                 }
             }

@@ -180,6 +180,15 @@ pub struct Dismissal {
     inside: Arc<AtomicBool>,
 }
 
+impl Dismissal {
+    pub fn new(serial: u64) -> Self {
+        Self {
+            serial,
+            ..Self::default()
+        }
+    }
+}
+
 /// The open in-place editor, for one value of one entry.
 #[derive(Debug)]
 pub struct InlineEdit {
@@ -444,10 +453,7 @@ impl InlineEdit {
             ),
         };
         Self {
-            dismissal: Dismissal {
-                serial,
-                ..Dismissal::default()
-            },
+            dismissal: Dismissal::new(serial),
             id: entry.id,
             focus_id,
             original: entry,
@@ -710,7 +716,8 @@ pub fn times_editor<'a, M: Clone + 'static>(
             row![
                 small("Sync as").width(LABEL_WIDTH),
                 pick_list(modes.to_vec(), t.mode, move |m| wrap(Msg::Mode(m)))
-                    .text_size(STYLE.small_text_size),
+                    .text_size(STYLE.small_text_size)
+                    .menu_height(style::menu_height(modes.len(), STYLE.small_text_size)),
             ]
             .spacing(STYLE.spacing)
             .align_y(Alignment::Center),

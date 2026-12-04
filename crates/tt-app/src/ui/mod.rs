@@ -7,6 +7,7 @@ pub mod history;
 pub mod icons;
 pub mod idle_prompt;
 pub mod inline_edit;
+pub mod local_catalog;
 pub mod names;
 pub mod pomodoro;
 pub mod running_entry;
@@ -17,7 +18,7 @@ pub mod style;
 pub mod time_input;
 pub mod welcome;
 
-use iced::widget::{button, column, row, rule, space, text};
+use iced::widget::{button, column, container, row, rule, space, text};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -114,7 +115,6 @@ fn confirm_delete(entry: &TimeEntry, time: TimeFormat) -> Element<'_, Message> {
                 "Duration: {}",
                 tt_core::timer::format_hms(end.duration_since(entry.start))
             )),
-            style::small("It is removed here at once and at the provider when it syncs."),
             style::dialog_buttons([
                 style::dialog_button("Delete", Some(Message::ConfirmDelete(true))),
                 style::dialog_button("Cancel", Some(Message::ConfirmDelete(false))),
@@ -244,37 +244,41 @@ fn start_dialog<'a>(view: &MainView<'a>, form: &'a start_form::StartForm) -> Ele
 }
 
 pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
-    let mut content = column![top_row(view)]
+    let mut head = column![top_row(view)]
         .push(view.core.running.as_ref().and_then(|entry| {
             running_entry::stop_at(view.running_view, entry, view.now, Message::Running)
         }))
         .spacing(STYLE.spacing);
     if let Some(error) = &view.core.store_error {
-        content = content.push(text(format!("⚠ {error}")).size(STYLE.text_size));
+        head = head.push(text(format!("⚠ {error}")).size(STYLE.text_size));
     }
     if let Some(notice) = view.notice {
-        content = content.push(notice_row(notice));
+        head = head.push(notice_row(notice));
     }
     if let Some((phase, every)) = view.pomodoro {
-        content = content.push(pomodoro::view(phase, every, view.now, Message::Pomodoro));
+        head = head.push(pomodoro::view(phase, every, view.now, Message::Pomodoro));
     }
-    let content = content
-        .push(rule::horizontal(1))
-        .push(history::view(
+    // The history pads its own sides, so its scrollbar sits at the edge.
+    let sides = |c| container(c).padding([0.0, STYLE.side]);
+    let content = column![
+        sides(head.push(rule::horizontal(1))),
+        history::view(
             view.history,
             view.core,
             view.inline,
             view.now,
             Message::History,
-        ))
-        .push(
+        ),
+        sides(
             column![
-                iced::widget::container(rule::horizontal(1)).id(FOOTER_DIVIDER_ID),
+                container(rule::horizontal(1)).id(FOOTER_DIVIDER_ID),
                 footer(view)
             ]
             .spacing(STYLE.edge),
-        )
-        .padding([STYLE.edge, STYLE.padding]);
+        ),
+    ]
+    .spacing(STYLE.spacing)
+    .padding([STYLE.edge, 0.0]);
     let content = inline_edit::root(content, view.inline.map(|e| &e.dismissal), |serial| {
         Message::Inline(inline_edit::Msg::Cancel(serial))
     });

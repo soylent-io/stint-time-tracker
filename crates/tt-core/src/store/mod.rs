@@ -688,6 +688,18 @@ impl Store {
         self.conn.total_changes()
     }
 
+    /// Entries (not deleted) with client `client` (`None`: none) and, when
+    /// given, project `project`.
+    pub fn count_entries(&self, client: Option<&str>, project: Option<&str>) -> Result<usize> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM time_entries
+             WHERE deleted = 0 AND client IS ?1 AND (?2 IS NULL OR project = ?2)",
+            params![client, project],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
     /// Up to `limit` distinct client, project or activity names, most
     /// recently started first.
     pub fn recent_names(&self, kind: NameKind, limit: usize) -> Result<Vec<String>> {
