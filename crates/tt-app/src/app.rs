@@ -1632,8 +1632,8 @@ fn window_settings(kind: WindowKind) -> window::Settings {
     let (size, min) = match kind {
         WindowKind::Main => (Size::new(520.0, 560.0), Some(Size::new(400.0, 420.0))),
         WindowKind::Settings => (
-            Size::new(ui::settings::WIDTH, 600.0),
-            Some(Size::new(ui::settings::MIN_WIDTH, 360.0)),
+            Size::new(ui::settings::width(), 600.0),
+            Some(Size::new(ui::settings::min_width(), 360.0)),
         ),
         WindowKind::Welcome => (Size::new(520.0, 480.0), Some(Size::new(400.0, 320.0))),
         // Sized to their content.

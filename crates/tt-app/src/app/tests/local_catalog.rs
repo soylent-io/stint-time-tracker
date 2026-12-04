@@ -76,7 +76,7 @@ fn client_line_and_its_projects() {
     );
     let website = ui.find("Website").unwrap().bounds();
     let projects = ui.find("Projects").unwrap().bounds();
-    assert!(website.y > client.y && website.x > projects.x + 150.0);
+    assert!(website.y > client.y && website.x >= projects.x + ui::style::label_width());
     assert!(ui.find("Loose").is_err(), "not Acme's");
     assert!(ui.find("Activities:").is_err(), "no activities");
     drop(ui);

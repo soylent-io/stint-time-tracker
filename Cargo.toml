@@ -28,6 +28,11 @@ fastrand = "2"
 futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["tokio", "lazy", "canvas", "advanced", "tiny-skia", "crisp", "x11", "wayland"] }
 iced_test = "0.14"
+# Repaint test of the software renderer (same versions as iced uses).
+iced_tiny_skia = "0.14"
+iced_graphics = "0.14"
+iced_runtime = "0.14"
+tiny-skia = "0.11"
 if-watch = { version = "3", features = ["tokio"] }
 interprocess = "2"
 keyring-core = "1"

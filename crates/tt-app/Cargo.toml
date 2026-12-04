@@ -37,6 +37,10 @@ open = "5"
 
 [dev-dependencies]
 iced_test.workspace = true
+iced_tiny_skia.workspace = true
+iced_graphics.workspace = true
+iced_runtime.workspace = true
+tiny-skia.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 toml.workspace = true

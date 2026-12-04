@@ -93,15 +93,82 @@ pub fn line_height(size: f32) -> f32 {
         .0
 }
 
-/// Width of the label column of label/control lines.
-pub const LABEL_WIDTH: f32 = 150.0;
+/// The font text is drawn with: the renderer's default (the OS's own
+/// sans-serif font, so widths differ per OS), which `iced_test` replaces
+/// with its bundled Fira Sans.
+const FONT: iced::Font = if cfg!(test) {
+    iced::Font::with_name("Fira Sans")
+} else {
+    iced::Font::DEFAULT
+};
 
-/// A label in the fixed-width label column, then its control.
+/// Width of `s` on one line at `size`, in the font it is drawn with.
+pub fn text_width(s: &str, size: f32) -> f32 {
+    use iced::advanced::text::{self, Paragraph as _};
+    <iced::Renderer as text::Renderer>::Paragraph::with_text(text::Text {
+        content: s,
+        bounds: iced::Size::INFINITE,
+        size: size.into(),
+        line_height: text::LineHeight::default(),
+        font: FONT,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::None,
+    })
+    .min_width()
+}
+
+/// Width of a [`drop_down`] with these options: iced's pick list is its
+/// widest option, a handle as wide as the text size and its padding.
+pub fn drop_down_width<T: ToString>(options: &[T]) -> f32 {
+    let pad = iced::widget::button::DEFAULT_PADDING;
+    widest(options.iter().map(ToString::to_string)) + STYLE.text_size + pad.left + pad.x()
+}
+
+/// Width of the widest of `texts` in body text.
+pub fn widest(texts: impl IntoIterator<Item = impl AsRef<str>>) -> f32 {
+    texts
+        .into_iter()
+        .map(|t| text_width(t.as_ref(), STYLE.text_size))
+        .fold(0.0, f32::max)
+}
+
+/// Every label of a [`labeled`] line.
+pub const LABELS: [&str; 16] = [
+    "Theme",
+    "Idle",
+    "Screen lock",
+    "Sleep",
+    "Work",
+    "Short break",
+    "Long break",
+    "Long break interval",
+    "During breaks",
+    "Account",
+    "Default sync mode",
+    "Client",
+    "Projects",
+    "Name",
+    "Provider",
+    "Organization",
+];
+
+/// Width of the label column of label/control lines: the widest of
+/// [`LABELS`] and a pixel to spare (text laid out in exactly its width may
+/// wrap), so every control starts right after it, in one column.
+pub fn label_width() -> f32 {
+    static WIDTH: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *WIDTH.get_or_init(|| (widest(LABELS) + 1.0).ceil())
+}
+
+/// A label in the label column, then its control.
 pub fn labeled<'a, M: 'a>(
     label: &'a str,
     control: impl Into<iced::Element<'a, M>>,
 ) -> iced::widget::Row<'a, M> {
-    iced::widget::row![body(label).width(LABEL_WIDTH), control.into()]
+    debug_assert!(LABELS.contains(&label), "{label:?} not in LABELS");
+    iced::widget::row![body(label).width(label_width()), control.into()]
         .spacing(STYLE.spacing)
         .align_y(iced::Alignment::Center)
 }

@@ -14,7 +14,7 @@ use tt_core::worker::{Command, EntryCount};
 use super::icons::{self, Icon};
 use super::inline_edit::{self, Dismissal};
 use super::style::{
-    self, LABEL_WIDTH, STYLE, body, dialog_button, dialog_buttons, drop_down, labeled, small, title,
+    self, STYLE, body, dialog_button, dialog_buttons, drop_down, labeled, small, title,
 };
 
 /// Widget ids, for focus and tests.
@@ -487,9 +487,8 @@ impl LocalCatalog {
             .spacing(STYLE.spacing)
             .align_y(Alignment::Center),
         );
-        col = col.push(
-            row![body("Projects").width(Length::Fixed(LABEL_WIDTH)), rows].spacing(STYLE.spacing),
-        );
+        col = col
+            .push(row![body("Projects").width(style::label_width()), rows].spacing(STYLE.spacing));
         col.into()
     }
 

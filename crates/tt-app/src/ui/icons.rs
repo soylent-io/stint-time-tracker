@@ -162,15 +162,31 @@ impl<M> canvas::Program<M> for Glyph {
     }
 }
 
-fn glyph<'a, M: 'a>(icon: Icon, dim: bool) -> canvas::Canvas<Glyph, M> {
-    canvas::Canvas::new(Glyph { icon, dim })
-        .width(SIZE)
-        .height(SIZE)
+/// The icon, drawn in a render layer of its own, clipped to the icon (a
+/// [`stack`](widget::stack) draws every child after the first in one).
+///
+/// Workaround for iced 0.14's software renderer (tiny-skia), which repaints
+/// only what changed when the window keeps its last frame (Windows, X11):
+/// it pairs a layer's texts with the previous frame's by position in the
+/// list and places a new text with the transformation of the old item it
+/// is paired with. A canvas adds an (empty) text item with its own offset,
+/// so in a scrolled list a moved text was repainted at the wrong place and
+/// left cut off. In its own layer the canvas's item is paired only with
+/// other canvases' items.
+fn glyph<'a, M: 'a>(icon: Icon, dim: bool) -> Element<'a, M> {
+    widget::stack![
+        widget::space().width(SIZE).height(SIZE),
+        canvas::Canvas::new(Glyph { icon, dim })
+            .width(SIZE)
+            .height(SIZE),
+    ]
+    .clip(true)
+    .into()
 }
 
 /// The icon alone (a sync mark).
 pub fn icon<'a, M: 'a>(icon: Icon) -> Element<'a, M> {
-    glyph(icon, false).into()
+    glyph(icon, false)
 }
 
 /// An icon button named `label` (its tooltip) with widget `id` (for tests).

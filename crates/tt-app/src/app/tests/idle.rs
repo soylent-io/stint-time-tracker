@@ -536,7 +536,36 @@ fn away_rows_fit_the_smallest_settings_window() {
         .width;
     let min = window_settings(WindowKind::Settings).min_size.unwrap();
     let room = min.width - 2.0 * ui::style::STYLE.padding;
-    assert!(natural <= room, "{natural} > {room}");
+    // Fits, with a pixel and rounding to spare.
+    assert!(
+        natural <= room - 1.0 && natural > room - 2.0,
+        "{natural} in {room} (smallest width {})",
+        min.width
+    );
+}
+
+#[test]
+fn threshold_beyond_the_range_shows_as_applied() {
+    // Wider than the "120 min" the smallest width allows for, if shown.
+    let (app, id, _dir) = settings_at(IdleSettings {
+        threshold_minutes: 88_888,
+        ..IdleSettings::default()
+    });
+    let mut ui = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        iced::Size::new(2000.0, 2000.0),
+        app.view(id),
+    );
+    let natural = ui
+        .find(iced::widget::Id::new(ui::settings::AWAY_ID))
+        .unwrap()
+        .bounds()
+        .width;
+    let min = window_settings(WindowKind::Settings).min_size.unwrap();
+    assert!(
+        natural <= min.width - 2.0 * ui::style::STYLE.padding,
+        "{natural}"
+    );
 }
 
 #[test]

@@ -1013,4 +1013,100 @@ mod tests {
         state.refresh(&core, now(), TimeFormat { h24: false });
         assert_eq!(state.version, version + 1);
     }
+
+    /// Pixels of `renderer`'s layers drawn into `pixels`, repainting only
+    /// `damage` (as the window does when it keeps its last frame).
+    fn paint(
+        renderer: &mut iced::Renderer,
+        pixels: &mut [u8],
+        size: iced::Size<u32>,
+        damage: &[iced::Rectangle],
+    ) {
+        let mut pixmap = tiny_skia::PixmapMut::from_bytes(pixels, size.width, size.height).unwrap();
+        let mut mask = tiny_skia::Mask::new(size.width, size.height).unwrap();
+        let viewport = iced_graphics::Viewport::with_physical_size(size, 1.0);
+        renderer.draw(
+            &mut pixmap,
+            &mut mask,
+            &viewport,
+            damage,
+            iced::Color::BLACK,
+        );
+    }
+
+    /// Windows and X11 keep the last frame and the software renderer
+    /// repaints only what changed: while scrolling, that must look the same
+    /// as painting everything (day headers were left cut off).
+    #[test]
+    fn scrolling_repaints_like_a_full_redraw() {
+        use iced::advanced::renderer::Style;
+        use iced::mouse::{Cursor, Event::WheelScrolled, ScrollDelta};
+        use iced_graphics::damage;
+        use iced_runtime::user_interface::{Cache, UserInterface};
+        use iced_tiny_skia::Layer;
+
+        // Days with the same rows, as in a regular week.
+        let mut entries = Vec::new();
+        for day in 0..4 {
+            for (h, mins) in [(8, 90), (10, 120), (13, 50), (15, 60)] {
+                let mut e = finished(
+                    "",
+                    today_at(h, 0) - SignedDuration::from_hours(24 * day),
+                    mins,
+                );
+                e.client = Some("Hexalog".into());
+                e.project = Some("kubeedge".into());
+                entries.push(e);
+            }
+        }
+        let core = core(entries);
+        let state = shown(&core);
+        let size = iced::Size::new(480, 400);
+        let bounds = iced::Size::new(480.0, 400.0);
+        let whole = iced::Rectangle::with_size(bounds);
+        let mut renderer =
+            iced::Renderer::new(iced::Font::default(), iced::Pixels(STYLE.text_size));
+        let style = Style {
+            text_color: iced::Color::WHITE,
+        };
+        let cursor = Cursor::Available(iced::Point::new(240.0, 200.0));
+        let scroll = iced::Event::Mouse(WheelScrolled {
+            delta: ScrollDelta::Pixels { x: 0.0, y: -7.0 },
+        });
+        let mut cache = Cache::new();
+        let mut shown_pixels = vec![0; (size.width * size.height * 4) as usize];
+        let mut last: Option<Vec<Layer>> = None;
+        for step in 0..12 {
+            let mut ui = UserInterface::build(
+                view(&state, &core, None, now(), |m| m),
+                bounds,
+                cache,
+                &mut renderer,
+            );
+            let _ = ui.update(
+                std::slice::from_ref(&scroll),
+                cursor,
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut Vec::new(),
+            );
+            ui.draw(&mut renderer, &iced::Theme::Dark, &style, cursor);
+            cache = ui.into_cache();
+            let layers = renderer.layers().to_vec();
+            let damage = last.as_ref().map_or(vec![whole], |last| {
+                damage::group(
+                    damage::diff(last, &layers, |l| vec![l.bounds], Layer::damage),
+                    whole,
+                )
+            });
+            paint(&mut renderer, &mut shown_pixels, size, &damage);
+            let mut full = vec![0; shown_pixels.len()];
+            paint(&mut renderer, &mut full, size, &[whole]);
+            assert!(
+                shown_pixels == full,
+                "step {step}: repainted differs from a full redraw"
+            );
+            last = Some(layers);
+        }
+    }
 }

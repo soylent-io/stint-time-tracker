@@ -40,11 +40,11 @@ Settings saved by earlier versions, with one action per trigger, SHALL be conver
 - **THEN** screen lock is `stop` + `ask to continue`, its default
 
 ### Requirement: Away from the computer layout
-The "Away from the computer" settings SHALL list the triggers in the order they usually happen: "Idle" (inactivity), then "Screen lock", then "Sleep". Each trigger SHALL show, on one line after its label, its at-event drop-down (Nothing, Stop), then "On return:" and its "On return" drop-down (Nothing, Ask to continue, Continue); "Idle" SHALL also show "after" and the threshold at the end of its line. The "On return" drop-down SHALL be disabled while the trigger's at-event setting is Nothing. There SHALL be no help text explaining the choices. Every trigger's line SHALL fit the Settings window at its smallest width, at each OS's text size.
+The "Away from the computer" settings SHALL list the triggers in the order they usually happen: "Idle" (inactivity), then "Screen lock", then "Sleep". Each trigger SHALL show, on one line after its label, its at-event drop-down (Nothing, Stop), then "On return" and its "On return" drop-down (Nothing, Ask to continue, Continue); "Idle" SHALL also show "After" and the threshold at the end of its line. The "On return" drop-down SHALL be disabled while the trigger's at-event setting is Nothing. There SHALL be no help text explaining the choices. Every trigger's line SHALL fit the Settings window at its smallest width (see "Settings width from the Away rows").
 
 #### Scenario: Row order and idle time
 - **WHEN** the user opens Settings → Away from the computer
-- **THEN** the triggers read Idle (with "after" and the threshold on its line), Screen lock, Sleep, each followed by its "On return" line, and there is no separate "Idle after" or "No input" row and no help text
+- **THEN** the triggers read Idle (with "After" and the threshold on its line), Screen lock, Sleep, each followed by its "On return" line, and there is no separate "Idle after" or "No input" row and no help text
 
 #### Scenario: Smallest window
 - **WHEN** the Settings window has its smallest width and the threshold is 120 minutes
@@ -168,3 +168,14 @@ The "You were away" prompt SHALL be sized to its content, as the About window is
 #### Scenario: Assign grows the prompt
 - **WHEN** the user chooses "Assign to…"
 - **THEN** the window grows so the selectors, the description, "Then resume" and Assign fit, with one window margin below Assign
+
+### Requirement: Settings width from the Away rows
+The Settings window's smallest width SHALL be the widest Away line (Idle with "120 min") in the OS's own font and text size, plus the window padding and one pixel to spare, rounded up to a whole pixel; the window SHALL open 20 px wider. The idle threshold SHALL be shown as it is applied: a stored value outside 1–120 shows as its bound.
+
+#### Scenario: No more room than needed
+- **WHEN** the Settings window has its smallest width and the threshold is 120 minutes
+- **THEN** the Idle row ends one to two pixels before the right padding
+
+#### Scenario: Threshold beyond the range
+- **WHEN** the settings file stores an idle threshold of 1000 minutes
+- **THEN** the threshold shows as 120 min and the Idle row still fits the smallest width

@@ -2,7 +2,7 @@
 
 use iced::widget::{Row, button, checkbox, column, container, row, rule, scrollable};
 use iced::{Alignment, Element, Length};
-use tt_core::idle::{AtEvent, AwayAction, OnReturn, Trigger};
+use tt_core::idle::{AtEvent, AwayAction, OnReturn, THRESHOLD_MINUTES, Trigger};
 use tt_core::model::AccountId;
 use tt_core::settings::{Settings, ThemePreference};
 use tt_core::worker::{AccountView, AppState};
@@ -10,8 +10,8 @@ use tt_core::worker::{AccountView, AppState};
 use super::connect::{self, Flow};
 use super::local_catalog;
 use super::style::{
-    STYLE, body, dialog_button, dialog_buttons, dimmed_drop_down, disabled, drop_down, labeled,
-    small, title,
+    STYLE, body, dialog_button, dialog_buttons, dimmed_drop_down, disabled, drop_down,
+    drop_down_width, label_width, labeled, small, text_width, title,
 };
 use crate::app::{Message, Owner, StatusSetting};
 
@@ -19,14 +19,34 @@ pub const SHOW_TIME: &str = "Show time in menu bar";
 pub const SHOW_SECONDS: &str = "Show seconds";
 pub const SHOW_PROJECT: &str = "Show project name in menu bar";
 pub const USE_BREAKS: &str = "Use breaks";
-pub const ON_RETURN: &str = "On return:";
+pub const ON_RETURN: &str = "On return";
+/// Before the idle threshold.
+pub const AFTER: &str = "After";
 /// Widget id of the "Away from the computer" section.
 pub const AWAY_ID: &str = "settings-away";
-/// The Settings window's smallest width: the widest Away row (Idle with
-/// "120 min", 615 px at 14 pt) fits on one line with the padding.
-pub const MIN_WIDTH: f32 = 660.0;
+
+/// The Settings window's smallest width: the widest Away row (Idle, with
+/// "120 min") on one line in this OS's font and text size, plus the padding
+/// and a pixel to spare (text laid out in exactly its width may wrap).
+pub fn min_width() -> f32 {
+    static WIDTH: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *WIDTH.get_or_init(|| {
+        let text = |s| text_width(s, STYLE.text_size);
+        let idle_row = label_width()
+            + drop_down_width(&AtEvent::ALL)
+            + text(ON_RETURN)
+            + drop_down_width(&OnReturn::ALL)
+            + text(AFTER)
+            + drop_down_width(&minute_choices(&IDLE_THRESHOLDS, 120))
+            + 5.0 * STYLE.spacing;
+        (idle_row + 2.0 * STYLE.padding + 1.0).ceil()
+    })
+}
+
 /// The Settings window's width when it opens.
-pub const WIDTH: f32 = 680.0;
+pub fn width() -> f32 {
+    min_width() + 20.0
+}
 pub const IDLE_AS_BREAK: &str =
     "Record idle time as break (Stop, then Ask to continue or Continue)";
 
@@ -352,7 +372,12 @@ fn away_row<'a>(
 
 fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     let settings = &view.settings.idle;
-    let thresholds = minute_choices(&IDLE_THRESHOLDS, settings.threshold_minutes);
+    // As applied: a value outside 1–120 from the file counts as its bound
+    // (and the smallest window width allows for "120 min" at most).
+    let threshold = settings
+        .threshold_minutes
+        .clamp(*THRESHOLD_MINUTES.start(), *THRESHOLD_MINUTES.end());
+    let thresholds = minute_choices(&IDLE_THRESHOLDS, threshold);
     // In the order they usually happen; only Idle waits for its time.
     let mut col = column![
         title("Away from the computer"),
@@ -362,8 +387,8 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
             settings.inactivity,
             Some(
                 row![
-                    body("after"),
-                    drop_down(thresholds, Some(Minutes(settings.threshold_minutes)), |m| {
+                    body(AFTER),
+                    drop_down(thresholds, Some(Minutes(threshold)), |m| {
                         Message::IdleThreshold(m.0)
                     }),
                 ]

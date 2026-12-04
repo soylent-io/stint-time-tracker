@@ -2159,7 +2159,16 @@ fn settings_controls_share_the_label_column() {
             (b.x - theme.x).abs() < 0.01 && (b.width - theme.width).abs() < 0.01,
             "{label} {b:?} like Theme {theme:?}"
         );
+        let line = ui::style::line_height(ui::style::STYLE.text_size);
+        assert!((b.height - line).abs() < 0.01, "{label} on one line: {b:?}");
     }
+    // As wide as the widest label: the controls follow it closely.
+    let widest = ui::style::widest(ui::style::LABELS);
+    assert!(
+        (theme.width - ui::style::label_width()).abs() < 0.01 && theme.width - widest <= 2.0,
+        "column {} for widest label {widest}",
+        theme.width
+    );
 }
 
 /// Asserts that `labels` are dialog buttons in one row, in this order,
@@ -2315,7 +2324,12 @@ fn settings_edges_and_away_rows() {
 
     // Idle, then Screen lock, then Sleep; the idle time on Idle's line.
     let mut at = |label: &str| ui.find(label).unwrap().bounds();
-    let (idle, lock, sleep, after) = (at("Idle"), at("Screen lock"), at("Sleep"), at("after"));
+    let (idle, lock, sleep, after) = (
+        at("Idle"),
+        at("Screen lock"),
+        at("Sleep"),
+        at(ui::settings::AFTER),
+    );
     assert!(
         idle.y < lock.y && lock.y < sleep.y,
         "{idle:?} {lock:?} {sleep:?}"
