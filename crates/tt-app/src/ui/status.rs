@@ -2,13 +2,12 @@
 //! state (never color alone). Clicking it while Offline or on a provider error
 //! retries at once; rejected credentials open the account settings.
 
-use iced::widget::{button, container, text};
+use iced::widget::container;
 use iced::{Element, Length};
 use jiff::Timestamp;
 use tt_core::sync::connectivity::{Connectivity, ErrorKind};
 
 use super::TimeFormat;
-use super::style::STYLE;
 use crate::app::Message;
 
 fn changes(n: usize) -> String {
@@ -86,16 +85,10 @@ pub fn on_click(state: &Connectivity) -> Option<Message> {
 
 pub fn bar<'a>(state: &Connectivity, time: TimeFormat) -> Element<'a, Message> {
     let (icon, label) = label(state, |t| time.clock(t));
-    let content = text(format!("{icon} {label}")).size(STYLE.small_text_size);
-    let click = on_click(state);
-    let inner: Element<'a, Message> = if click.is_some() {
-        button(content)
-            .style(button::text)
-            .padding(0)
-            .on_press_maybe(click)
-            .into()
-    } else {
-        content.into()
+    let content = format!("{icon} {label}");
+    let inner: Element<'a, Message> = match on_click(state) {
+        Some(click) => super::style::link(content, Some(click)).into(),
+        None => super::style::small(content).into(),
     };
     // Fills the rest of the footer, the status at its right edge.
     container(inner)

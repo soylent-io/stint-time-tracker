@@ -355,7 +355,7 @@ fn times<'a, M: Clone + 'static>(
         body("–"),
         time(&d.end, Target::End)
     ]
-    .spacing(2)
+    .spacing(super::style::LINE_GAP)
     .align_y(Alignment::Center);
     if d.days > 0 {
         line = line.push(small(format!("(+{})", d.days)));
@@ -398,7 +398,7 @@ fn entry_row<'a, M: Clone + 'static>(
             inline_edit::names(&d.names, d.color, STYLE.text_size, open, edit, inline),
             inline_edit::description(&d.description, open.filter(|_| !d.is_break), edit, inline),
         ]
-        .spacing(2)
+        .spacing(super::style::LINE_GAP)
         .width(Length::Fill),
         icons::button(
             Icon::StartAgain,
@@ -419,7 +419,8 @@ fn entry_row<'a, M: Clone + 'static>(
     .align_y(Alignment::Center);
     // Read-only: the reason instead of editors.
     let main = style::blocked(main, model.edit_blocked.as_deref());
-    let mut col = column![container(main).padding([2.0, 4.0]).id(row_id("row", d.id))].spacing(2);
+    let mut col = column![container(main).padding([2.0, 4.0]).id(row_id("row", d.id))]
+        .spacing(super::style::LINE_GAP);
     if let Some(e) = editing {
         let time = model.inputs.time;
         col = col.push(inline_edit::notice(

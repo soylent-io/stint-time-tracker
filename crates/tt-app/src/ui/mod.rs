@@ -115,11 +115,10 @@ fn confirm_delete(entry: &TimeEntry, time: TimeFormat) -> Element<'_, Message> {
                 tt_core::timer::format_hms(end.duration_since(entry.start))
             )),
             style::small("It is removed here at once and at the provider when it syncs."),
-            row![
-                button(style::body("Delete")).on_press(Message::ConfirmDelete(true)),
-                button(style::body("Cancel")).on_press(Message::ConfirmDelete(false)),
-            ]
-            .spacing(STYLE.spacing),
+            style::dialog_buttons([
+                style::dialog_button("Delete", Some(Message::ConfirmDelete(true))),
+                style::dialog_button("Cancel", Some(Message::ConfirmDelete(false))),
+            ]),
         ]
         .spacing(STYLE.spacing),
     )
@@ -141,6 +140,8 @@ pub fn notice_row(notice: &str) -> Element<'_, Message> {
 pub const START_BUTTON: &str = "Start…";
 /// Widget id of the reload icon.
 pub const REFRESH_ID: &str = "refresh";
+/// Widget id of the divider above the footer.
+pub const FOOTER_DIVIDER_ID: &str = "footer-divider";
 
 /// Reload icon at the left; the running entry in the middle; at the right
 /// Stop and Stop at… while it runs, else Start… (off while the store is
@@ -206,11 +207,9 @@ pub fn catch_up_waiting(core: &AppState) -> Option<String> {
 /// is no tray menu; the connection status at the right.
 fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     let mut footer = row![]
-        .push(catch_up_waiting(view.core).map(|label| {
-            button(style::small(label))
-                .style(button::text)
-                .on_press(Message::SyncEntries)
-        }))
+        .push(
+            catch_up_waiting(view.core).map(|label| style::link(label, Some(Message::SyncEntries))),
+        )
         .spacing(STYLE.spacing)
         .align_y(Alignment::Center);
     if view.app_commands {
@@ -231,7 +230,7 @@ fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
 
 /// The start form, as a dialog.
 fn start_dialog<'a>(view: &MainView<'a>, form: &'a start_form::StartForm) -> Element<'a, Message> {
-    style::form_dialog(start_form::view(
+    style::dialog(start_form::view(
         form,
         view.core,
         view.now,
@@ -268,9 +267,14 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
             view.now,
             Message::History,
         ))
-        .push(rule::horizontal(1))
-        .push(footer(view))
-        .padding(STYLE.padding);
+        .push(
+            column![
+                iced::widget::container(rule::horizontal(1)).id(FOOTER_DIVIDER_ID),
+                footer(view)
+            ]
+            .spacing(STYLE.edge),
+        )
+        .padding([STYLE.edge, STYLE.padding]);
     let content = inline_edit::root(content, view.inline.map(|e| &e.dismissal), |serial| {
         Message::Inline(inline_edit::Msg::Cancel(serial))
     });

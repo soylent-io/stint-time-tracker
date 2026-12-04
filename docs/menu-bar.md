@@ -23,7 +23,7 @@ The icon shows the state: not tracking, running, paused (idle detection) or a br
 
 | Where | Shows |
 |---|---|
-| macOS menu bar | Elapsed time next to the icon, `HH:MM:SS` (fixed-width digits). Settings: **Show time in menu bar** (on), **Show seconds** (on), **Show project name** (off: `Website · 00:42:07`, names cut at 20 characters) |
+| macOS menu bar | Elapsed time next to the icon, `HH:MM:SS` (fixed-width digits). Settings: **Show time in menu bar** (on), **Show seconds** (on), **Show project name in menu bar** (off: `Website · 00:42:07`, names cut at 20 characters) |
 | Linux | The same text as a label on hosts that draw labels (KDE, GNOME/Unity with AppIndicator); others show only the tooltip |
 | Tooltip (all) | `Website — 02:10` (project, or activity, or description), `Not tracking`, `Paused: …`, plus `· Sync error` |
 

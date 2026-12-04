@@ -11,11 +11,11 @@ use iced::{Alignment, Element};
 use tt_core::model::{
     AccountId, Identity, ORGANIZATION_KEY, OrganizationChoice, ProviderKind, SyncMode,
 };
-use tt_core::provider::Credentials;
+use tt_core::provider::{CredentialField, Credentials};
 use tt_core::registry::ProviderInfo;
 use tt_core::worker::{Command, VerifyFailure};
 
-use super::style::{STYLE, body, small, title};
+use super::style::{STYLE, body, dialog_button, dialog_buttons, small, title};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Step {
@@ -370,10 +370,33 @@ fn labeled<'a, M: 'a>(label: &'a str, control: impl Into<Element<'a, M>>) -> Ele
         .into()
 }
 
-/// The steps after "Choose" (the choice list is rendered by the caller).
+/// One credential field with its label; Enter verifies unless verifying.
+fn credential_input<'a, M: Clone + 'a>(
+    flow: &'a Flow,
+    field: &'a CredentialField,
+    verifying: bool,
+    wrap: impl Fn(Msg) -> M + Copy + 'a,
+) -> Element<'a, M> {
+    let value = flow.values.get(&field.key).map_or("", String::as_str);
+    let key = field.key.clone();
+    let mut input = text_input(&field.label, value)
+        .secure(field.secret)
+        .size(STYLE.text_size)
+        .on_input(move |v| wrap(Msg::Field(key.clone(), v)));
+    if !verifying {
+        input = input.on_submit(wrap(Msg::Verify));
+    }
+    column![small(field.label.as_str()), input]
+        .spacing(super::style::LINE_GAP)
+        .into()
+}
+
+/// The steps after "Choose" (the choice list is rendered by the caller);
+/// `cancel` adds Cancel to the button row.
 pub fn view<'a, M: Clone + 'a>(
     flow: &'a Flow,
     providers: &'a [ProviderInfo],
+    cancel: Option<M>,
     wrap: impl Fn(Msg) -> M + Copy + 'a,
 ) -> Element<'a, M> {
     let kind = match &flow.step {
@@ -385,12 +408,13 @@ pub fn view<'a, M: Clone + 'a>(
     };
     let mut col =
         column![title(format!("Connect {}", p.setup.display_name))].spacing(STYLE.spacing);
-    let mut buttons = row![].spacing(STYLE.spacing);
-    if flow.replace.is_none() {
-        buttons = buttons.push(button(body("Back")).on_press(wrap(Msg::Back)));
-    }
-    match &flow.step {
-        Step::Choose => {}
+    let back = flow
+        .replace
+        .is_none()
+        .then(|| dialog_button("Back", Some(wrap(Msg::Back))));
+    let next = match &flow.step {
+        // Handled above.
+        Step::Choose => return col.into(),
         Step::Credentials {
             verifying, error, ..
         } => {
@@ -405,16 +429,7 @@ pub fn view<'a, M: Clone + 'a>(
                 );
             }
             for field in &p.setup.fields {
-                let value = flow.values.get(&field.key).map_or("", String::as_str);
-                let key = field.key.clone();
-                let mut input = text_input(&field.label, value)
-                    .secure(field.secret)
-                    .size(STYLE.text_size)
-                    .on_input(move |v| wrap(Msg::Field(key.clone(), v)));
-                if !*verifying {
-                    input = input.on_submit(wrap(Msg::Verify));
-                }
-                col = col.push(column![small(field.label.as_str()), input].spacing(2));
+                col = col.push(credential_input(flow, field, *verifying, wrap));
             }
             for warning in &flow.warnings {
                 col = col.push(body(format!("⚠ {warning}")));
@@ -428,8 +443,7 @@ pub fn view<'a, M: Clone + 'a>(
                 _ => "Verify",
             };
             let can_verify = !*verifying && all_filled(providers, kind, &flow.values);
-            buttons = buttons
-                .push(button(body(label)).on_press_maybe(can_verify.then(|| wrap(Msg::Verify))));
+            dialog_button(label, can_verify.then(|| wrap(Msg::Verify)))
         }
         Step::Verified {
             identity,
@@ -470,18 +484,22 @@ pub fn view<'a, M: Clone + 'a>(
             if let Some(e) = error {
                 col = col.push(body(format!("Could not save the account: {e}")));
             }
-            buttons = buttons.push(
-                button(body(if *saving { "Saving…" } else { "Finish" }))
-                    .on_press_maybe((!*saving && chosen.is_some()).then(|| wrap(Msg::Finish))),
-            );
+            dialog_button(
+                if *saving { "Saving…" } else { "Finish" },
+                (!*saving && chosen.is_some()).then(|| wrap(Msg::Finish)),
+            )
         }
-    }
-    col.push(buttons).into()
+    };
+    let cancel = cancel.map(|c| dialog_button("Cancel", Some(c)));
+    col.push(dialog_buttons(
+        [back, Some(next), cancel].into_iter().flatten(),
+    ))
+    .into()
 }
 
 #[cfg(test)]
 mod tests {
-    use tt_core::provider::{Capabilities, CredentialField, SetupInfo};
+    use tt_core::provider::{Capabilities, SetupInfo};
 
     use super::*;
 

@@ -14,7 +14,7 @@ use tt_core::worker::{AppState, Command};
 use super::TimeFormat;
 use super::inline_edit::{self, Choice, Dismissal};
 use super::names::client_of;
-use super::style::{STYLE, body, small};
+use super::style::{STYLE, body, dialog_button, dialog_buttons, small};
 use super::time_input::{self, TimeInput};
 
 /// Width of the "Project" and "Start time" labels.
@@ -364,14 +364,14 @@ pub fn view<'a, M: Clone + 'static>(
             col.push(body(format!(
                 "The start overlaps the previous entry, which ended at {at}."
             )))
-            .push(
-                row![
-                    button(body(format!("Start at {at}"))).on_press(wrap(Msg::StartAtPreviousEnd)),
-                    button(body("Use now")).on_press(wrap(Msg::Now)),
-                    button(body("Cancel")).on_press(cancel),
-                ]
-                .spacing(STYLE.spacing),
-            )
+            .push(dialog_buttons([
+                dialog_button(
+                    format!("Start at {at}"),
+                    Some(wrap(Msg::StartAtPreviousEnd)),
+                ),
+                dialog_button("Use now", Some(wrap(Msg::Now))),
+                dialog_button("Cancel", Some(cancel)),
+            ]))
         }
         Err(problem) => col
             .push(small(problem.to_string()))
@@ -392,17 +392,17 @@ fn buttons<'a, M: Clone + 'a>(
     cancel: M,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let mut buttons = row![button(body("Start")).on_press_maybe(enabled.then(|| wrap(Msg::Start)))];
-    if pomodoro {
-        buttons = buttons.push(
-            button(body(super::pomodoro::START))
-                .on_press_maybe(enabled.then(|| wrap(Msg::StartPomodoro))),
-        );
-    }
-    buttons
-        .push(button(body("Cancel")).on_press(cancel))
-        .spacing(STYLE.spacing)
-        .into()
+    let buttons = [
+        Some(dialog_button("Start", enabled.then(|| wrap(Msg::Start)))),
+        pomodoro.then(|| {
+            dialog_button(
+                super::pomodoro::START,
+                enabled.then(|| wrap(Msg::StartPomodoro)),
+            )
+        }),
+        Some(dialog_button("Cancel", Some(cancel))),
+    ];
+    dialog_buttons(buttons.into_iter().flatten())
 }
 
 #[cfg(test)]
@@ -735,6 +735,20 @@ mod tests {
                 previous_end: at(10, 0)
             }))
         );
+        {
+            let mut sim = iced_test::simulator(ui(&form, &core, at(10, 5)));
+            let labels = [
+                &*format!("Start at {}", TimeFormat::default().clock(at(10, 0))),
+                "Use now",
+                "Cancel",
+            ];
+            let found: Vec<_> = labels
+                .iter()
+                .map(|l| sim.find(*l).unwrap().bounds())
+                .collect();
+            // The default simulator window is 1024 wide; the form fills it.
+            crate::ui::style::tests::assert_dialog_row(&labels, &found, 1024.0);
+        }
         let Outcome::Send(Command::Start { request, .. }) =
             form.update(Msg::StartAtPreviousEnd, &core, at(10, 5))
         else {

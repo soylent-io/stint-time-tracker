@@ -196,7 +196,8 @@ impl From<tt_core::Notice> for Effect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowState {
     Closed,
-    Opening,
+    /// Requested; the id once the window is being created.
+    Opening(Option<window::Id>),
     Open(window::Id),
 }
 
@@ -237,10 +238,12 @@ impl Windows {
         }
     }
 
+    /// The kind of an open window, or of one still being created (so its
+    /// first frame already shows its own view and title).
     fn kind_of(&self, id: window::Id) -> Option<WindowKind> {
-        WindowKind::ALL
-            .into_iter()
-            .find(|k| self.get(*k) == WindowState::Open(id))
+        WindowKind::ALL.into_iter().find(|k| {
+            matches!(self.get(*k), WindowState::Open(i) | WindowState::Opening(Some(i)) if i == id)
+        })
     }
 
     /// A window is open or opening.
@@ -1289,10 +1292,10 @@ impl App {
         match self.windows.get(kind) {
             _ if self.lifecycle != Lifecycle::Running => vec![],
             WindowState::Closed => {
-                self.windows.set(kind, WindowState::Opening);
+                self.windows.set(kind, WindowState::Opening(None));
                 vec![Effect::OpenWindow(kind)]
             }
-            WindowState::Opening => vec![],
+            WindowState::Opening(_) => vec![],
             // A background (dev/test) instance never takes focus.
             WindowState::Open(_) if self.options.background => vec![],
             WindowState::Open(id) => vec![Effect::FocusWindow(id)],
@@ -1304,7 +1307,7 @@ impl App {
     }
 
     fn close(&mut self, id: window::Id, quit_without_tray: bool) -> Vec<Effect> {
-        let welcome = self.windows.welcome == WindowState::Open(id);
+        let welcome = self.windows.kind_of(id) == Some(WindowKind::Welcome);
         let mut effects = vec![Effect::CloseWindow(id)];
         effects.extend(self.forget_window(id, quit_without_tray));
         // Closing the welcome dialog without choosing counts as a choice.
@@ -1412,12 +1415,20 @@ impl App {
         }
     }
 
+    /// A window of `kind` is being created with `id`.
+    pub(crate) fn window_requested(&mut self, kind: WindowKind, id: window::Id) {
+        if self.windows.get(kind) == WindowState::Opening(None) {
+            self.windows.set(kind, WindowState::Opening(Some(id)));
+        }
+    }
+
     /// Turns effects into iced tasks.
-    pub fn perform(effects: Vec<Effect>) -> Task<Message> {
+    pub fn perform(&mut self, effects: Vec<Effect>) -> Task<Message> {
         Task::batch(effects.into_iter().map(|effect| {
             match effect {
                 Effect::OpenWindow(kind) => {
-                    let (_, open) = window::open(window_settings(kind));
+                    let (id, open) = window::open(window_settings(kind));
+                    self.window_requested(kind, id);
                     open.map(move |id| Message::WindowOpened(kind, id))
                 }
                 Effect::FocusWindow(id) => window::gain_focus(id),
@@ -1573,7 +1584,9 @@ impl App {
                 None => iced::widget::space().into(),
             },
             Some(WindowKind::About) => ui::about::window(),
-            Some(WindowKind::Main) | None => ui::main_window(&ui::MainView {
+            // A window being closed.
+            None => iced::widget::space().into(),
+            Some(WindowKind::Main) => ui::main_window(&ui::MainView {
                 core: &self.core_state,
                 app_commands: matches!(self.tray, TrayState::Absent(_)),
                 catch_up_details: self.catch_up_details,
@@ -1624,16 +1637,19 @@ fn wake_at(due: jiff::Timestamp) -> Subscription<()> {
 }
 
 fn window_settings(kind: WindowKind) -> window::Settings {
+    // Size, and the minimum size of a resizable window.
     let (size, min) = match kind {
-        WindowKind::Main => (Size::new(520.0, 560.0), Size::new(400.0, 420.0)),
-        WindowKind::Settings => (Size::new(560.0, 600.0), Size::new(420.0, 360.0)),
-        WindowKind::Welcome => (Size::new(520.0, 480.0), Size::new(400.0, 320.0)),
-        WindowKind::Idle => (Size::new(520.0, 300.0), Size::new(420.0, 200.0)),
-        WindowKind::About => (Size::new(380.0, 440.0), Size::new(340.0, 380.0)),
+        WindowKind::Main => (Size::new(520.0, 560.0), Some(Size::new(400.0, 420.0))),
+        WindowKind::Settings => (Size::new(560.0, 600.0), Some(Size::new(420.0, 360.0))),
+        WindowKind::Welcome => (Size::new(520.0, 480.0), Some(Size::new(400.0, 320.0))),
+        WindowKind::Idle => (Size::new(520.0, 300.0), Some(Size::new(420.0, 200.0))),
+        // Sized to its content.
+        WindowKind::About => (ui::about::size(), None),
     };
     window::Settings {
         size,
-        min_size: Some(min),
+        min_size: min,
+        resizable: min.is_some(),
         exit_on_close_request: false,
         // Wayland app_id / X11 WM_CLASS: links the window to `<APP_ID>.desktop`
         // (icon and name in the dock and window switcher).

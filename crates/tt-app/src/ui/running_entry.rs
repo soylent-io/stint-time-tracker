@@ -162,7 +162,7 @@ pub fn summary<'a, M: Clone + 'static>(
                 inline
             ),
         ]
-        .spacing(2)
+        .spacing(super::style::LINE_GAP)
         .width(Length::Fill),
     ]
     .spacing(STYLE.spacing)

@@ -63,3 +63,10 @@ The application SHALL offer a "Start at login" setting, off by default, that reg
 #### Scenario: Registration drift
 - **WHEN** the setting is enabled but the OS registration was removed externally
 - **THEN** the application restores the registration on its next start
+
+### Requirement: Settings window spacing
+The Settings window SHALL leave the same edge gap as the main window above its first section and below its last section.
+
+#### Scenario: Symmetrical edges
+- **WHEN** the Settings window is shown
+- **THEN** the gap from the window's top to the "General" heading equals the gap from the last section to the end of the content, and both equal the main window's edge gap

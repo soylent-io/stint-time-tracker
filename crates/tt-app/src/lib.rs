@@ -104,7 +104,7 @@ pub fn run() -> ExitCode {
         move || {
             #[cfg(target_os = "macos")]
             install_macos_hooks(tx.clone());
-            let (app, effects) = App::boot(Deps {
+            let (mut app, effects) = App::boot(Deps {
                 store: store.clone(),
                 settings: settings.clone(),
                 options: Options {
@@ -121,13 +121,16 @@ pub fn run() -> ExitCode {
             });
             let events = os_events.lock().ok().and_then(|mut rx| rx.take());
             let task = Task::batch(
-                [App::perform(effects)]
+                [app.perform(effects)]
                     .into_iter()
                     .chain(events.map(Task::stream)),
             );
             (app, task)
         },
-        |app: &mut App, message| App::perform(app.update(message)),
+        |app: &mut App, message| {
+            let effects = app.update(message);
+            app.perform(effects)
+        },
         App::view,
     )
     .title(App::title)

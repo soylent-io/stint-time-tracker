@@ -99,7 +99,7 @@ fn opening_window_is_not_duplicated() {
         app.update(Message::Activate),
         [Effect::OpenWindow(WindowKind::Main)]
     );
-    assert_eq!(app.window(), WindowState::Opening);
+    assert_eq!(app.window(), WindowState::Opening(None));
     assert_eq!(app.update(Message::Reopen), []);
 }
 
@@ -700,6 +700,21 @@ fn closing_welcome_counts_as_skip() {
     );
     assert!(app.settings().onboarding_done);
     assert_eq!(app.window_state(WindowKind::Welcome), WindowState::Closed);
+}
+
+#[test]
+fn closing_welcome_while_it_opens_counts_as_skip() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    core_state(&mut app, state(vec![]));
+    assert_eq!(
+        app.window_state(WindowKind::Welcome),
+        WindowState::Opening(None)
+    );
+    let id = window::Id::unique();
+    app.window_requested(WindowKind::Welcome, id);
+    app.update(Message::CloseRequested(id));
+    assert!(app.settings().onboarding_done);
 }
 
 #[test]
@@ -1923,3 +1938,225 @@ fn a_dialog_closes_the_inline_drop_down() {
 mod idle;
 mod pomodoro;
 mod tray;
+
+/// The main window's top row, footer divider and status line, laid out at
+/// the default window size.
+fn edge_gaps(app: &App, id: window::Id) -> (f32, f32, f32) {
+    let size = window_settings(WindowKind::Main).size;
+    let (icon, status) = ui::status::label(&app.core_state().connectivity, |t| t.to_string());
+    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+    let refresh = ui
+        .find(iced::widget::Id::new(ui::REFRESH_ID))
+        .unwrap()
+        .bounds();
+    let start = ui.find(ui::START_BUTTON).unwrap().bounds();
+    let divider = ui
+        .find(iced::widget::Id::new(ui::FOOTER_DIVIDER_ID))
+        .unwrap()
+        .bounds();
+    let status = ui.find(format!("{icon} {status}")).unwrap().bounds();
+    // The top row starts at its tallest item: the Start… button's frame.
+    let top = refresh
+        .y
+        .min(start.y - iced::widget::button::DEFAULT_PADDING.top);
+    (
+        top,
+        status.y - (divider.y + divider.height),
+        size.height - (status.y + status.height),
+    )
+}
+
+#[test]
+fn main_window_edges_are_symmetrical() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    let id = open(&mut app);
+    let edge = ui::style::STYLE.edge;
+    assert!(
+        edge < ui::style::STYLE.padding,
+        "smaller than the side margin"
+    );
+    let check = |app: &App, case: &str| {
+        let (top, divider, bottom) = edge_gaps(app, id);
+        let close = |a: f32| (a - edge).abs() < 0.5;
+        assert!(
+            close(top) && close(divider) && close(bottom),
+            "{case}: top {top}, divider {divider}, bottom {bottom}, edge {edge}"
+        );
+    };
+    check(&app, "footer with the status only");
+    // The catch-up link in the footer keeps the gaps.
+    core_state(
+        &mut app,
+        AppState {
+            catch_up_waiting: 2,
+            provider_name: "Fake".into(),
+            ..state(vec![])
+        },
+    );
+    assert!(find(&app, id, "2 entries not in Fake"));
+    check(&app, "with the catch-up link");
+}
+
+/// Asserts that `labels` are dialog buttons in one row, in this order,
+/// ending at `right` in window `id` laid out at its default size.
+pub(super) fn dialog_row(app: &App, id: window::Id, labels: &[&str], right: f32) {
+    let size = window_settings(app.windows.kind_of(id).unwrap()).size;
+    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+    let found: Vec<_> = labels
+        .iter()
+        .map(|l| ui.find(*l).unwrap().bounds())
+        .collect();
+    ui::style::tests::assert_dialog_row(labels, &found, right);
+}
+
+/// Right edge of the content of a dialog over a window of `kind`, `inset`
+/// inside its padding.
+pub(super) fn dialog_right(kind: WindowKind, inset: f32) -> f32 {
+    let width = window_settings(kind).size.width;
+    let style = ui::style::STYLE;
+    let dialog = ui::style::DIALOG_WIDTH.min(width - 2.0 * style.padding);
+    f32::midpoint(width, dialog) - style.padding - inset
+}
+
+/// Right edge of a window's own content.
+pub(super) fn window_right(kind: WindowKind) -> f32 {
+    window_settings(kind).size.width - ui::style::STYLE.padding
+}
+
+#[test]
+fn every_dialog_has_one_right_aligned_row_of_equal_buttons() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    let main = dialog_right(WindowKind::Main, 0.0);
+    click(&mut app, id, ui::history::row_id("delete", done.id));
+    dialog_row(&app, id, &["Delete", "Cancel"], main);
+    app.update(Message::ConfirmDelete(false));
+
+    click(&mut app, id, ui::START_BUTTON);
+    dialog_row(&app, id, &["Start", "Cancel"], main);
+    app.update(Message::ShowStart(false));
+
+    core_state(
+        &mut app,
+        AppState {
+            catch_up: Some(worker::CatchUpOffer {
+                provider: "Fake".into(),
+                plan: tt_core::sync::catchup::CatchUpPlan {
+                    account: AccountId::new(),
+                    new: vec![tt_core::model::EntryId::new()],
+                    ..Default::default()
+                },
+            }),
+            ..state(vec![])
+        },
+    );
+    dialog_row(&app, id, &["Sync", "Not now", "Details"], main);
+
+    // Settings: the add-account dialog (each step) and the remove question.
+    let settings = open_kind(&mut app, WindowKind::Settings);
+    add_new(&mut app, settings, Owner::Settings);
+    // The dialog's scrolled content keeps clear of the scrollbar.
+    let add = dialog_right(WindowKind::Settings, ui::style::STYLE.spacing);
+    dialog_row(&app, settings, &["Cancel"], add);
+    pick_provider(&mut app, settings, "Fake");
+    dialog_row(&app, settings, &["Back", "Verify", "Cancel"], add);
+    app.update(Message::Connect(
+        Owner::Settings,
+        connect::Msg::Field("api_key".into(), "k".into()),
+    ));
+    click(&mut app, settings, "Verify");
+    next_command(&mut rx);
+    app.update(Message::Core(CoreEvent::Verified {
+        kind: ProviderKind::new("fake"),
+        result: Ok(Identity::default()),
+    }));
+    dialog_row(&app, settings, &["Back", "Finish", "Cancel"], add);
+    app.update(Message::CancelConnect);
+
+    let account = account_view(0, None);
+    let mut s = state(vec![account.clone()]);
+    s.current = Some(account.account.id);
+    core_state(&mut app, s);
+    click(&mut app, settings, "Remove");
+    dialog_row(
+        &app,
+        settings,
+        &["Remove", "Cancel"],
+        window_right(WindowKind::Settings),
+    );
+
+    let about = open_kind(&mut app, WindowKind::About);
+    dialog_row(&app, about, &["Close"], window_right(WindowKind::About));
+}
+
+#[test]
+fn windows_from_the_menu_never_show_the_main_window() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    for (item, kind, title) in [
+        (
+            "settings",
+            WindowKind::Settings,
+            "Settings — Stint - Time Tracker",
+        ),
+        ("about", WindowKind::About, ui::about::TITLE),
+    ] {
+        assert_eq!(
+            app.update(Message::Tray(TrayEvent::Menu(item.into()))),
+            [Effect::OpenWindow(kind)],
+            "{item}: only its own window opens"
+        );
+        // Its first frame, before the window reports that it opened.
+        let id = window::Id::unique();
+        app.window_requested(kind, id);
+        assert_eq!(app.title(id), title);
+        assert!(
+            !find(&app, id, ui::START_BUTTON),
+            "{item}: not the main view"
+        );
+        app.update(Message::WindowOpened(kind, id));
+        assert_eq!(app.windows.main, WindowState::Closed, "{item}");
+    }
+}
+
+#[test]
+fn settings_edges_and_away_rows() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    core_state(&mut app, state(vec![]));
+    let id = open_kind(&mut app, WindowKind::Settings);
+    let size = window_settings(WindowKind::Settings).size;
+    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+    let mut at = |label: &str| ui.find(label).unwrap().bounds();
+    let edge = ui::style::STYLE.edge;
+
+    let general = at("General");
+    assert!((general.y - edge).abs() < 0.5, "top gap: {general:?}");
+    let content = ui
+        .find(iced::widget::Id::new(ui::settings::SETTINGS_CONTENT_ID))
+        .unwrap()
+        .bounds();
+    // The last row ends with the Add button (label plus button padding).
+    let add = ui.find("Add").unwrap().bounds();
+    let last = add.y + add.height + iced::widget::button::DEFAULT_PADDING.bottom;
+    let bottom = content.y + content.height - last;
+    assert!((bottom - edge).abs() < 0.5, "bottom gap {bottom}");
+
+    // Idle, then Screen lock, then Sleep; the idle time on Idle's line.
+    let mut at = |label: &str| ui.find(label).unwrap().bounds();
+    let (idle, lock, sleep, after) = (at("Idle"), at("Screen lock"), at("Sleep"), at("after"));
+    assert!(
+        idle.y < lock.y && lock.y < sleep.y,
+        "{idle:?} {lock:?} {sleep:?}"
+    );
+    assert!(
+        (after.center_y() - idle.center_y()).abs() < 1.0 && after.x > idle.x,
+        "idle time on the Idle line: {after:?}"
+    );
+    assert!(ui.find(ui::settings::IDLE_HELP).is_ok());
+    assert!(ui.find("Idle after").is_err() && ui.find("No input").is_err());
+}

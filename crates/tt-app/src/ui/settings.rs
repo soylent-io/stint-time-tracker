@@ -11,13 +11,16 @@ use tt_core::settings::{Settings, ThemePreference};
 use tt_core::worker::{AccountView, AppState};
 
 use super::connect::{self, Flow};
-use super::style::{STYLE, body, small, title, with_tooltip};
+use super::style::{STYLE, body, dialog_button, dialog_buttons, small, title, with_tooltip};
 use crate::app::{Message, Owner, StatusSetting};
 
 pub const SHOW_TIME: &str = "Show time in menu bar";
 pub const SHOW_SECONDS: &str = "Show seconds";
-pub const SHOW_PROJECT: &str = "Show project name";
+pub const SHOW_PROJECT: &str = "Show project name in menu bar";
 pub const USE_BREAKS: &str = "Use breaks";
+/// The Away section's help text, in the order of the action drop-down.
+pub const IDLE_HELP: &str = "Ask: stop at the event and ask on return. Pause: stop, then continue on the return. \
+     Stop: stop at the event. Notify: keep running, notify once";
 pub const IDLE_AS_BREAK: &str = "Record idle time as break (Ask and Pause)";
 
 pub struct SettingsView<'a> {
@@ -238,15 +241,15 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
     }
     if view.confirm_remove == Some(a.account.id) {
         col = col.push(
-            row![
+            column![
                 small(remove_question(a)),
-                button(small("Remove"))
-                    .style(button::danger)
-                    .on_press(Message::ConfirmRemove(a.account.id)),
-                button(small("Cancel")).on_press(Message::AskRemove(None)),
+                dialog_buttons([
+                    dialog_button("Remove", Some(Message::ConfirmRemove(a.account.id)))
+                        .style(button::danger),
+                    dialog_button("Cancel", Some(Message::AskRemove(None))),
+                ]),
             ]
-            .spacing(STYLE.spacing)
-            .align_y(Alignment::Center),
+            .spacing(STYLE.spacing),
         );
     } else {
         col = col.push(
@@ -333,23 +336,24 @@ fn accounts<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
 /// "Add account" / re-enter credentials as a dialog: the provider drop-down
 /// or the connect steps, with Cancel.
 fn connect_dialog<'a>(flow: &'a Flow, core: &'a AppState) -> Element<'a, Message> {
-    let steps = if flow.step == connect::Step::Choose {
+    let steps: Element<'a, Message> = if flow.step == connect::Step::Choose {
         column![
             title("Add account"),
-            connect::picker(&core.providers, settings_connect)
+            connect::picker(&core.providers, settings_connect),
+            dialog_buttons([dialog_button("Cancel", Some(Message::CancelConnect))]),
         ]
         .spacing(STYLE.spacing)
         .into()
     } else {
-        connect::view(flow, &core.providers, settings_connect)
+        connect::view(
+            flow,
+            &core.providers,
+            Some(Message::CancelConnect),
+            settings_connect,
+        )
     };
-    super::style::form_dialog(scrollable(
-        column![
-            steps,
-            button(small("Cancel")).on_press(Message::CancelConnect)
-        ]
-        .spacing(STYLE.spacing)
-        .padding([0.0, STYLE.spacing]),
+    super::style::dialog(scrollable(
+        iced::widget::container(steps).padding([0.0, STYLE.spacing]),
     ))
     .into()
 }
@@ -396,22 +400,20 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
             .text_size(STYLE.text_size),
         )
     };
+    // In the order they usually happen; only Idle waits for its time.
     let mut col = column![
         title("Away from the computer"),
-        labeled(
-            "Idle after",
-            pick_list(thresholds, Some(Minutes(settings.threshold_minutes)), |m| {
-                Message::IdleThreshold(m.0)
-            })
-            .text_size(STYLE.text_size),
-        ),
-        action("No input", Trigger::Inactivity, settings.inactivity),
-        action("Sleep", Trigger::Sleep, settings.sleep),
+        action("Idle", Trigger::Inactivity, settings.inactivity)
+            .push(body("after"))
+            .push(
+                pick_list(thresholds, Some(Minutes(settings.threshold_minutes)), |m| {
+                    Message::IdleThreshold(m.0)
+                })
+                .text_size(STYLE.text_size),
+            ),
         action("Screen lock", Trigger::Lock, settings.lock),
-        small(
-            "Ask: stop at idle start and ask on return. Pause: stop, then continue on return. \
-             Stop: stop at idle start. Notify: keep running, notify once."
-        ),
+        action("Sleep", Trigger::Sleep, settings.sleep),
+        small(IDLE_HELP),
     ]
     .spacing(STYLE.spacing);
     if view.breaks_supported && view.settings.use_breaks {
@@ -435,6 +437,9 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     col.into()
 }
 
+/// Widget id of the scrolled Settings content.
+pub const SETTINGS_CONTENT_ID: &str = "settings-content";
+
 pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     let mut col = column![
         general(view),
@@ -453,6 +458,11 @@ pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     if let Some(notice) = view.notice {
         col = col.push(super::notice_row(notice));
     }
-    let content = container(scrollable(col.padding(STYLE.padding)).height(Length::Fill));
+    // The same edge gap above the first and below the last section as in
+    // the main window.
+    let content = container(
+        scrollable(container(col.padding([STYLE.edge, STYLE.padding])).id(SETTINGS_CONTENT_ID))
+            .height(Length::Fill),
+    );
     super::style::modal(content, view.flow.map(|f| connect_dialog(f, view.core)))
 }

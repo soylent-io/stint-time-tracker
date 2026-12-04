@@ -9,6 +9,9 @@ pub struct Style {
     pub text_size: f32,
     pub small_text_size: f32,
     pub title_size: f32,
+    /// Main window: gap above the top row, between the footer divider and
+    /// the status line, and below the status line.
+    pub edge: f32,
 }
 
 pub const fn for_os(os: Os) -> Style {
@@ -20,6 +23,7 @@ pub const fn for_os(os: Os) -> Style {
             text_size: 13.0,
             small_text_size: 11.0,
             title_size: 20.0,
+            edge: 6.0,
         },
         // Fluent: 14 px body, 12 px caption.
         Os::Windows => Style {
@@ -28,6 +32,7 @@ pub const fn for_os(os: Os) -> Style {
             text_size: 14.0,
             small_text_size: 12.0,
             title_size: 20.0,
+            edge: 6.0,
         },
         // GNOME/KDE: ~14.7 px (11 pt) body.
         Os::Linux => Style {
@@ -36,6 +41,7 @@ pub const fn for_os(os: Os) -> Style {
             text_size: 14.0,
             small_text_size: 12.0,
             title_size: 20.0,
+            edge: 5.0,
         },
     }
 }
@@ -57,26 +63,81 @@ pub fn title<'a>(s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::
     iced::widget::text(s).size(STYLE.title_size)
 }
 
-/// The frame of a dialog shown over the main window.
+/// Gap between tightly grouped lines (a label and its field, a value and
+/// its detail).
+pub const LINE_GAP: f32 = 2.0;
+
+/// Small text as a link: no frame and no padding, so it lines up and is as
+/// tall as plain small text (footer, status bar); off without `msg`.
+pub fn link<'a, M: 'a>(
+    label: impl iced::widget::text::IntoFragment<'a>,
+    msg: Option<M>,
+) -> iced::widget::Button<'a, M> {
+    iced::widget::button(small(label))
+        .style(iced::widget::button::text)
+        .padding(0)
+        .on_press_maybe(msg)
+}
+
+/// Height of a line of text of `size` (iced's default line height).
+pub fn line_height(size: f32) -> f32 {
+    iced::widget::text::LineHeight::default()
+        .to_absolute(size.into())
+        .0
+}
+
+/// Padding of every dialog button.
+pub const DIALOG_BUTTON_PADDING: iced::Padding = iced::Padding {
+    top: 5.0,
+    right: 10.0,
+    bottom: 5.0,
+    left: 10.0,
+};
+
+/// Height of every dialog button.
+pub fn dialog_button_height() -> f32 {
+    line_height(STYLE.text_size) + DIALOG_BUTTON_PADDING.top + DIALOG_BUTTON_PADDING.bottom
+}
+
+/// A dialog's action button: body text and [`DIALOG_BUTTON_PADDING`], so
+/// every dialog button is [`dialog_button_height`] tall; off without `msg`.
+pub fn dialog_button<'a, M: Clone + 'a>(
+    label: impl iced::widget::text::IntoFragment<'a>,
+    msg: Option<M>,
+) -> iced::widget::Button<'a, M> {
+    iced::widget::button(body(label))
+        .padding(DIALOG_BUTTON_PADDING)
+        .on_press_maybe(msg)
+}
+
+/// A dialog's [`dialog_button`]s: one row at the right edge of its content.
+/// The row fills the width its parent gives it, so a parent that shrinks
+/// to its content must be wider than the buttons (see [`dialog`]).
+pub fn dialog_buttons<'a, M: Clone + 'a>(
+    buttons: impl IntoIterator<Item = iced::widget::Button<'a, M>>,
+) -> iced::Element<'a, M> {
+    iced::widget::container(
+        iced::widget::Row::with_children(buttons.into_iter().map(iced::Element::from))
+            .spacing(STYLE.spacing),
+    )
+    .width(iced::Length::Fill)
+    .align_x(iced::alignment::Horizontal::Right)
+    .into()
+}
+
+/// Width of dialogs shown over a window (less when the window is narrower).
+pub const DIALOG_WIDTH: f32 = 460.0;
+
+/// The frame of a dialog shown over a window: [`DIALOG_WIDTH`] wide, so
+/// its [`dialog_buttons`] row always has room.
 pub fn dialog<'a, M: 'a>(
     content: impl Into<iced::Element<'a, M>>,
 ) -> iced::widget::Container<'a, M> {
     iced::widget::container(content)
         .padding(STYLE.padding)
-        .width(iced::Length::Shrink)
-        .style(iced::widget::container::bordered_box)
-}
-
-/// Width limit of dialogs holding a form.
-pub const FORM_DIALOG_WIDTH: f32 = 460.0;
-
-/// [`dialog`] that fills the window up to [`FORM_DIALOG_WIDTH`].
-pub fn form_dialog<'a, M: 'a>(
-    content: impl Into<iced::Element<'a, M>>,
-) -> iced::widget::Container<'a, M> {
-    dialog(content)
         .width(iced::Length::Fill)
-        .max_width(FORM_DIALOG_WIDTH)
+        .max_width(DIALOG_WIDTH)
+        .style(iced::widget::container::bordered_box)
 }
 
 /// `content` with `dialog`, if any, centered over it; the content cannot be
@@ -229,7 +290,7 @@ pub fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -238,6 +299,74 @@ mod tests {
         assert!(dark("#ffffff") && dark("#ffeb3b") && dark("#8bc34a"));
         assert!(!dark("#000000") && !dark("#1565c0") && !dark("#7b1fa2"));
         assert!(dark("#808080"), "mid gray: black contrasts more");
+    }
+
+    /// Asserts that the `labels` of dialog buttons (their text bounds
+    /// `found`) sit in one row, in this order, with the shared text size,
+    /// the last button ending at `content_right`.
+    pub(crate) fn assert_dialog_row(
+        labels: &[&str],
+        found: &[iced::Rectangle],
+        content_right: f32,
+    ) {
+        for (label, b) in labels.iter().zip(found) {
+            assert!(
+                (b.height - line_height(STYLE.text_size)).abs() < 0.5,
+                "{label}: dialog button text size, {b:?}"
+            );
+        }
+        for pair in found.windows(2) {
+            assert!(pair[0].x < pair[1].x, "{labels:?} in order: {found:?}");
+            assert!(
+                (pair[0].center_y() - pair[1].center_y()).abs() < 1.0,
+                "{labels:?} in one row: {found:?}"
+            );
+        }
+        let last = found.last().unwrap();
+        let right = last.x + last.width + DIALOG_BUTTON_PADDING.right;
+        assert!(
+            (right - content_right).abs() < 1.0,
+            "{labels:?} end at {right}, content ends at {content_right}"
+        );
+    }
+
+    #[test]
+    fn dialog_buttons_are_not_squeezed() {
+        use iced::widget::column;
+        let window = iced::Size::new(600.0, 300.0);
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            window,
+            modal::<()>(
+                iced::widget::space()
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::Fill),
+                Some(
+                    dialog(column![
+                        body("Short?"),
+                        dialog_buttons([
+                            dialog_button("A wide first button", None),
+                            dialog_button("Another wide button", None),
+                            dialog_button("Cancel", None),
+                        ]),
+                    ])
+                    .into(),
+                ),
+            ),
+        );
+        let question = ui.find("Short?").unwrap().bounds();
+        let labels = ["A wide first button", "Another wide button", "Cancel"];
+        let found: Vec<_> = labels
+            .iter()
+            .map(|l| ui.find(*l).unwrap().bounds())
+            .collect();
+        // The dialog is centered; its content spans DIALOG_WIDTH less padding.
+        assert_dialog_row(
+            &labels,
+            &found,
+            question.x + DIALOG_WIDTH - 2.0 * STYLE.padding,
+        );
+        assert!(found[0].width > question.width, "not squeezed: {found:?}");
     }
 
     #[test]

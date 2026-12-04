@@ -30,7 +30,8 @@ pub enum IdleAction {
 }
 
 impl IdleAction {
-    pub const ALL: [Self; 5] = [Self::Ask, Self::Notify, Self::Pause, Self::Stop, Self::None];
+    /// In the order the Settings help text explains them.
+    pub const ALL: [Self; 5] = [Self::Ask, Self::Pause, Self::Stop, Self::Notify, Self::None];
 }
 
 impl std::fmt::Display for IdleAction {

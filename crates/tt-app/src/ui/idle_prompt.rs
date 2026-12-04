@@ -1,6 +1,6 @@
 //! "You were away" prompt after idle detection ended an entry (action `ask`).
 
-use iced::widget::{button, checkbox, column, container, row, text_input};
+use iced::widget::{checkbox, column, container, text_input};
 use iced::{Element, Length};
 use tt_core::idle::{Answer, Period};
 use tt_core::model::TimeEntry;
@@ -8,7 +8,7 @@ use tt_core::worker::AppState;
 
 use super::TimeFormat;
 use super::names::{self, Names};
-use super::style::{STYLE, body, small, title};
+use super::style::{STYLE, dialog_button, dialog_buttons, small, title};
 use crate::app::Message;
 use crate::{status, tray};
 
@@ -106,13 +106,12 @@ pub fn window<'a>(
     let mut col = column![
         title(away_text(&prompt.period, time)),
         small(stopped),
-        row![
-            button(body(RESUME)).on_press(wrap(Msg::Resume)),
-            button(body(KEEP)).on_press(wrap(Msg::KeepIdleTime)),
-            button(body(ASSIGN)).on_press_maybe((!prompt.assigning).then_some(wrap(Msg::Assign))),
-            button(body(STAY_STOPPED)).on_press(wrap(Msg::StayStopped)),
-        ]
-        .spacing(STYLE.spacing),
+        dialog_buttons([
+            dialog_button(RESUME, Some(wrap(Msg::Resume))),
+            dialog_button(KEEP, Some(wrap(Msg::KeepIdleTime))),
+            dialog_button(ASSIGN, (!prompt.assigning).then_some(wrap(Msg::Assign))),
+            dialog_button(STAY_STOPPED, Some(wrap(Msg::StayStopped))),
+        ]),
     ]
     .spacing(STYLE.spacing);
     if prompt.assigning {
@@ -128,7 +127,7 @@ pub fn window<'a>(
                     .label(THEN_RESUME)
                     .on_toggle(move |on| wrap(Msg::ThenResume(on)))
                     .text_size(STYLE.text_size),
-                button(body(CONFIRM)).on_press(wrap(Msg::ConfirmAssign)),
+                dialog_buttons([dialog_button(CONFIRM, Some(wrap(Msg::ConfirmAssign)))]),
             ]
             .spacing(STYLE.spacing),
         );

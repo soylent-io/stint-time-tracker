@@ -239,7 +239,7 @@ fn selector<'a, M: Clone + 'a>(
         small(label),
         combo_box(state, "None", selected.as_ref(), on_pick).size(STYLE.text_size)
     ]
-    .spacing(2)
+    .spacing(super::style::LINE_GAP)
     .width(Length::Fill)
     .into()
 }

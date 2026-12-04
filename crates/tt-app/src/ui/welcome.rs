@@ -29,7 +29,7 @@ pub fn window<'a>(flow: &'a Flow, adding: bool, core: &'a AppState) -> Element<'
         .spacing(STYLE.spacing)
         .into()
     } else {
-        connect::view(flow, providers, wrap)
+        connect::view(flow, providers, None, wrap)
     };
     container(scrollable(container(content).padding(STYLE.padding)))
         .width(Length::Fill)

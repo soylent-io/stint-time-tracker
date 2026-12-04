@@ -4,7 +4,7 @@ While an entry runs, Stint notices when you are away: no keyboard or pointer inp
 
 ## Settings
 
-Settings → **Away from the computer**: the threshold (1–120 minutes) and one action per trigger (no input, sleep, screen lock):
+Settings → **Away from the computer**: one action per event, in the order they usually happen: **Idle** (no input; its time, 1–120 minutes, on the same line), **Screen lock** and **Sleep** (both react at once). The actions, in the drop-down's order:
 
 | Action | When you leave | When you come back |
 |---|---|---|

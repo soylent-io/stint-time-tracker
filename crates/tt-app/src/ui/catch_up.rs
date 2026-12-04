@@ -1,10 +1,10 @@
 //! "Sync N entries to <provider>?" question with a Details view.
 
 use iced::Element;
-use iced::widget::{button, checkbox, column, row, text};
+use iced::widget::{checkbox, column, text};
 use tt_core::worker::CatchUpOffer;
 
-use super::style::STYLE;
+use super::style::{STYLE, dialog_button, dialog_buttons};
 use crate::app::Message;
 
 pub fn question(offer: &CatchUpOffer) -> String {
@@ -63,16 +63,12 @@ pub fn dialog(
             );
         }
     }
-    let mut buttons = row![
-        button(text("Sync").size(size)).on_press(Message::CatchUp),
-        button(text("Not now").size(size)).on_press(Message::DismissCatchUp),
-    ]
-    .spacing(STYLE.spacing);
-    if !details {
-        buttons =
-            buttons.push(button(text("Details").size(size)).on_press(Message::CatchUpDetails));
-    }
-    super::style::dialog(col.push(buttons)).into()
+    let buttons = [
+        Some(dialog_button("Sync", Some(Message::CatchUp))),
+        Some(dialog_button("Not now", Some(Message::DismissCatchUp))),
+        (!details).then(|| dialog_button("Details", Some(Message::CatchUpDetails))),
+    ];
+    super::style::dialog(col.push(dialog_buttons(buttons.into_iter().flatten()))).into()
 }
 
 #[cfg(test)]

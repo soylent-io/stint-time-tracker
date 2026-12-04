@@ -445,3 +445,20 @@ fn after_sleep_pomodoro_leaves_tracking_to_idle_handling() {
     );
     assert!(i.app.pomodoro.phase().is_some(), "phases moved on");
 }
+
+#[test]
+fn prompt_buttons_are_one_right_aligned_row() {
+    let mut i = idle_app(IdleSettings::default());
+    away_and_back(&mut i);
+    let id = open_kind(&mut i.app, WindowKind::Idle);
+    let right = super::window_right(WindowKind::Idle);
+    let actions = [
+        idle_prompt::RESUME,
+        idle_prompt::KEEP,
+        idle_prompt::ASSIGN,
+        idle_prompt::STAY_STOPPED,
+    ];
+    super::dialog_row(&i.app, id, &actions, right);
+    click(&mut i.app, id, idle_prompt::ASSIGN);
+    super::dialog_row(&i.app, id, &[idle_prompt::CONFIRM], right);
+}
