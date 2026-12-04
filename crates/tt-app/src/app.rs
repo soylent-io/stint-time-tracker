@@ -105,7 +105,8 @@ pub enum Message {
     Session(tt_platform::idle::SessionEvent, jiff::Timestamp),
     IdlePrompt(ui::idle_prompt::Msg),
     IdleThreshold(u32),
-    IdleAction(tt_core::idle::Trigger, tt_core::idle::IdleAction),
+    /// A trigger's at-event and on-return settings.
+    AwayAction(tt_core::idle::Trigger, tt_core::idle::AwayAction),
     /// "Use breaks".
     UseBreaks(bool),
     /// "Record idle time as break".
@@ -145,11 +146,13 @@ pub enum Message {
 }
 
 /// Side effects requested by [`App::update`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     OpenWindow(WindowKind),
     FocusWindow(window::Id),
     CloseWindow(window::Id),
+    /// A window sized to its content whose content grew.
+    ResizeWindow(window::Id, Size),
     DetectTheme,
     /// Background launch: give focus back to the previously active app.
     ReturnFocus,
@@ -738,8 +741,8 @@ impl App {
                 // Wayland's source is created for a threshold.
                 vec![Effect::OpenIdleSource(self.idle_threshold())]
             }
-            Message::IdleAction(trigger, action) => {
-                self.settings.idle.set_action(trigger, action);
+            Message::AwayAction(trigger, action) => {
+                *self.settings.idle.action_mut(trigger) = action;
                 self.save_settings();
                 vec![]
             }
@@ -1421,6 +1424,7 @@ impl App {
                 }
                 Effect::FocusWindow(id) => window::gain_focus(id),
                 Effect::CloseWindow(id) => window::close(id),
+                Effect::ResizeWindow(id, size) => window::resize(id, size),
                 Effect::DetectTheme => Task::perform(
                     async {
                         tokio::task::spawn_blocking(theme::detect)
@@ -1627,10 +1631,13 @@ fn window_settings(kind: WindowKind) -> window::Settings {
     // Size, and the minimum size of a resizable window.
     let (size, min) = match kind {
         WindowKind::Main => (Size::new(520.0, 560.0), Some(Size::new(400.0, 420.0))),
-        WindowKind::Settings => (Size::new(560.0, 600.0), Some(Size::new(420.0, 360.0))),
+        WindowKind::Settings => (
+            Size::new(560.0, 600.0),
+            Some(Size::new(ui::settings::MIN_WIDTH, 360.0)),
+        ),
         WindowKind::Welcome => (Size::new(520.0, 480.0), Some(Size::new(400.0, 320.0))),
-        WindowKind::Idle => (Size::new(520.0, 300.0), Some(Size::new(420.0, 200.0))),
-        // Sized to its content.
+        // Sized to their content.
+        WindowKind::Idle => (ui::idle_prompt::size(false), None),
         WindowKind::About => (ui::about::size(), None),
     };
     window::Settings {

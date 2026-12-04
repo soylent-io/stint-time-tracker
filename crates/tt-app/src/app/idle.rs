@@ -176,9 +176,16 @@ impl App {
         let Some(prompt) = &mut self.idle_prompt else {
             return vec![];
         };
-        match prompt.update(msg, &self.core_state) {
-            Some(answer) => self.answer_idle(answer),
-            None => vec![],
+        let was_assigning = prompt.assigning();
+        if let Some(answer) = prompt.update(msg, &self.core_state) {
+            return self.answer_idle(answer);
+        }
+        // The selectors opened: the window grows to fit them.
+        match self.windows.idle {
+            WindowState::Open(id) if prompt.assigning() && !was_assigning => {
+                vec![Effect::ResizeWindow(id, idle_prompt::size(true))]
+            }
+            _ => vec![],
         }
     }
 
@@ -221,10 +228,6 @@ impl App {
                 }),
                 Output::EndBreak { at } => self.send(Command::EndBreak { at }),
                 Output::DiscardBreak(id) => self.send(Command::Change(Change::Delete(id))),
-                Output::Notify(n) => effects.push(Effect::Notify {
-                    title: format!("Idle since {}", self.options.time_format.clock(n.since)),
-                    body: "The timer is still running.".to_owned(),
-                }),
                 Output::ShowPrompt(period) => {
                     effects.push(Effect::Notify {
                         title: idle_prompt::away_text(&period, self.options.time_format),

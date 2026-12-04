@@ -7,7 +7,7 @@ Breaks are recorded as breaks rather than as clock-outs, so timesheets, attendan
 | Setting | Where | Default | What it does |
 |---|---|---|---|
 | **Use breaks** | Settings → General (only when the current provider records breaks) | Off | Shows *Take a break* / *End break* in the main window and the tray menu, and allows idle time and Pomodoro breaks to be recorded as breaks |
-| **Record idle time as break (Ask and Pause)** | Settings → Away from the computer (only while *Use breaks* is on) | Off | With the idle action *Ask* or *Pause*, being away starts a break of the first break type at the idle start instead of ending the entry |
+| **Record idle time as break** | Settings → Away from the computer (only while *Use breaks* is on) | Off | For an event set to *Stop* with On return *Ask to continue* or *Continue*, being away starts a break of the first break type at the idle start instead of ending the entry |
 
 Breaks made in the provider's own apps (e.g. the Jibble mobile app) always show in the history, even with *Use breaks* off.
 
@@ -35,11 +35,11 @@ Break rows read "Break: Lunch" with their time and duration. Day totals show wor
 
 With *Record idle time as break* on:
 
-| Action | When you leave | When you come back |
+| Setting | When you leave | When you come back |
 |---|---|---|
-| **Pause** | The entry ends and a break starts at idle start | The break ends; the entry continues |
-| **Ask** | The entry ends and a break starts at idle start | *Resume*: the break ends now. *Keep idle time*: the break is removed and the entry continues from idle start without a gap. *Assign to…*: the break is replaced by an entry for the chosen task. *Stay stopped*: the break is removed; the entry stays ended at idle start |
-| **Stop**, **Notify**, **Nothing** | Unchanged (no break) | — |
+| **Stop**, On return **Continue** | The entry ends and a break starts at idle start | The break ends; the entry continues |
+| **Stop**, On return **Ask to continue** | The entry ends and a break starts at idle start | *Resume*: the break ends now. *Keep idle time*: the break is removed and the entry continues from idle start without a gap. *Assign to…*: the break is replaced by an entry for the chosen task. *Stay stopped*: the break is removed; the entry stays ended at idle start |
+| **Stop**, On return **Nothing**; or **Nothing** | Unchanged (no break) | — |
 
 Being idle during a break you took yourself changes nothing. With unpaid breaks, idle time recorded as break is not paid time.
 

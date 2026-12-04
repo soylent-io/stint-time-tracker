@@ -24,7 +24,12 @@ fn entry() -> TimeEntry {
     ENTRY.clone()
 }
 
-fn settings(inactivity: IdleAction, sleep: IdleAction, lock: IdleAction) -> IdleSettings {
+const ASK: AwayAction = AwayAction::ASK;
+const CONTINUE: AwayAction = AwayAction::CONTINUE;
+const STOP: AwayAction = AwayAction::STOP;
+const IGNORE: AwayAction = AwayAction::IGNORE;
+
+fn settings(inactivity: AwayAction, sleep: AwayAction, lock: AwayAction) -> IdleSettings {
     IdleSettings {
         threshold_minutes: 5,
         inactivity,
@@ -87,12 +92,16 @@ fn poll_until(
 }
 
 #[test]
-fn defaults_are_five_minutes_and_ask_everywhere() {
+fn defaults_idle_nothing_lock_and_sleep_stop_and_ask() {
     let s = IdleSettings::default();
     assert_eq!(s.threshold(), SignedDuration::from_mins(5));
-    for trigger in [Trigger::Inactivity, Trigger::Sleep, Trigger::Lock] {
-        assert_eq!(s.action(trigger), IdleAction::Ask);
-    }
+    assert_eq!(
+        s.inactivity, IGNORE,
+        "Idle: Nothing, On return preset to Ask"
+    );
+    assert!(!s.inactivity.stops());
+    assert_eq!(s.lock, ASK);
+    assert_eq!(s.sleep, ASK);
     let out_of_range = IdleSettings {
         threshold_minutes: 0,
         ..s
@@ -101,19 +110,58 @@ fn defaults_are_five_minutes_and_ask_everywhere() {
 }
 
 #[test]
-fn settings_round_trip_and_unknown_actions_fall_back() {
-    let s = settings(IdleAction::Pause, IdleAction::Stop, IdleAction::None);
+fn settings_round_trip_in_the_new_form() {
+    let s = settings(
+        CONTINUE,
+        STOP,
+        AwayAction::new(AtEvent::Nothing, OnReturn::Continue),
+    );
     let text = toml::to_string(&s).unwrap();
+    assert!(
+        text.contains("[inactivity]\nat_event = \"stop\"\non_return = \"continue\""),
+        "{text}"
+    );
     assert_eq!(toml::from_str::<IdleSettings>(&text).unwrap(), s);
-    let odd: IdleSettings = toml::from_str("inactivity = \"later\"\nsleep = 3\n").unwrap();
-    assert_eq!(odd.inactivity, IdleAction::Ask);
-    assert_eq!(odd.sleep, IdleAction::Ask);
-    assert_eq!(odd.threshold_minutes, 5);
+}
+
+#[test]
+fn earlier_actions_are_converted() {
+    for (old, new) in [
+        ("ask", ASK),
+        ("pause", CONTINUE),
+        ("stop", STOP),
+        ("notify", IGNORE),
+        ("none", IGNORE),
+    ] {
+        let text = format!("inactivity = \"{old}\"\nsleep = \"{old}\"\nlock = \"{old}\"\n");
+        let s: IdleSettings = toml::from_str(&text).unwrap();
+        for trigger in [Trigger::Inactivity, Trigger::Sleep, Trigger::Lock] {
+            assert_eq!(s.action(trigger), new, "{old} for {trigger:?}");
+        }
+    }
+}
+
+#[test]
+fn unreadable_values_take_each_triggers_default() {
+    let s: IdleSettings =
+        toml::from_str("inactivity = \"later\"\nsleep = 3\nlock = \"maybe\"\n").unwrap();
+    assert_eq!(s, IdleSettings::default());
+    // Key by key in the new form.
+    let s: IdleSettings = toml::from_str(
+        "[inactivity]\nat_event = \"stop\"\non_return = \"later\"\n\
+         [lock]\non_return = \"continue\"\n\
+         [sleep]\nat_event = 1\non_return = \"nothing\"\n",
+    )
+    .unwrap();
+    assert_eq!(s.inactivity, ASK);
+    assert_eq!(s.lock, CONTINUE);
+    assert_eq!(s.sleep, STOP);
+    assert_eq!(s.threshold_minutes, 5);
 }
 
 #[test]
 fn idle_start_is_back_dated_to_last_input() {
-    let s = settings(IdleAction::Stop, IdleAction::Ask, IdleAction::Ask);
+    let s = settings(STOP, ASK, ASK);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -127,7 +175,7 @@ fn idle_start_is_back_dated_to_last_input() {
 
 #[test]
 fn stop_ends_at_idle_start_and_starts_nothing() {
-    let s = settings(IdleAction::Stop, IdleAction::Ask, IdleAction::Ask);
+    let s = settings(STOP, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     assert_eq!(
@@ -140,8 +188,8 @@ fn stop_ends_at_idle_start_and_starts_nothing() {
 }
 
 #[test]
-fn pause_and_resume() {
-    let s = settings(IdleAction::Pause, IdleAction::Ask, IdleAction::Ask);
+fn continue_and_resume() {
+    let s = settings(CONTINUE, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     assert_eq!(
@@ -182,8 +230,8 @@ fn pause_and_resume() {
 }
 
 #[test]
-fn pause_does_not_start_over_another_running_entry() {
-    let s = settings(IdleAction::Pause, IdleAction::Ask, IdleAction::Ask);
+fn continue_does_not_start_over_another_running_entry() {
+    let s = settings(CONTINUE, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     m.poll(t("10:20"), mins(8), &ctx(Some(&e), &s));
@@ -217,7 +265,7 @@ fn asked(s: IdleSettings) -> Machine {
 
 #[test]
 fn ask_resume_starts_a_copy_now() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let mut m = asked(s);
     assert_eq!(
         m.answer(Answer::Resume, t("11:00"), &ctx(None, &s)),
@@ -228,7 +276,7 @@ fn ask_resume_starts_a_copy_now() {
 
 #[test]
 fn ask_keep_idle_time_continues_without_a_gap() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let mut m = asked(s);
     assert_eq!(
         m.answer(Answer::KeepIdleTime, t("11:00"), &ctx(None, &s)),
@@ -254,7 +302,7 @@ fn ask_keep_idle_time_continues_without_a_gap() {
 
 #[test]
 fn ask_assign_with_and_without_resuming() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let names = StartRequest {
         project: Some("Meetings".into()),
         description: "Client call".into(),
@@ -287,7 +335,7 @@ fn ask_assign_with_and_without_resuming() {
 
 #[test]
 fn ask_stay_stopped_and_answers_without_a_prompt_are_ignored() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let mut m = asked(s);
     assert_eq!(
         m.answer(Answer::StayStopped, t("11:00"), &ctx(None, &s)),
@@ -298,7 +346,7 @@ fn ask_stay_stopped_and_answers_without_a_prompt_are_ignored() {
 
 #[test]
 fn ask_never_answered_keeps_the_entry_ended_overnight() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     let evening: Timestamp = "2026-11-02T18:12:00Z".parse().unwrap();
@@ -325,25 +373,56 @@ fn ask_never_answered_keeps_the_entry_ended_overnight() {
     );
 }
 
+/// Every combination at the event and on return, for each trigger.
 #[test]
-fn notify_once_and_never_touches_the_entry() {
-    let s = settings(IdleAction::Notify, IdleAction::Ask, IdleAction::Ask);
+fn each_combination_on_a_running_entry() {
     let e = entry();
-    let c = ctx(Some(&e), &s);
-    let mut m = Machine::default();
-    let out = poll_until(&mut m, t("10:00"), t("11:00"), t("10:12"), &c);
-    assert_eq!(out.len(), 1, "once per idle period: {out:?}");
-    assert_eq!(out[0].1, [Output::Notify(NotifyIdle { since: t("10:12") })]);
-    assert_eq!(m.paused(), None, "not paused");
-    // Back, then idle again: a second period, a second notification.
-    assert_eq!(m.poll(t("11:01"), Duration::ZERO, &c), []);
-    let out = poll_until(&mut m, t("11:01"), t("11:20"), t("11:05"), &c);
-    assert_eq!(out.len(), 1);
+    for at_event in AtEvent::ALL {
+        for on_return in OnReturn::ALL {
+            let a = AwayAction::new(at_event, on_return);
+            for trigger in [Trigger::Inactivity, Trigger::Lock, Trigger::Sleep] {
+                let mut s = settings(IGNORE, IGNORE, IGNORE);
+                *s.action_mut(trigger) = a;
+                let mut m = Machine::default();
+                let (away, back) = match trigger {
+                    Trigger::Inactivity => (
+                        m.poll(t("10:20"), mins(8), &ctx(Some(&e), &s)),
+                        m.poll(t("10:59"), Duration::ZERO, &ctx(None, &s)),
+                    ),
+                    Trigger::Lock => (
+                        m.session(SessionEvent::Lock, t("10:12"), &ctx(Some(&e), &s)),
+                        m.session(SessionEvent::Unlock, t("10:59"), &ctx(None, &s)),
+                    ),
+                    Trigger::Sleep => (
+                        m.session(SessionEvent::Sleep, t("10:12"), &ctx(Some(&e), &s)),
+                        m.session(SessionEvent::Wake, t("10:59"), &ctx(None, &s)),
+                    ),
+                };
+                let case = format!("{trigger:?} {at_event:?} + {on_return:?}");
+                if at_event == AtEvent::Nothing {
+                    assert_eq!(away, [], "{case}: keeps running");
+                    assert_eq!(back, [], "{case}");
+                    continue;
+                }
+                assert_eq!(away, [Output::StopAt(t("10:12"))], "{case}");
+                match on_return {
+                    OnReturn::Nothing => assert_eq!(back, [], "{case}: stays stopped"),
+                    OnReturn::Continue => {
+                        assert_eq!(back, [copy_at(Some(t("10:59")))], "{case}");
+                    }
+                    OnReturn::Ask => assert!(
+                        matches!(&back[..], [Output::ShowPrompt(p)] if p.since == t("10:12") && p.until == t("10:59")),
+                        "{case}: {back:?}"
+                    ),
+                }
+            }
+        }
+    }
 }
 
 #[test]
-fn all_none_keeps_running() {
-    let s = settings(IdleAction::None, IdleAction::None, IdleAction::None);
+fn all_ignored_keeps_running() {
+    let s = settings(IGNORE, IGNORE, IGNORE);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -357,7 +436,7 @@ fn all_none_keeps_running() {
 
 #[test]
 fn no_action_without_a_running_entry() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let c = ctx(None, &s);
     let mut m = Machine::default();
     assert_eq!(m.poll(t("11:00"), mins(60), &c), []);
@@ -372,7 +451,7 @@ fn no_action_without_a_running_entry() {
 
 #[test]
 fn lid_closed_is_idle_from_sleep_to_wake() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     assert_eq!(
@@ -388,14 +467,16 @@ fn lid_closed_is_idle_from_sleep_to_wake() {
 
 #[test]
 fn away_covers_inactivity_and_lock_but_not_sleep() {
-    let s = settings(IdleAction::Notify, IdleAction::Ask, IdleAction::Ask);
+    let s = settings(ASK, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     assert_eq!(m.away(), None);
     m.poll(t("10:20"), mins(8), &ctx(Some(&e), &s));
-    assert_eq!(m.away(), Some(t("10:12")), "notify still counts as away");
-    m.poll(t("10:21"), Duration::ZERO, &ctx(Some(&e), &s));
+    assert_eq!(m.away(), Some(t("10:12")));
+    m.poll(t("10:21"), Duration::ZERO, &ctx(None, &s));
+    m.answer(Answer::StayStopped, t("10:21"), &ctx(None, &s));
     assert_eq!(m.away(), None, "back");
+    let mut m = Machine::default();
     m.session(SessionEvent::Lock, t("11:00"), &ctx(Some(&e), &s));
     assert_eq!(m.away(), Some(t("11:00")));
     let mut m = Machine::default();
@@ -404,8 +485,52 @@ fn away_covers_inactivity_and_lock_but_not_sleep() {
 }
 
 #[test]
-fn different_actions_per_trigger() {
-    let s = settings(IdleAction::Pause, IdleAction::Stop, IdleAction::Notify);
+fn ignored_inactivity_and_lock_still_count_as_away() {
+    let s = settings(IGNORE, IGNORE, IGNORE);
+    let e = entry();
+    let c = ctx(Some(&e), &s);
+    let mut m = Machine::default();
+    assert_eq!(m.poll(t("10:15"), mins(3), &c), []);
+    assert_eq!(m.away(), None, "below the threshold");
+    assert_eq!(
+        m.poll(t("10:20"), mins(8), &c),
+        [],
+        "the entry keeps running"
+    );
+    assert_eq!(m.away(), Some(t("10:12")));
+    assert_eq!(
+        m.poll_interval(&c, t("10:20")),
+        Some(POLL_AWAY),
+        "notice the return soon"
+    );
+    assert_eq!(
+        m.poll_interval(&c, t("10:30")),
+        Some(POLL_ACTIVE),
+        "no 5 s wakeups for long"
+    );
+    assert_eq!(
+        m.poll_interval(&ctx(None, &s), t("10:20")),
+        Some(POLL_AWAY),
+        "still read after the entry stopped elsewhere"
+    );
+    let mut stopped = m.clone();
+    stopped.poll(t("10:21"), mins(9), &ctx(None, &s));
+    assert_eq!(stopped.away(), None, "nothing runs: not away");
+    // Locked while away: still away since the last input.
+    assert_eq!(m.session(SessionEvent::Lock, t("10:30"), &c), []);
+    assert_eq!(m.away(), Some(t("10:12")));
+    assert_eq!(m.session(SessionEvent::Unlock, t("10:40"), &c), []);
+    assert_eq!(m.away(), None, "back");
+    assert_eq!(m.session(SessionEvent::Lock, t("11:00"), &c), []);
+    assert_eq!(m.away(), Some(t("11:00")));
+    m.session(SessionEvent::Unlock, t("11:10"), &c);
+    m.poll(t("11:11"), Duration::ZERO, &c);
+    assert_eq!(m.away(), None);
+}
+
+#[test]
+fn different_settings_per_trigger() {
+    let s = settings(CONTINUE, STOP, IGNORE);
     let e = entry();
     let mut m = Machine::default();
     assert_eq!(
@@ -421,13 +546,14 @@ fn different_actions_per_trigger() {
     let mut m = Machine::default();
     assert_eq!(
         m.session(SessionEvent::Lock, t("14:00"), &ctx(Some(&e), &s)),
-        [Output::Notify(NotifyIdle { since: t("14:00") })]
+        [],
+        "lock ignored"
     );
 }
 
 #[test]
 fn missed_sleep_notification_starts_idle_at_the_last_tick() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -437,8 +563,8 @@ fn missed_sleep_notification_starts_idle_at_the_last_tick() {
     assert_eq!(out[0], Output::StopAt(t("12:30")));
     assert!(matches!(&out[1..], [Output::ShowPrompt(p)] if p.since == t("12:30")));
 
-    // Sleep action none: the gap is tracked time.
-    let s = settings(IdleAction::Ask, IdleAction::None, IdleAction::Ask);
+    // Sleep ignored: the gap is tracked time.
+    let s = settings(ASK, IGNORE, ASK);
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
     m.poll(t("12:30"), Duration::ZERO, &c);
@@ -447,7 +573,7 @@ fn missed_sleep_notification_starts_idle_at_the_last_tick() {
 
 #[test]
 fn a_gap_since_the_previous_run_counts_too() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let e = entry();
     let mut m = Machine::new(Some(t("18:00")));
     let out = m.poll(t("23:00"), mins(300), &ctx(Some(&e), &s));
@@ -462,8 +588,8 @@ fn a_gap_since_the_previous_run_counts_too() {
 }
 
 #[test]
-fn lock_not_counted_when_none() {
-    let s = settings(IdleAction::Ask, IdleAction::Ask, IdleAction::None);
+fn lock_not_counted_when_ignored() {
+    let s = settings(ASK, ASK, IGNORE);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -483,8 +609,8 @@ fn lock_not_counted_when_none() {
 }
 
 #[test]
-fn sleep_not_counted_when_none() {
-    let s = settings(IdleAction::Ask, IdleAction::None, IdleAction::Ask);
+fn sleep_not_counted_when_ignored() {
+    let s = settings(ASK, IGNORE, ASK);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -495,7 +621,7 @@ fn sleep_not_counted_when_none() {
 
 #[test]
 fn inactive_after_unlock_counts_from_unlock() {
-    let s = settings(IdleAction::Ask, IdleAction::Ask, IdleAction::None);
+    let s = settings(ASK, ASK, IGNORE);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -510,7 +636,7 @@ fn inactive_after_unlock_counts_from_unlock() {
 
 #[test]
 fn an_ended_entry_is_not_ended_twice_before_core_catches_up() {
-    let s = settings(IdleAction::Stop, IdleAction::Ask, IdleAction::Ask);
+    let s = settings(STOP, ASK, ASK);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -528,7 +654,7 @@ fn an_ended_entry_is_not_ended_twice_before_core_catches_up() {
 
 #[test]
 fn locked_while_away_stops_polling_until_unlock() {
-    let s = settings(IdleAction::Pause, IdleAction::Ask, IdleAction::None);
+    let s = settings(CONTINUE, ASK, IGNORE);
     let e = entry();
     let mut m = Machine::default();
     m.poll(t("10:20"), mins(8), &ctx(Some(&e), &s));
@@ -551,7 +677,7 @@ fn locked_while_away_stops_polling_until_unlock() {
 
 #[test]
 fn idle_never_starts_before_the_entry() {
-    let s = settings(IdleAction::Stop, IdleAction::Ask, IdleAction::Ask);
+    let s = settings(STOP, ASK, ASK);
     let mut e = entry();
     e.start = t("10:15");
     let mut m = Machine::default();
@@ -564,8 +690,8 @@ fn idle_never_starts_before_the_entry() {
 }
 
 #[test]
-fn a_long_lock_with_action_none_is_not_a_missed_sleep() {
-    let s = settings(IdleAction::Ask, IdleAction::Ask, IdleAction::None);
+fn a_long_ignored_lock_is_not_a_missed_sleep() {
+    let s = settings(ASK, ASK, IGNORE);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -588,8 +714,8 @@ fn a_long_lock_with_action_none_is_not_a_missed_sleep() {
 }
 
 #[test]
-fn sleep_while_locked_with_lock_none_applies_the_sleep_action() {
-    let s = settings(IdleAction::Ask, IdleAction::Stop, IdleAction::None);
+fn sleep_while_locked_with_lock_ignored_applies_the_sleep_setting() {
+    let s = settings(ASK, STOP, IGNORE);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -602,7 +728,7 @@ fn sleep_while_locked_with_lock_none_applies_the_sleep_action() {
 
 #[test]
 fn wake_without_a_sleep_event_finds_the_gap() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let e = entry();
     let c = ctx(Some(&e), &s);
     let mut m = Machine::default();
@@ -618,7 +744,7 @@ fn wake_without_a_sleep_event_finds_the_gap() {
 
 #[test]
 fn an_entry_started_elsewhere_drops_the_pending_decision() {
-    let s = IdleSettings::default();
+    let s = settings(ASK, ASK, ASK);
     let mut m = asked(s);
     let other = TimeEntry::started(t("11:00"));
     assert!(
@@ -655,8 +781,8 @@ fn an_entry_started_elsewhere_drops_the_pending_decision() {
 }
 
 #[test]
-fn pause_with_breaks_records_the_idle_time_as_a_break() {
-    let s = settings(IdleAction::Pause, IdleAction::Ask, IdleAction::Ask);
+fn continue_with_breaks_records_the_idle_time_as_a_break() {
+    let s = settings(CONTINUE, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     assert_eq!(
@@ -680,7 +806,7 @@ fn pause_with_breaks_records_the_idle_time_as_a_break() {
 
 #[test]
 fn ask_with_breaks_maps_every_answer() {
-    let s = settings(IdleAction::Ask, IdleAction::Ask, IdleAction::Ask);
+    let s = settings(ASK, ASK, ASK);
     let e = entry();
     let b = idle_break("10:12");
     let away = |m: &mut Machine| {
@@ -739,8 +865,8 @@ fn ask_with_breaks_maps_every_answer() {
 }
 
 #[test]
-fn stop_action_ignores_breaks() {
-    let s = settings(IdleAction::Stop, IdleAction::Ask, IdleAction::Ask);
+fn stop_without_a_return_ignores_breaks() {
+    let s = settings(STOP, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     assert_eq!(
@@ -751,7 +877,7 @@ fn stop_action_ignores_breaks() {
 
 #[test]
 fn answer_after_the_break_ended_elsewhere_resumes_normally() {
-    let s = settings(IdleAction::Ask, IdleAction::Ask, IdleAction::Ask);
+    let s = settings(ASK, ASK, ASK);
     let e = entry();
     let b = idle_break("10:12");
     let mut m = Machine::default();
@@ -766,7 +892,7 @@ fn answer_after_the_break_ended_elsewhere_resumes_normally() {
 
 #[test]
 fn break_ended_elsewhere_while_away_is_left_alone() {
-    let s = settings(IdleAction::Pause, IdleAction::Ask, IdleAction::Ask);
+    let s = settings(CONTINUE, ASK, ASK);
     let e = entry();
     let mut m = Machine::default();
     m.poll(t("10:20"), mins(8), &break_ctx(Some(&e), &s));

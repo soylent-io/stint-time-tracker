@@ -138,6 +138,39 @@ where
         .menu_height(height)
 }
 
+/// The look of a drop-down that cannot be used (see [`disabled`]).
+pub fn dimmed_drop_down(
+    theme: &iced::Theme,
+    _: iced::widget::pick_list::Status,
+) -> iced::widget::pick_list::Style {
+    use iced::widget::pick_list;
+    let style = pick_list::default(theme, pick_list::Status::Active);
+    let dim = |c: iced::Color| c.scale_alpha(0.5);
+    pick_list::Style {
+        text_color: dim(style.text_color),
+        handle_color: dim(style.handle_color),
+        border: iced::Border {
+            color: dim(style.border.color),
+            ..style.border
+        },
+        ..style
+    }
+}
+
+/// `content` laid out and drawn as usual, but it cannot be used: a layer
+/// over it takes the pointer (iced 0.14 widgets have no disabled state).
+pub fn disabled<'a, M: Clone + 'a>(
+    content: impl Into<iced::Element<'a, M>>,
+) -> iced::Element<'a, M> {
+    use iced::widget::{mouse_area, space, stack};
+    stack![
+        content.into(),
+        mouse_area(space().width(iced::Length::Fill).height(iced::Length::Fill))
+            .interaction(iced::mouse::Interaction::NotAllowed),
+    ]
+    .into()
+}
+
 /// Padding of every dialog button.
 pub const DIALOG_BUTTON_PADDING: iced::Padding = iced::Padding {
     top: 5.0,

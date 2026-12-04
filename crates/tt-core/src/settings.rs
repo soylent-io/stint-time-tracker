@@ -159,6 +159,7 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::idle::{AtEvent, AwayAction, OnReturn};
 
     fn store() -> (tempfile::TempDir, SettingsStore) {
         let dir = tempfile::tempdir().unwrap();
@@ -230,10 +231,10 @@ mod tests {
             use_breaks: true,
             idle: crate::idle::IdleSettings {
                 threshold_minutes: 12,
-                inactivity: crate::idle::IdleAction::Pause,
-                sleep: crate::idle::IdleAction::Stop,
-                lock: crate::idle::IdleAction::None,
                 record_as_break: true,
+                inactivity: AwayAction::new(AtEvent::Stop, OnReturn::Continue),
+                sleep: AwayAction::new(AtEvent::Stop, OnReturn::Nothing),
+                lock: AwayAction::new(AtEvent::Nothing, OnReturn::Continue),
             },
             pomodoro: crate::pomodoro::PomodoroSettings {
                 enabled: true,
@@ -246,6 +247,29 @@ mod tests {
         };
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
+    }
+
+    #[test]
+    fn earlier_idle_actions_load_converted_and_save_in_the_new_form() {
+        let (_dir, store) = store();
+        write_raw(
+            &store,
+            "[idle]\nthreshold_minutes = 10\ninactivity = \"pause\"\nsleep = \"notify\"\nlock = \"stop\"\nrecord_as_break = true\n",
+        );
+        let loaded = store.load();
+        let idle = loaded.idle;
+        assert_eq!(idle.threshold_minutes, 10);
+        assert!(idle.record_as_break);
+        assert_eq!(
+            idle.inactivity,
+            AwayAction::new(AtEvent::Stop, OnReturn::Continue)
+        );
+        assert_eq!(idle.sleep, AwayAction::new(AtEvent::Nothing, OnReturn::Ask));
+        assert_eq!(idle.lock, AwayAction::new(AtEvent::Stop, OnReturn::Nothing));
+        store.save(&loaded).unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert!(!text.contains("\"pause\""), "{text}");
+        assert_eq!(store.load(), loaded);
     }
 
     #[test]
@@ -263,7 +287,7 @@ mod tests {
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert_eq!(
             text,
-            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\n\n[idle]\nthreshold_minutes = 5\ninactivity = \"ask\"\nsleep = \"ask\"\nlock = \"ask\"\nrecord_as_break = false\n\n[pomodoro]\nenabled = false\nwork_minutes = 25\nshort_break_minutes = 5\nlong_break_minutes = 15\nlong_break_every = 4\nbreak_behavior = \"keep_tracking\"\n"
+            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\n\n[idle]\nthreshold_minutes = 5\nrecord_as_break = false\n\n[idle.inactivity]\nat_event = \"nothing\"\non_return = \"ask\"\n\n[idle.sleep]\nat_event = \"stop\"\non_return = \"ask\"\n\n[idle.lock]\nat_event = \"stop\"\non_return = \"ask\"\n\n[pomodoro]\nenabled = false\nwork_minutes = 25\nshort_break_minutes = 5\nlong_break_minutes = 15\nlong_break_every = 4\nbreak_behavior = \"keep_tracking\"\n"
         );
     }
 

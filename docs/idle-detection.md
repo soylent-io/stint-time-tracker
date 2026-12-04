@@ -4,21 +4,34 @@ While an entry runs, Stint notices when you are away: no keyboard or pointer inp
 
 ## Settings
 
-Settings → **Away from the computer**: one action per event, in the order they usually happen: **Idle** (no input; its time, 1–120 minutes, on the same line), **Screen lock** and **Sleep** (both react at once). The actions, in the drop-down's order:
+Settings → **Away from the computer**: one group per event, in the order they usually happen: **Idle** (no input; its time, 1–120 minutes, on the same line), **Screen lock** and **Sleep** (both react at once). Each has two drop-downs:
 
-| Action | When you leave | When you come back |
-|---|---|---|
-| **Ask** (default) | The entry ends at idle start | A prompt: *Resume* (a copy starts now), *Keep idle time* (tracking continues from idle start, no gap), *Assign to…* (the idle time becomes an entry for another client/project/activity, optionally followed by a copy of the original), *Stay stopped*. Closing the prompt = stay stopped |
-| **Pause** | The entry ends at idle start | A copy (same client, project, activity, description) starts at your return |
-| **Stop** | The entry ends at idle start | Nothing starts |
-| **Notify** | One notification "Idle since 10:12"; the entry keeps running | — |
-| **Nothing** | Ignored. For sleep and screen lock, that time counts as tracked time and inactivity is measured again from wake or unlock | — |
+| At the event | Effect |
+|---|---|
+| **Nothing** | Ignored: the entry keeps running. For sleep and screen lock, that time counts as tracked time and inactivity is measured again from wake or unlock |
+| **Stop** | The entry ends at idle start |
+
+| On return (after Stop) | Effect |
+|---|---|
+| **Nothing** | Nothing starts |
+| **Ask to continue** | A prompt: *Resume* (a copy starts now), *Keep idle time* (tracking continues from idle start, no gap), *Assign to…* (the idle time becomes an entry for another client/project/activity, optionally followed by a copy of the original), *Stay stopped*. Closing the prompt = stay stopped |
+| **Continue** | A copy (same client, project, activity, description) starts at your return |
+
+*On return* is disabled while the event is set to *Nothing*; it keeps its value for when you choose *Stop*.
+
+Defaults: **Idle** → *Nothing* (On return preset to *Ask to continue*); **Screen lock** and **Sleep** → *Stop*, *Ask to continue*.
+
+Settings files from earlier versions (one action per event) are converted when read: *Ask* → Stop + Ask to continue, *Pause* → Stop + Continue, *Stop* → Stop + Nothing, *Notify* and *Nothing* → Nothing. The Notify action no longer exists.
+
+The prompt is sized to its content; *Assign to…* makes it taller for the selectors.
+
+Ignored inactivity or screen lock still counts as being away for Pomodoro: the work countdown waits until you are back.
 
 The idle start is the time of your last input, not the moment the threshold was reached. Sleep and screen lock start idle at once. Without a backdated start at the provider, *Keep idle time* adds the idle period as its own entry and continues from now.
 
-While an entry is paused by idle detection, the tray shows the paused icon and `‖ <time>`.
+While an entry stopped by idle detection waits for your return (On return *Ask to continue* or *Continue*), the tray shows the paused icon and `‖ <time>`.
 
-If the computer slept without telling Stint (or Stint was not running), the next reading notices a gap longer than the threshold since the last reading (kept in `idle-tick` in the data directory, written every 2 minutes while tracking and at quit) and treats it as idle from then, unless the sleep action is *Nothing*. A wake without a sleep notification is checked the same way. Quitting Stint while an entry runs and starting it again later than the threshold therefore counts as being away. Starting another entry while the prompt is open closes the prompt.
+If the computer slept without telling Stint (or Stint was not running), the next reading notices a gap longer than the threshold since the last reading (kept in `idle-tick` in the data directory, written every 2 minutes while tracking and at quit) and treats it as idle from then, unless Sleep is set to *Nothing*. A wake without a sleep notification is checked the same way. Quitting Stint while an entry runs and starting it again later than the threshold therefore counts as being away. Starting another entry while the prompt is open closes the prompt.
 
 Idle time is read every 30 s while an entry runs (every 5 s while you are away, to notice your return); there is no timer while nothing runs.
 

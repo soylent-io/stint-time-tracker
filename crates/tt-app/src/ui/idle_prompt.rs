@@ -1,14 +1,17 @@
-//! "You were away" prompt after idle detection ended an entry (action `ask`).
+//! "You were away" prompt after idle detection ended an entry (On return:
+//! Ask to continue).
 
-use iced::widget::{checkbox, column, container, text_input};
-use iced::{Element, Length};
+use iced::widget::{checkbox, column, container, text, text_input};
+use iced::{Element, Length, Size};
 use tt_core::idle::{Answer, Period};
 use tt_core::model::TimeEntry;
 use tt_core::worker::AppState;
 
 use super::TimeFormat;
 use super::names::{self, Names};
-use super::style::{STYLE, dialog_button, dialog_buttons, small, title};
+use super::style::{
+    LINE_GAP, STYLE, dialog_button, dialog_button_height, dialog_buttons, line_height, small, title,
+};
 use crate::app::Message;
 use crate::{status, tray};
 
@@ -32,6 +35,38 @@ pub enum Msg {
     StayStopped,
 }
 
+/// Window width: the four answer buttons in one row, plus margins.
+const WIDTH: f32 = 450.0;
+
+/// Window size that fits [`window`]'s content: the title, the stopped
+/// line and the buttons; with `assigning` also the selectors, the
+/// description, "Then resume" and Assign. Spacing between rows, plus
+/// margins.
+pub fn size(assigning: bool) -> Size {
+    // A text input or combo box: its line plus its padding.
+    let pad = text_input::DEFAULT_PADDING;
+    let field = line_height(STYLE.text_size) + pad.top + pad.bottom;
+    let mut rows = vec![
+        line_height(STYLE.title_size),
+        line_height(STYLE.small_text_size),
+        dialog_button_height(),
+    ];
+    if assigning {
+        rows.extend([
+            // Selectors: a small label over each combo box.
+            line_height(STYLE.small_text_size) + LINE_GAP + field,
+            field,
+            // "Then resume": its text is taller than the box.
+            line_height(STYLE.text_size),
+            dialog_button_height(),
+        ]);
+    }
+    let first = rows[0];
+    // Each row after the first adds the spacing above it.
+    let height = first + rows[1..].iter().map(|r| STYLE.spacing + r).sum::<f32>();
+    Size::new(WIDTH, (height + 2.0 * STYLE.padding).ceil())
+}
+
 pub struct Prompt {
     pub period: Period,
     assigning: bool,
@@ -41,6 +76,11 @@ pub struct Prompt {
 }
 
 impl Prompt {
+    /// "Assign to…" was chosen: the selectors are shown.
+    pub fn assigning(&self) -> bool {
+        self.assigning
+    }
+
     pub fn new(period: Period, core: &AppState) -> Self {
         Self {
             period,
@@ -98,14 +138,16 @@ pub fn window<'a>(
 ) -> Element<'a, Message> {
     let wrap = Message::IdlePrompt;
     let entry = &prompt.period.entry;
+    // The time first: a long name is cut at the window edge, not the time.
     let stopped = format!(
-        "{} was stopped at {}.",
-        stopped_name(entry),
-        time.clock(prompt.period.since)
+        "Stopped at {}: {}",
+        time.clock(prompt.period.since),
+        stopped_name(entry)
     );
     let mut col = column![
-        title(away_text(&prompt.period, time)),
-        small(stopped),
+        title(away_text(&prompt.period, time)).wrapping(text::Wrapping::None),
+        // One line, so the window's height fits it.
+        small(stopped).wrapping(text::Wrapping::None),
         dialog_buttons([
             dialog_button(RESUME, Some(wrap(Msg::Resume))),
             dialog_button(KEEP, Some(wrap(Msg::KeepIdleTime))),
@@ -115,22 +157,27 @@ pub fn window<'a>(
     ]
     .spacing(STYLE.spacing);
     if prompt.assigning {
-        col = col.push(
-            column![
+        col = col
+            .push(
                 prompt
                     .names
                     .view(core.capabilities.activities, move |m| wrap(Msg::Names(m))),
+            )
+            .push(
                 text_input("Description", &prompt.description)
                     .size(STYLE.text_size)
                     .on_input(move |d| wrap(Msg::Description(d))),
+            )
+            .push(
                 checkbox(prompt.then_resume)
                     .label(THEN_RESUME)
                     .on_toggle(move |on| wrap(Msg::ThenResume(on)))
                     .text_size(STYLE.text_size),
-                dialog_buttons([dialog_button(CONFIRM, Some(wrap(Msg::ConfirmAssign)))]),
-            ]
-            .spacing(STYLE.spacing),
-        );
+            )
+            .push(dialog_buttons([dialog_button(
+                CONFIRM,
+                Some(wrap(Msg::ConfirmAssign)),
+            )]));
     }
     container(col)
         .padding(STYLE.padding)

@@ -2324,6 +2324,5 @@ fn settings_edges_and_away_rows() {
         (after.center_y() - idle.center_y()).abs() < 1.0 && after.x > idle.x,
         "idle time on the Idle line: {after:?}"
     );
-    assert!(ui.find(ui::settings::IDLE_HELP).is_ok());
     assert!(ui.find("Idle after").is_err() && ui.find("No input").is_err());
 }

@@ -13,65 +13,154 @@ use serde::{Deserialize, Serialize};
 use crate::model::{EntryId, TimeEntry};
 use crate::timer::StartRequest;
 
-/// What happens to the running entry when the user goes idle.
+/// What happens to the running entry at the event (idle, lock, sleep).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum IdleAction {
-    /// End the entry at idle start; on return ask what to do with the time.
+pub enum AtEvent {
+    /// The entry keeps running.
     #[default]
-    Ask,
-    /// One notification; the entry keeps running.
-    Notify,
-    /// End the entry at idle start; on return start a copy.
-    Pause,
-    /// End the entry at idle start.
+    Nothing,
+    /// End the entry at the event (idle: at the last input).
     Stop,
-    None,
 }
 
-impl IdleAction {
-    /// In the order the Settings help text explains them.
-    pub const ALL: [Self; 5] = [Self::Ask, Self::Pause, Self::Stop, Self::Notify, Self::None];
+impl AtEvent {
+    pub const ALL: [Self; 2] = [Self::Nothing, Self::Stop];
 }
 
-impl std::fmt::Display for IdleAction {
+impl std::fmt::Display for AtEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Ask => "Ask",
-            Self::Notify => "Notify",
-            Self::Pause => "Pause",
+            Self::Nothing => "Nothing",
             Self::Stop => "Stop",
-            Self::None => "Nothing",
         })
     }
 }
 
-/// `[idle]` in the settings file. Unreadable values take their default.
+/// What happens when the user returns after [`AtEvent::Stop`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnReturn {
+    /// Stay stopped.
+    Nothing,
+    /// Ask what to do with the time away.
+    #[default]
+    Ask,
+    /// Start a copy of the entry.
+    Continue,
+}
+
+impl OnReturn {
+    pub const ALL: [Self; 3] = [Self::Nothing, Self::Ask, Self::Continue];
+}
+
+impl std::fmt::Display for OnReturn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Nothing => "Nothing",
+            Self::Ask => "Ask to continue",
+            Self::Continue => "Continue",
+        })
+    }
+}
+
+/// A trigger's two settings. `on_return` is kept while `at_event` is
+/// Nothing, but applies only with Stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub struct AwayAction {
+    pub at_event: AtEvent,
+    pub on_return: OnReturn,
+}
+
+impl AwayAction {
+    pub const fn new(at_event: AtEvent, on_return: OnReturn) -> Self {
+        Self {
+            at_event,
+            on_return,
+        }
+    }
+
+    /// Stop, then ask on return.
+    pub const ASK: Self = Self::new(AtEvent::Stop, OnReturn::Ask);
+    /// Stop, then continue on return.
+    pub const CONTINUE: Self = Self::new(AtEvent::Stop, OnReturn::Continue);
+    /// Stop, and stay stopped.
+    pub const STOP: Self = Self::new(AtEvent::Stop, OnReturn::Nothing);
+    /// The event is ignored; On return keeps its preset.
+    pub const IGNORE: Self = Self::new(AtEvent::Nothing, OnReturn::Ask);
+
+    /// The event ends the running entry.
+    pub fn stops(self) -> bool {
+        self.at_event == AtEvent::Stop
+    }
+
+    /// An action saved by earlier versions (one value per trigger).
+    fn from_old(value: &str) -> Option<Self> {
+        Some(match value {
+            "ask" => Self::ASK,
+            "pause" => Self::CONTINUE,
+            "stop" => Self::STOP,
+            "notify" | "none" => Self::IGNORE,
+            _ => return None,
+        })
+    }
+
+    /// Reads the new table or an old action; anything unreadable takes
+    /// `default`, key by key.
+    fn read(value: toml::Value, default: Self) -> Self {
+        fn key<T: serde::de::DeserializeOwned>(t: &mut toml::Table, k: &str) -> Option<T> {
+            t.remove(k)?.try_into().ok()
+        }
+        match value {
+            toml::Value::String(old) => Self::from_old(&old).unwrap_or(default),
+            toml::Value::Table(mut t) => Self {
+                at_event: key(&mut t, "at_event").unwrap_or(default.at_event),
+                on_return: key(&mut t, "on_return").unwrap_or(default.on_return),
+            },
+            _ => default,
+        }
+    }
+}
+
+macro_rules! read_action {
+    ($name:ident, $default:expr) => {
+        fn $name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AwayAction, D::Error> {
+            Ok(AwayAction::read(toml::Value::deserialize(d)?, $default))
+        }
+    };
+}
+// serde passes no argument to `deserialize_with`: one reader per default.
+read_action!(read_inactivity, AwayAction::IGNORE);
+read_action!(read_sleep, AwayAction::ASK);
+read_action!(read_lock, AwayAction::ASK);
+
+/// `[idle]` in the settings file. Unreadable values take their default;
+/// one-word actions of earlier versions are converted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IdleSettings {
     /// Minutes without input before the user counts as idle (1–120).
     #[serde(deserialize_with = "crate::settings::lenient")]
     pub threshold_minutes: u32,
-    #[serde(deserialize_with = "crate::settings::lenient")]
-    pub inactivity: IdleAction,
-    #[serde(deserialize_with = "crate::settings::lenient")]
-    pub sleep: IdleAction,
-    #[serde(deserialize_with = "crate::settings::lenient")]
-    pub lock: IdleAction,
-    /// With `ask` or `pause`, idle time becomes a break instead of a gap
-    /// (only while breaks are in use and supported).
+    /// With Stop and a return of Ask or Continue, idle time becomes a
+    /// break instead of a gap (only while breaks are in use and supported).
     pub record_as_break: bool,
+    #[serde(deserialize_with = "read_inactivity")]
+    pub inactivity: AwayAction,
+    #[serde(deserialize_with = "read_sleep")]
+    pub sleep: AwayAction,
+    #[serde(deserialize_with = "read_lock")]
+    pub lock: AwayAction,
 }
 
 impl Default for IdleSettings {
     fn default() -> Self {
         Self {
             threshold_minutes: DEFAULT_THRESHOLD_MINUTES,
-            inactivity: IdleAction::Ask,
-            sleep: IdleAction::Ask,
-            lock: IdleAction::Ask,
             record_as_break: false,
+            inactivity: AwayAction::IGNORE,
+            sleep: AwayAction::ASK,
+            lock: AwayAction::ASK,
         }
     }
 }
@@ -87,23 +176,15 @@ impl IdleSettings {
         SignedDuration::from_mins(i64::from(minutes))
     }
 
-    pub fn action(&self, trigger: Trigger) -> IdleAction {
-        *self.action_slot(trigger)
-    }
-
-    pub fn set_action(&mut self, trigger: Trigger, action: IdleAction) {
-        *self.action_slot_mut(trigger) = action;
-    }
-
-    fn action_slot(&self, trigger: Trigger) -> &IdleAction {
+    pub fn action(&self, trigger: Trigger) -> AwayAction {
         match trigger {
-            Trigger::Inactivity => &self.inactivity,
-            Trigger::Sleep => &self.sleep,
-            Trigger::Lock => &self.lock,
+            Trigger::Inactivity => self.inactivity,
+            Trigger::Sleep => self.sleep,
+            Trigger::Lock => self.lock,
         }
     }
 
-    fn action_slot_mut(&mut self, trigger: Trigger) -> &mut IdleAction {
+    pub fn action_mut(&mut self, trigger: Trigger) -> &mut AwayAction {
         match trigger {
             Trigger::Inactivity => &mut self.inactivity,
             Trigger::Sleep => &mut self.sleep,
@@ -174,7 +255,6 @@ pub enum Output {
     Start(StartRequest),
     /// A finished entry (idle time assigned to another task).
     Create(TimeEntry),
-    Notify(NotifyIdle),
     ShowPrompt(Period),
     /// Switch from the running work entry to a break of this type at `at`.
     TakeBreak {
@@ -189,27 +269,23 @@ pub enum Output {
     DiscardBreak(EntryId),
 }
 
-/// "Idle since …, the timer is still running."
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotifyIdle {
-    pub since: Timestamp,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum State {
     /// Inactivity counts from the later of last input and `baseline`.
     Active {
         baseline: Option<Timestamp>,
     },
-    /// Asleep or locked with action `none`: inactivity is not measured.
+    /// Asleep or locked since `since` while that trigger is ignored:
+    /// inactivity is not measured.
     Suspended {
         trigger: Trigger,
+        since: Timestamp,
     },
     /// Away since `since`; `entry` was running then. `locked`: the screen
     /// locked meanwhile, so input cannot return before unlock.
     Idle {
         trigger: Trigger,
-        action: IdleAction,
+        resume: Resume,
         since: Timestamp,
         entry: TimeEntry,
         locked: bool,
@@ -222,6 +298,14 @@ enum State {
     },
 }
 
+/// How an entry stopped by idle comes back (On return other than Nothing,
+/// which ends idle at once).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resume {
+    Ask,
+    Continue,
+}
+
 /// What the machine needs to know about the world for one step.
 #[derive(Debug, Clone, Copy)]
 pub struct Context<'a> {
@@ -229,8 +313,8 @@ pub struct Context<'a> {
     pub settings: &'a IdleSettings,
     /// The provider accepts a start in the past.
     pub backdated_start: bool,
-    /// Record idle time as a break of this type (`ask` and `pause`); set
-    /// only while breaks are in use and supported.
+    /// Record idle time as a break of this type (On return Ask or
+    /// Continue); set only while breaks are in use and supported.
     pub idle_break: Option<&'a str>,
 }
 
@@ -243,6 +327,9 @@ pub struct Machine {
     /// Entry this machine ended; it may still look running until the core's
     /// next snapshot.
     ended: Option<EntryId>,
+    /// Inactive beyond the threshold since then while inactivity is
+    /// ignored: not acted on, but still away (Pomodoro freezes).
+    ignored_since: Option<Timestamp>,
 }
 
 impl Default for Machine {
@@ -259,15 +346,15 @@ impl Machine {
             state: State::Active { baseline: None },
             last_poll: last_tick,
             ended: None,
+            ignored_since: None,
         }
     }
 
-    /// Entry ended by `pause` or `ask`, and when, while the user is away
-    /// (not when a break covers the time).
+    /// Entry ended with On return Ask or Continue, and when, while the
+    /// user is away (not when a break covers the time).
     pub fn paused(&self) -> Option<(&TimeEntry, Timestamp)> {
         match &self.state {
             State::Idle {
-                action: IdleAction::Pause | IdleAction::Ask,
                 since,
                 entry,
                 on_break: false,
@@ -278,10 +365,15 @@ impl Machine {
     }
 
     /// Since when the user is away by inactivity or screen lock (not sleep:
-    /// the wall clock runs on there), while the machine counts them idle.
+    /// the wall clock runs on there), also while that trigger is ignored.
     pub fn away(&self) -> Option<Timestamp> {
         match &self.state {
             State::Idle { trigger, since, .. } if *trigger != Trigger::Sleep => Some(*since),
+            State::Suspended {
+                trigger: Trigger::Lock,
+                since,
+            } => Some(*since),
+            State::Active { .. } => self.ignored_since,
             _ => None,
         }
     }
@@ -308,6 +400,15 @@ impl Machine {
                 locked: false,
                 ..
             } => Some(POLL_ACTIVE),
+            // Away while inactivity is ignored: notice the return soon (and
+            // that away ends if the entry stops elsewhere).
+            State::Active { .. } if let Some(since) = self.ignored_since => {
+                Some(if now.duration_since(since) < AWAY_BACKOFF {
+                    POLL_AWAY
+                } else {
+                    POLL_ACTIVE
+                })
+            }
             State::Active { .. } if self.running(ctx).is_some() => Some(POLL_ACTIVE),
             _ => None,
         }
@@ -318,6 +419,7 @@ impl Machine {
         let last_input = now - SignedDuration::try_from(idle).unwrap_or(SignedDuration::MAX);
         let previous = self.last_poll.replace(now);
         let threshold = ctx.settings.threshold();
+        self.ignored_since = None;
         match self.state {
             State::Active { baseline } => {
                 let Some(running) = self.running(ctx) else {
@@ -330,17 +432,17 @@ impl Machine {
                     }
                     return out;
                 }
-                if ctx.settings.inactivity == IdleAction::None {
-                    return vec![];
-                }
                 let since = [Some(last_input), baseline, Some(running.start)]
                     .into_iter()
                     .flatten()
                     .max()
                     .expect("not empty");
-                if now.duration_since(since) >= threshold {
+                if now.duration_since(since) < threshold {
+                    vec![]
+                } else if ctx.settings.inactivity.stops() {
                     self.idle_started(Trigger::Inactivity, since, ctx)
                 } else {
+                    self.ignored_since = Some(since);
                     vec![]
                 }
             }
@@ -374,6 +476,8 @@ impl Machine {
         } else {
             self.last_poll.replace(at)
         };
+        // Already away by ignored inactivity: that is when it began.
+        let away_since = self.ignored_since.take().map_or(at, |s| s.min(at));
         match (&mut self.state, starts) {
             // Woke without a sleep notification: idle since the last reading.
             (State::Active { .. }, false) if trigger == Trigger::Sleep => {
@@ -389,14 +493,15 @@ impl Machine {
                     None => vec![],
                 }
             }
-            // Locked with action `none`, then asleep: the sleep action applies.
+            // Locked while lock is ignored, then asleep: the sleep setting applies.
             (
                 State::Suspended {
                     trigger: Trigger::Lock,
+                    ..
                 },
                 true,
             ) if trigger == Trigger::Sleep => {
-                if ctx.settings.sleep == IdleAction::None {
+                if !ctx.settings.sleep.stops() {
                     return vec![];
                 }
                 let out = self.idle_started(Trigger::Sleep, at, ctx);
@@ -409,14 +514,17 @@ impl Machine {
                 if self.running(ctx).is_none() {
                     return vec![];
                 }
-                if ctx.settings.action(trigger) == IdleAction::None {
-                    self.state = State::Suspended { trigger };
-                    vec![]
-                } else {
+                if ctx.settings.action(trigger).stops() {
                     self.idle_started(trigger, at, ctx)
+                } else {
+                    self.state = State::Suspended {
+                        trigger,
+                        since: away_since,
+                    };
+                    vec![]
                 }
             }
-            (State::Suspended { trigger: t }, false) if *t == trigger => {
+            (State::Suspended { trigger: t, .. }, false) if *t == trigger => {
                 // Asleep or locked time is not inactivity.
                 self.state = State::Active { baseline: Some(at) };
                 vec![]
@@ -437,11 +545,7 @@ impl Machine {
     pub fn entry_started_elsewhere(&mut self, ctx: &Context<'_>) -> bool {
         let pending = matches!(
             self.state,
-            State::AwaitingDecision { .. }
-                | State::Idle {
-                    action: IdleAction::Ask | IdleAction::Pause,
-                    ..
-                }
+            State::AwaitingDecision { .. } | State::Idle { .. }
         );
         if !pending || self.running(ctx).is_none() {
             return false;
@@ -468,41 +572,43 @@ impl Machine {
             return vec![];
         };
         let action = ctx.settings.action(trigger);
+        if !action.stops() {
+            return vec![];
+        }
         let since = since.max(entry.start);
-        // Stop ends the entry for good; Pause and Ask may hold a break.
-        let idle_break = ctx.idle_break.filter(|_| action != IdleAction::Stop);
-        let out = match action {
-            IdleAction::None => return vec![],
-            IdleAction::Notify => Output::Notify(NotifyIdle { since }),
-            IdleAction::Stop | IdleAction::Pause | IdleAction::Ask => {
-                self.ended = Some(entry.id);
-                match idle_break {
-                    Some(break_type) => Output::TakeBreak {
-                        break_type: break_type.to_owned(),
-                        at: since,
-                    },
-                    None => Output::StopAt(since),
-                }
-            }
+        // Stop without a return ends the entry for good; Ask and Continue
+        // may hold a break.
+        let resume = match action.on_return {
+            OnReturn::Nothing => None,
+            OnReturn::Ask => Some(Resume::Ask),
+            OnReturn::Continue => Some(Resume::Continue),
         };
-        self.state = if action == IdleAction::Stop {
-            State::Active { baseline: None }
-        } else {
-            State::Idle {
+        let idle_break = ctx.idle_break.filter(|_| resume.is_some());
+        self.ended = Some(entry.id);
+        let out = match idle_break {
+            Some(break_type) => Output::TakeBreak {
+                break_type: break_type.to_owned(),
+                at: since,
+            },
+            None => Output::StopAt(since),
+        };
+        self.state = match resume {
+            None => State::Active { baseline: None },
+            Some(resume) => State::Idle {
                 trigger,
-                action,
+                resume,
                 since,
                 entry: entry.clone(),
                 locked: trigger == Trigger::Lock,
                 on_break: idle_break.is_some(),
-            }
+            },
         };
         vec![out]
     }
 
     fn resumed(&mut self, at: Timestamp, ctx: &Context<'_>) -> Vec<Output> {
         let State::Idle {
-            action,
+            resume,
             since,
             entry,
             on_break,
@@ -513,8 +619,8 @@ impl Machine {
         };
         // The break still runs unless something else replaced it.
         let break_runs = ctx.running.is_some_and(TimeEntry::is_break);
-        match action {
-            IdleAction::Pause if on_break => {
+        match resume {
+            Resume::Continue if on_break => {
                 if break_runs {
                     vec![Output::EndBreak {
                         at: ctx.backdated_start.then_some(at),
@@ -525,12 +631,12 @@ impl Machine {
             }
             // Something else started meanwhile (another device, the tray):
             // leave it alone.
-            IdleAction::Pause if self.running(ctx).is_some() => vec![],
-            IdleAction::Pause => vec![Output::Start(StartRequest {
+            Resume::Continue if self.running(ctx).is_some() => vec![],
+            Resume::Continue => vec![Output::Start(StartRequest {
                 start: ctx.backdated_start.then_some(at),
                 ..StartRequest::again(&entry)
             })],
-            IdleAction::Ask => {
+            Resume::Ask => {
                 let period = Period {
                     since,
                     until: at.max(since),
@@ -542,7 +648,6 @@ impl Machine {
                 };
                 vec![Output::ShowPrompt(period)]
             }
-            _ => vec![],
         }
     }
 
@@ -609,7 +714,7 @@ fn missed_sleep(
     ctx: &Context<'_>,
 ) -> Option<Timestamp> {
     let previous = previous?;
-    (ctx.settings.sleep != IdleAction::None
+    (ctx.settings.sleep.stops()
         && now.duration_since(previous) > ctx.settings.threshold() + POLL_SLACK
         && previous > running.start)
         .then_some(previous)

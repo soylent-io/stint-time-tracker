@@ -2,24 +2,30 @@
 
 use iced::widget::{Row, button, checkbox, column, container, row, rule, scrollable};
 use iced::{Alignment, Element, Length};
-use tt_core::idle::{IdleAction, Trigger};
+use tt_core::idle::{AtEvent, AwayAction, OnReturn, Trigger};
 use tt_core::model::AccountId;
 use tt_core::settings::{Settings, ThemePreference};
 use tt_core::worker::{AccountView, AppState};
 
 use super::connect::{self, Flow};
 use super::local_catalog;
-use super::style::{STYLE, body, dialog_button, dialog_buttons, drop_down, labeled, small, title};
+use super::style::{
+    STYLE, body, dialog_button, dialog_buttons, dimmed_drop_down, disabled, drop_down, labeled,
+    small, title,
+};
 use crate::app::{Message, Owner, StatusSetting};
 
 pub const SHOW_TIME: &str = "Show time in menu bar";
 pub const SHOW_SECONDS: &str = "Show seconds";
 pub const SHOW_PROJECT: &str = "Show project name in menu bar";
 pub const USE_BREAKS: &str = "Use breaks";
-/// The Away section's help text, in the order of the action drop-down.
-pub const IDLE_HELP: &str = "Ask: stop at the event and ask on return. Pause: stop, then continue on the return. \
-     Stop: stop at the event. Notify: keep running, notify once";
-pub const IDLE_AS_BREAK: &str = "Record idle time as break (Ask and Pause)";
+pub const ON_RETURN: &str = "On return:";
+/// Widget id of the "Away from the computer" section.
+pub const AWAY_ID: &str = "settings-away";
+/// The Settings window's smallest width: the Away rows' widest line (Idle
+/// with "120 min") fits.
+pub const MIN_WIDTH: f32 = 440.0;
+pub const IDLE_AS_BREAK: &str = "Record idle time as break";
 
 pub struct SettingsView<'a> {
     pub settings: &'a Settings,
@@ -310,30 +316,70 @@ pub(super) fn minute_choices(presets: &[u32], current: u32) -> Vec<Minutes> {
     all.into_iter().map(Minutes).collect()
 }
 
+/// A trigger: its at-event drop-down and `more` on the label's line,
+/// "On return" under it (disabled while the event is ignored). Two lines:
+/// one is wider than the Settings window.
+fn away_rows<'a>(
+    label: &'a str,
+    trigger: Trigger,
+    action: AwayAction,
+    more: Option<Row<'a, Message>>,
+) -> Element<'a, Message> {
+    let send = move |action| Message::AwayAction(trigger, action);
+    let at_event = labeled(
+        label,
+        drop_down(AtEvent::ALL, Some(action.at_event), move |at_event| {
+            send(AwayAction { at_event, ..action })
+        }),
+    )
+    .push(more);
+    let on_return = drop_down(OnReturn::ALL, Some(action.on_return), move |on_return| {
+        send(AwayAction {
+            on_return,
+            ..action
+        })
+    });
+    let on_return = if action.stops() {
+        on_return.into()
+    } else {
+        disabled(on_return.style(dimmed_drop_down))
+    };
+    column![
+        at_event,
+        labeled(
+            "",
+            row![body(ON_RETURN), on_return]
+                .spacing(STYLE.spacing)
+                .align_y(Alignment::Center)
+        ),
+    ]
+    .spacing(STYLE.spacing / 2.0)
+    .into()
+}
+
 fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     let settings = &view.settings.idle;
     let thresholds = minute_choices(&IDLE_THRESHOLDS, settings.threshold_minutes);
-    let action = |label, trigger, value| {
-        labeled(
-            label,
-            drop_down(IdleAction::ALL, Some(value), move |a| {
-                Message::IdleAction(trigger, a)
-            }),
-        )
-    };
     // In the order they usually happen; only Idle waits for its time.
     let mut col = column![
         title("Away from the computer"),
-        action("Idle", Trigger::Inactivity, settings.inactivity)
-            .push(body("after"))
-            .push(drop_down(
-                thresholds,
-                Some(Minutes(settings.threshold_minutes)),
-                |m| { Message::IdleThreshold(m.0) }
-            ),),
-        action("Screen lock", Trigger::Lock, settings.lock),
-        action("Sleep", Trigger::Sleep, settings.sleep),
-        small(IDLE_HELP),
+        away_rows(
+            "Idle",
+            Trigger::Inactivity,
+            settings.inactivity,
+            Some(
+                row![
+                    body("after"),
+                    drop_down(thresholds, Some(Minutes(settings.threshold_minutes)), |m| {
+                        Message::IdleThreshold(m.0)
+                    }),
+                ]
+                .spacing(STYLE.spacing)
+                .align_y(Alignment::Center)
+            ),
+        ),
+        away_rows("Screen lock", Trigger::Lock, settings.lock, None),
+        away_rows("Sleep", Trigger::Sleep, settings.sleep, None),
     ]
     .spacing(STYLE.spacing);
     if view.breaks_supported && view.settings.use_breaks {
@@ -345,7 +391,8 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         );
         if settings.record_as_break {
             col = col.push(small(
-                "Idle time becomes a break instead of a gap. Unpaid breaks are not paid time.",
+                "With Stop and On return Ask to continue or Continue, idle time becomes a break \
+                 instead of a gap. Unpaid breaks are not paid time.",
             ));
         }
     }
@@ -354,7 +401,7 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
             "{IDLE_UNAVAILABLE}: {reason}. Sleep and screen lock still apply."
         )));
     }
-    col.into()
+    container(col).id(AWAY_ID).into()
 }
 
 /// Widget id of the scrolled Settings content.
