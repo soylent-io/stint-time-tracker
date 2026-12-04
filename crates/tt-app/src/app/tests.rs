@@ -2195,11 +2195,11 @@ fn every_dialog_has_one_right_aligned_row_of_equal_buttons() {
     let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
     let main = dialog_right(WindowKind::Main, 0.0);
     click(&mut app, id, ui::history::row_id("delete", done.id));
-    dialog_row(&app, id, &["Delete", "Cancel"], main);
+    dialog_row(&app, id, &["Cancel", "Delete"], main);
     app.update(Message::ConfirmDelete(false));
 
     click(&mut app, id, ui::START_BUTTON);
-    dialog_row(&app, id, &["Start", "Cancel"], main);
+    dialog_row(&app, id, &["Cancel", "Start"], main);
     app.update(Message::ShowStart(false));
 
     core_state(
@@ -2216,7 +2216,7 @@ fn every_dialog_has_one_right_aligned_row_of_equal_buttons() {
             ..state(vec![])
         },
     );
-    dialog_row(&app, id, &["Sync", "Not now", "Details"], main);
+    dialog_row(&app, id, &["Not now", "Details", "Sync"], main);
 
     // Settings: the add-account dialog (each step) and the remove question.
     let settings = open_kind(&mut app, WindowKind::Settings);
@@ -2225,7 +2225,7 @@ fn every_dialog_has_one_right_aligned_row_of_equal_buttons() {
     let add = dialog_right(WindowKind::Settings, ui::style::STYLE.spacing);
     dialog_row(&app, settings, &["Cancel"], add);
     pick_provider(&mut app, settings, "Fake");
-    dialog_row(&app, settings, &["Back", "Verify", "Cancel"], add);
+    dialog_row(&app, settings, &["Cancel", "Back", "Verify"], add);
     app.update(Message::Connect(
         Owner::Settings,
         connect::Msg::Field("api_key".into(), "k".into()),
@@ -2236,7 +2236,7 @@ fn every_dialog_has_one_right_aligned_row_of_equal_buttons() {
         kind: ProviderKind::new("fake"),
         result: Ok(Identity::default()),
     }));
-    dialog_row(&app, settings, &["Back", "Finish", "Cancel"], add);
+    dialog_row(&app, settings, &["Cancel", "Back", "Finish"], add);
     app.update(Message::CancelConnect);
 
     let account = account_view(0, None);
@@ -2247,7 +2247,7 @@ fn every_dialog_has_one_right_aligned_row_of_equal_buttons() {
     dialog_row(
         &app,
         settings,
-        &["Remove", "Cancel"],
+        &["Cancel", "Remove"],
         window_right(WindowKind::Settings),
     );
 

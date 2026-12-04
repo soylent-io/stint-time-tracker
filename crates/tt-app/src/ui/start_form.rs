@@ -365,12 +365,12 @@ pub fn view<'a, M: Clone + 'static>(
                 "The start overlaps the previous entry, which ended at {at}."
             )))
             .push(dialog_buttons([
+                dialog_button("Cancel", Some(cancel)),
+                dialog_button("Use now", Some(wrap(Msg::Now))),
                 dialog_button(
                     format!("Start at {at}"),
                     Some(wrap(Msg::StartAtPreviousEnd)),
                 ),
-                dialog_button("Use now", Some(wrap(Msg::Now))),
-                dialog_button("Cancel", Some(cancel)),
             ]))
         }
         Err(problem) => col
@@ -385,7 +385,7 @@ pub fn view<'a, M: Clone + 'static>(
     )
 }
 
-/// Start, "Start Pomodoro" when `pomodoro`, and Cancel, in one row.
+/// Cancel, "Start Pomodoro" when `pomodoro`, and Start, in one row.
 fn buttons<'a, M: Clone + 'a>(
     enabled: bool,
     pomodoro: bool,
@@ -393,14 +393,14 @@ fn buttons<'a, M: Clone + 'a>(
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let buttons = [
-        Some(dialog_button("Start", enabled.then(|| wrap(Msg::Start)))),
+        Some(dialog_button("Cancel", Some(cancel))),
         pomodoro.then(|| {
             dialog_button(
                 super::pomodoro::START,
                 enabled.then(|| wrap(Msg::StartPomodoro)),
             )
         }),
-        Some(dialog_button("Cancel", Some(cancel))),
+        Some(dialog_button("Start", enabled.then(|| wrap(Msg::Start)))),
     ];
     dialog_buttons(buttons.into_iter().flatten())
 }
@@ -643,7 +643,10 @@ mod tests {
         let pomodoro = sim.find(super::super::pomodoro::START).unwrap().bounds();
         let cancel = sim.find("Cancel").unwrap().bounds();
         assert!((start.y - cancel.y).abs() < 1.0 && (pomodoro.y - cancel.y).abs() < 1.0);
-        assert!(start.x < pomodoro.x && pomodoro.x < cancel.x);
+        assert!(
+            cancel.x < pomodoro.x && pomodoro.x < start.x,
+            "Cancel first, Start last"
+        );
     }
 
     #[test]
@@ -738,9 +741,9 @@ mod tests {
         {
             let mut sim = iced_test::simulator(ui(&form, &core, at(10, 5)));
             let labels = [
-                &*format!("Start at {}", TimeFormat::default().clock(at(10, 0))),
-                "Use now",
                 "Cancel",
+                "Use now",
+                &*format!("Start at {}", TimeFormat::default().clock(at(10, 0))),
             ];
             let found: Vec<_> = labels
                 .iter()

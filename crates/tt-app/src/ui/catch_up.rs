@@ -64,9 +64,9 @@ pub fn dialog(
         }
     }
     let buttons = [
-        Some(dialog_button("Sync", Some(Message::CatchUp))),
         Some(dialog_button("Not now", Some(Message::DismissCatchUp))),
         (!details).then(|| dialog_button("Details", Some(Message::CatchUpDetails))),
+        Some(dialog_button("Sync", Some(Message::CatchUp))),
     ];
     super::style::dialog(col.push(dialog_buttons(buttons.into_iter().flatten()))).into()
 }

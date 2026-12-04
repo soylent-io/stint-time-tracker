@@ -228,9 +228,9 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
             column![
                 small(remove_question(a)),
                 dialog_buttons([
+                    dialog_button("Cancel", Some(Message::AskRemove(None))),
                     dialog_button("Remove", Some(Message::ConfirmRemove(a.account.id)))
                         .style(button::danger),
-                    dialog_button("Cancel", Some(Message::AskRemove(None))),
                 ]),
             ]
             .spacing(STYLE.spacing),

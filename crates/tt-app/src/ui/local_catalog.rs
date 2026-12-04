@@ -533,13 +533,12 @@ impl LocalCatalog {
         }
         let new = d.id.is_none();
         let save = (!d.name.trim().is_empty()).then(|| wrap(Msg::SaveClient));
-        let mut buttons = Vec::new();
+        let mut buttons = vec![dialog_button("Cancel", Some(wrap(Msg::CloseDialog)))];
         if !new {
             buttons
                 .push(dialog_button("Delete", Some(wrap(Msg::DeleteClient))).style(button::danger));
         }
         buttons.push(dialog_button(if new { "Add" } else { "Save" }, save));
-        buttons.push(dialog_button("Cancel", Some(wrap(Msg::CloseDialog))));
         Some(
             style::dialog(
                 column![
@@ -580,8 +579,8 @@ fn question<'a, M: Clone + 'a>(
         col = col.push(small(line));
     }
     style::dialog(col.push(dialog_buttons([
-        dialog_button("Delete", Some(yes)).style(button::danger),
         dialog_button("Cancel", Some(no)),
+        dialog_button("Delete", Some(yes)).style(button::danger),
     ])))
     .into()
 }

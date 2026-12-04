@@ -374,6 +374,13 @@ pub(crate) mod tests {
                 "{labels:?} in one row: {found:?}"
             );
         }
+        // Cancel (or "Not now") first, so the action is rightmost.
+        if let Some(i) = labels
+            .iter()
+            .position(|l| ["Cancel", "Not now"].contains(l))
+        {
+            assert_eq!(i, 0, "{labels:?}: Cancel first");
+        }
         let last = found.last().unwrap();
         let right = last.x + last.width + DIALOG_BUTTON_PADDING.right;
         assert!(
@@ -397,9 +404,9 @@ pub(crate) mod tests {
                     dialog(column![
                         body("Short?"),
                         dialog_buttons([
+                            dialog_button("Cancel", None),
                             dialog_button("A wide first button", None),
                             dialog_button("Another wide button", None),
-                            dialog_button("Cancel", None),
                         ]),
                     ])
                     .into(),
@@ -407,7 +414,7 @@ pub(crate) mod tests {
             ),
         );
         let question = ui.find("Short?").unwrap().bounds();
-        let labels = ["A wide first button", "Another wide button", "Cancel"];
+        let labels = ["Cancel", "A wide first button", "Another wide button"];
         let found: Vec<_> = labels
             .iter()
             .map(|l| ui.find(*l).unwrap().bounds())
@@ -418,7 +425,7 @@ pub(crate) mod tests {
             &found,
             question.x + DIALOG_WIDTH - 2.0 * STYLE.padding,
         );
-        assert!(found[0].width > question.width, "not squeezed: {found:?}");
+        assert!(found[1].width > question.width, "not squeezed: {found:?}");
     }
 
     #[test]

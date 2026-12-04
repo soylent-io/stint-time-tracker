@@ -13,6 +13,7 @@
 - [x] 3.1 Delete confirmation, catch-up offer, Start dialog (buttons and overlap row), idle prompt (actions and Confirm), About Close use `dialog_buttons`
 - [x] 3.2 `connect::view` with optional Cancel in its button row; Settings add-account dialog passes it, Welcome passes `None`; remove-account confirmation buttons at the right
 - [x] 3.3 iced_test: delete confirmation, Start dialog and add-account dialog buttons at the content's right edge
+- [x] 3.4 Cancel (or "Not now") first and the action last in every dialog row; the shared row assertion checks it
 
 ## 4. About window
 

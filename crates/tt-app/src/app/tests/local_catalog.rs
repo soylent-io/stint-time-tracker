@@ -95,7 +95,7 @@ fn manage_renames_and_deletes_the_client() {
     dialog_row(
         &app,
         id,
-        &["Delete", "Save", "Cancel"],
+        &["Cancel", "Delete", "Save"],
         dialog_right(WindowKind::Settings, 0.0),
     );
     msg(&mut app, Msg::ClientName("Acme Corp".into()));
@@ -133,7 +133,7 @@ fn manage_renames_and_deletes_the_client() {
     dialog_row(
         &app,
         id,
-        &["Delete", "Cancel"],
+        &["Cancel", "Delete"],
         dialog_right(WindowKind::Settings, 0.0),
     );
     click(&mut app, id, "Delete");
@@ -159,7 +159,7 @@ fn add_new_creates_a_client_and_chooses_it() {
     dialog_row(
         &app,
         id,
-        &["Add", "Cancel"],
+        &["Cancel", "Add"],
         dialog_right(WindowKind::Settings, 0.0),
     );
     msg(&mut app, Msg::ClientName("Initech".into()));
@@ -233,7 +233,7 @@ fn projects_are_edited_in_place_deleted_and_added() {
     dialog_row(
         &app,
         id,
-        &["Delete", "Cancel"],
+        &["Cancel", "Delete"],
         dialog_right(WindowKind::Settings, 0.0),
     );
     click(&mut app, id, "Cancel");

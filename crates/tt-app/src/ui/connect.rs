@@ -479,7 +479,7 @@ pub fn view<'a, M: Clone + 'a>(
     };
     let cancel = cancel.map(|c| dialog_button("Cancel", Some(c)));
     col.push(dialog_buttons(
-        [back, Some(next), cancel].into_iter().flatten(),
+        [cancel, back, Some(next)].into_iter().flatten(),
     ))
     .into()
 }

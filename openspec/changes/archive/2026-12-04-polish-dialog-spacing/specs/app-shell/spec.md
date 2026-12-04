@@ -51,15 +51,19 @@ One side gap SHALL separate the main window's left edge from the top row, the hi
 - **THEN** the scrollbar sits at the window's right edge, and the day totals and the rows' Delete buttons end one side gap before it
 
 ### Requirement: Dialog buttons
-Every dialog and prompt SHALL show its action buttons in one row aligned to the right edge of its content, and every dialog button in the app SHALL have the same height and text size. Dialogs shown over a window SHALL share one width, narrower on a narrow window, so the row always fits.
+Every dialog and prompt SHALL show its action buttons in one row aligned to the right edge of its content, and every dialog button in the app SHALL have the same height and text size. Cancel (or the dismissing button, such as "Not now") SHALL come first, at the left of the row, and the main action (Start, Delete, Save, Connect, Remove, …) last, at the right edge. Dialogs shown over a window SHALL share one width, narrower on a narrow window, so the row always fits.
 
 #### Scenario: One row
 - **WHEN** the add-account dialog shows the connection steps
-- **THEN** Back, Verify and Cancel sit side by side in one row, with no button on a line of its own
+- **THEN** Cancel, Back and Verify sit side by side in one row, with no button on a line of its own
 
 #### Scenario: Aligned right
 - **WHEN** the delete confirmation is shown
-- **THEN** the right edge of its Cancel button is the right edge of the dialog's content
+- **THEN** the right edge of its Delete button is the right edge of the dialog's content
+
+#### Scenario: Cancel first, action last
+- **WHEN** the delete confirmation, the Start dialog, the catch-up offer, the add-account dialog, the remove-account confirmation or the local client dialog is shown
+- **THEN** Cancel (on the catch-up offer, "Not now") is the leftmost button and the action (Delete, Start, Sync, Verify or Finish, Remove, Save or Add) is the rightmost
 
 #### Scenario: Equal height everywhere
 - **WHEN** the delete confirmation, the Start dialog and its overlap choices, the catch-up offer, the add-account dialog (each step, with Cancel), the remove-account confirmation, the local client dialog and the local catalog's delete questions, the idle prompt and its Confirm, and the About window are shown

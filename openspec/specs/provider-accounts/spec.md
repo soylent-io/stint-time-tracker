@@ -95,7 +95,7 @@ While "Local" is selected, Settings SHALL show a "Local catalog" section: a Clie
 - **THEN** no "Local catalog" section is shown
 
 ### Requirement: Manage a local client
-Manage SHALL open a dialog for the chosen client with its name in a text field and Delete, Save and Cancel; "Add new…" SHALL open the same dialog empty, with Add and Cancel, and the added client becomes the chosen one. Delete SHALL ask first, showing how many projects (deleted with the client) and time entries belong to the client. The buttons SHALL follow "Dialog buttons". Time entries SHALL keep the names they were saved with; a name another client has SHALL be refused with a notice.
+Manage SHALL open a dialog for the chosen client with its name in a text field and Cancel, Delete and Save; "Add new…" SHALL open the same dialog empty, with Cancel and Add, and the added client becomes the chosen one. Delete SHALL ask first, showing how many projects (deleted with the client) and time entries belong to the client. The buttons SHALL follow "Dialog buttons". Time entries SHALL keep the names they were saved with; a name another client has SHALL be refused with a notice.
 
 #### Scenario: Rename
 - **WHEN** the user opens Manage for Acme, types "Acme Corp" and presses Enter or Save

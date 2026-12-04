@@ -116,8 +116,8 @@ fn confirm_delete(entry: &TimeEntry, time: TimeFormat) -> Element<'_, Message> {
                 tt_core::timer::format_hms(end.duration_since(entry.start))
             )),
             style::dialog_buttons([
-                style::dialog_button("Delete", Some(Message::ConfirmDelete(true))),
                 style::dialog_button("Cancel", Some(Message::ConfirmDelete(false))),
+                style::dialog_button("Delete", Some(Message::ConfirmDelete(true))),
             ]),
         ]
         .spacing(STYLE.spacing),
