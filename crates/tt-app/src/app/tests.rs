@@ -1479,11 +1479,20 @@ fn with_finished_entry(
     app: &mut App,
     capabilities: tt_core::provider::Capabilities,
 ) -> (window::Id, tt_core::model::TimeEntry) {
+    let start = app.now - jiff::SignedDuration::from_mins(90);
+    with_finished_entry_at(app, capabilities, start)
+}
+
+/// A finished 30-minute entry from `start`.
+fn with_finished_entry_at(
+    app: &mut App,
+    capabilities: tt_core::provider::Capabilities,
+    start: jiff::Timestamp,
+) -> (window::Id, tt_core::model::TimeEntry) {
     app.settings.onboarding_done = true;
     let id = open(app);
-    let now = app.now;
-    let mut done = tt_core::model::TimeEntry::started(now - jiff::SignedDuration::from_mins(90));
-    done.end = Some(now - jiff::SignedDuration::from_mins(60));
+    let mut done = tt_core::model::TimeEntry::started(start);
+    done.end = Some(start + jiff::SignedDuration::from_mins(30));
     done.description = "finished one".into();
     core_state(
         app,
@@ -1738,7 +1747,20 @@ fn a_refused_edit_reopens_in_place() {
 fn time_edits_show_overlap_and_linked_changes_in_place() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);
-    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    // Yesterday 12:30: the edited times never cross midnight.
+    let tz = jiff::tz::TimeZone::system();
+    let start = app
+        .now
+        .to_zoned_datetime(tz.clone())
+        .date()
+        .yesterday()
+        .unwrap()
+        .at(12, 30, 0, 0)
+        .to_zoned_datetime(tz)
+        .unwrap()
+        .timestamp();
+    let (id, done) =
+        with_finished_entry_at(&mut app, tt_core::provider::Capabilities::default(), start);
     let time = app.options.time_format;
     let end = done.end.unwrap();
     click(&mut app, id, time.clock(end).as_str());

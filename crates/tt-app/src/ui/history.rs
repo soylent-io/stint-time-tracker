@@ -553,8 +553,10 @@ mod tests {
 
     const H24: TimeFormat = TimeFormat { h24: true };
 
+    /// Today at 14:00 local: entries earlier today are in the past at any
+    /// time of day.
     fn now() -> Timestamp {
-        Timestamp::now()
+        today_at(14, 0)
     }
 
     fn finished(desc: &str, start: Timestamp, mins: i64) -> TimeEntry {
@@ -575,7 +577,7 @@ mod tests {
 
     fn today_at(h: i8, m: i8) -> Timestamp {
         let tz = TimeZone::system();
-        history::local_date(now(), &tz)
+        history::local_date(Timestamp::now(), &tz)
             .at(h, m, 0, 0)
             .to_zoned_datetime(tz)
             .unwrap()

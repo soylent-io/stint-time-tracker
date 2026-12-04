@@ -12,8 +12,14 @@ use tt_platform::idle::SessionEvent;
 use super::*;
 use crate::ui::idle_prompt::{self, Msg as PromptMsg};
 
+/// `hm` local time, so shown clock times match in any time zone.
 fn ts(hm: &str) -> Timestamp {
-    format!("2026-11-02T{hm}:00Z").parse().unwrap()
+    format!("2026-11-02T{hm}:00")
+        .parse::<jiff::civil::DateTime>()
+        .unwrap()
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap()
+        .timestamp()
 }
 
 fn running_entry() -> TimeEntry {
