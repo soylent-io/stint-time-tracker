@@ -31,8 +31,9 @@ case "$TARGET" in
   x86_64-apple-darwin) ARCH=x86_64 ;;
   *) echo "unsupported target: $TARGET" >&2; exit 2 ;;
 esac
-SIGNING_VARS=(APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_API_KEY_P8)
-signing_load "${SIGNING_VARS[@]}"
+SIGNING_VARS=(APPLE_CERTIFICATE_P12 APPLE_TEAM_ID APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_API_KEY_P8)
+# The .p12 may have no password, so APPLE_CERTIFICATE_PASSWORD may be empty.
+signing_load "${SIGNING_VARS[@]}" APPLE_CERTIFICATE_PASSWORD
 
 if [[ $BUILD -eq 1 ]]; then
   cargo build --release -p tt-app --locked --target "$TARGET"
@@ -71,7 +72,7 @@ if signing_complete "${SIGNING_VARS[@]}"; then
   security create-keychain -p "$kc_password" "$KEYCHAIN"
   security set-keychain-settings -lut 3600 "$KEYCHAIN"
   security unlock-keychain -p "$kc_password" "$KEYCHAIN"
-  security import "$work/cert.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
+  security import "$work/cert.p12" -k "$KEYCHAIN" -P "${APPLE_CERTIFICATE_PASSWORD:-}" -T /usr/bin/codesign >/dev/null
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_password" "$KEYCHAIN" >/dev/null
   rm -f "$work/cert.p12"
   identity="$(security find-identity -v -p codesigning "$KEYCHAIN" |

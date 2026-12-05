@@ -28,7 +28,7 @@ Secrets are GitHub Actions secrets; identifiers (*italic*) are repository variab
 
 | Platform | Settings (all needed) | Effect |
 |---|---|---|
-| macOS | `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_P8`, *`APPLE_TEAM_ID`*, *`APPLE_API_KEY_ID`*, *`APPLE_API_ISSUER`* | Developer ID signature with hardened runtime, notarization, stapled `.dmg` |
+| macOS | `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD` (empty if the `.p12` has no password), `APPLE_API_KEY_P8`, *`APPLE_TEAM_ID`*, *`APPLE_API_KEY_ID`*, *`APPLE_API_ISSUER`* | Developer ID signature with hardened runtime, notarization, stapled `.dmg` |
 | Windows, preferred | `AZURE_CLIENT_SECRET`, *`AZURE_TENANT_ID`*, *`AZURE_CLIENT_ID`*, *`AZURE_TRUSTED_SIGNING_ENDPOINT`*, *`AZURE_TRUSTED_SIGNING_ACCOUNT`*, *`AZURE_CERTIFICATE_PROFILE`* | `stint.exe` and `.msi` signed with Azure Artifact Signing (formerly Trusted Signing) |
 | Windows, fallback | `WINDOWS_PFX_BASE64`, `WINDOWS_PFX_PASSWORD` | Same, with a `.pfx` code-signing certificate |
 

@@ -4,7 +4,8 @@
 #
 #   scripts/push-ci-settings.sh [--dry-run] [--env FILE]
 #
-# Only known variable names (see dot.env) are pushed, and only when non-empty.
+# Only known variable names (see dot.env) are pushed, and only when non-empty;
+# an empty optional secret (EMPTY_OK) deletes its old value instead.
 # Secret values are never printed; --dry-run lists the names that would be set.
 # Requires: gh (authenticated) unless --dry-run.
 set -euo pipefail
@@ -16,6 +17,9 @@ SECRETS=(
   APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8
   AZURE_CLIENT_SECRET WINDOWS_PFX_BASE64 WINDOWS_PFX_PASSWORD
 )
+# Secrets that may be empty (a .p12 without password). GitHub can't store an
+# empty secret, and a missing one reads as empty in workflows.
+EMPTY_OK=(APPLE_CERTIFICATE_PASSWORD)
 # Read in workflows as `vars.NAME`. Signing identifiers are useless without
 # the matching secret, so they stay readable here.
 VARIABLES=(
@@ -51,7 +55,17 @@ push() {
   shift
   for name in "$@"; do
     val="$(dotenv_value "$ENV_FILE" "$name")"
-    [[ -n "$val" ]] || continue
+    if [[ -z "$val" ]]; then
+      if [[ $kind == secret && " ${EMPTY_OK[*]} " == *" $name "* ]]; then
+        if [[ $DRY_RUN -eq 1 ]]; then
+          echo "would delete secret $name if set (empty)"
+        elif [[ $EXISTING_SECRETS == *" $name "* ]]; then
+          gh secret delete "$name" --repo "$REPO"
+          echo "deleted secret $name (empty)"
+        fi
+      fi
+      continue
+    fi
     if [[ $DRY_RUN -eq 1 ]]; then
       echo "would set $kind $name"
     else
