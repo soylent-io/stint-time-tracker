@@ -46,7 +46,9 @@ archs="$(lipo -archs "$BIN")"
 
 work="$(mktemp -d)"
 KEYCHAIN=""
+SEARCH_LIST=()
 cleanup() {
+  if [[ ${#SEARCH_LIST[@]} -gt 0 ]]; then security list-keychains -d user -s "${SEARCH_LIST[@]}" || true; fi
   if [[ -n "$KEYCHAIN" ]]; then security delete-keychain "$KEYCHAIN" 2>/dev/null || true; fi
   rm -rf "$work"
 }
@@ -75,6 +77,10 @@ if signing_complete "${SIGNING_VARS[@]}"; then
   security import "$work/cert.p12" -k "$KEYCHAIN" -P "${APPLE_CERTIFICATE_PASSWORD:-}" -T /usr/bin/codesign >/dev/null
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_password" "$KEYCHAIN" >/dev/null
   rm -f "$work/cert.p12"
+  # codesign finds the identity only while the keychain is in the search list
+  # (as in GitHub's signing guide); the old list is restored on exit.
+  while IFS= read -r kc; do SEARCH_LIST+=("$kc"); done < <(security list-keychains -d user | sed 's/^ *"//; s/"$//')
+  security list-keychains -d user -s "$KEYCHAIN" ${SEARCH_LIST[@]+"${SEARCH_LIST[@]}"}
   identity="$(security find-identity -v -p codesigning "$KEYCHAIN" |
     awk -v team="($APPLE_TEAM_ID)" '/Developer ID Application/ && index($0, team) { print $2; exit }')"
   [[ -n "$identity" ]] || { echo "no Developer ID Application identity for team $APPLE_TEAM_ID" >&2; exit 1; }
