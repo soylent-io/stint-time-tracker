@@ -44,6 +44,8 @@ Linux packages are not signed.
 
 The packaging scripts read the same variables from the environment, or else from the main clone's `.env`, so a local build is signed whenever the credentials are there. Certificate passwords are passed to `security`/`signtool` as arguments, visible to other users of the machine while signing runs: sign only on a machine you don't share. Output goes to `dist/`. Build Linux packages with the script, not plain `cargo deb` (it writes the Debian changelog first).
 
+`scripts/dist.sh` builds the release binaries on the Linux build host `builder-dev` through acola (`~/bin/acola`): all four platforms, or the ones given (`scripts/dist.sh windows macos-arm64`). `.acola` keeps `target/` there, and only the binaries come back, to `dist/target/<triple>/release/`. To package one on a Mac: `CARGO_TARGET_DIR=dist/target scripts/package-macos.sh --target aarch64-apple-darwin --no-build`. Linux packages build on the host and land in `dist/`: `~/bin/acola builder-dev -- sh -c '. ~/.acola/env/profile; scripts/package-linux.sh'`.
+
 | OS | Command | Needs |
 |---|---|---|
 | macOS | `scripts/package-macos.sh --target aarch64-apple-darwin` (or `x86_64-apple-darwin`) | Xcode command-line tools; `rustup target add` for the other architecture |
