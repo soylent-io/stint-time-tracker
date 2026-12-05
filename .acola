@@ -1,0 +1,2 @@
+# acola (remote builds on builder-dev): keep build output on the build host.
+output_dirs = ["target"]
