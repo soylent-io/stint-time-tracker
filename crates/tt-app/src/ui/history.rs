@@ -1034,15 +1034,17 @@ mod tests {
         );
     }
 
-    /// Pixels (RGBA) where `a` and `b` differ by more than a quarter of
-    /// the range in some channel. A glyph's anti-aliased edge may reach a
-    /// pixel past its text's bounds (Linux's default font), which iced does
-    /// not repaint: a faint fringe, not text left cut off, which leaves
-    /// whole pixels of text or background wrong.
+    /// Pixels (RGBA) where `a` and `b` differ by more than 16 in some
+    /// channel. On Linux the default font's anti-aliased glyph edges may
+    /// reach a pixel past the text's bounds, which iced does not repaint.
+    /// That leaves a faint fringe (12/255 seen); text left cut off leaves
+    /// whole pixels of text or background wrong. Elsewhere any difference
+    /// counts.
     fn visibly_different(a: &[u8], b: &[u8]) -> usize {
+        let tolerance = if cfg!(target_os = "linux") { 16 } else { 0 };
         a.chunks(4)
             .zip(b.chunks(4))
-            .filter(|(a, b)| a.iter().zip(*b).any(|(p, q)| p.abs_diff(*q) > 64))
+            .filter(|(a, b)| a.iter().zip(*b).any(|(p, q)| p.abs_diff(*q) > tolerance))
             .count()
     }
 
