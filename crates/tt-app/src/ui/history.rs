@@ -1034,6 +1034,18 @@ mod tests {
         );
     }
 
+    /// Pixels (RGBA) where `a` and `b` differ by more than a quarter of
+    /// the range in some channel. A glyph's anti-aliased edge may reach a
+    /// pixel past its text's bounds (Linux's default font), which iced does
+    /// not repaint: a faint fringe, not text left cut off, which leaves
+    /// whole pixels of text or background wrong.
+    fn visibly_different(a: &[u8], b: &[u8]) -> usize {
+        a.chunks(4)
+            .zip(b.chunks(4))
+            .filter(|(a, b)| a.iter().zip(*b).any(|(p, q)| p.abs_diff(*q) > 64))
+            .count()
+    }
+
     /// Windows and X11 keep the last frame and the software renderer
     /// repaints only what changed: while scrolling, that must look the same
     /// as painting everything (day headers were left cut off).
@@ -1102,9 +1114,10 @@ mod tests {
             paint(&mut renderer, &mut shown_pixels, size, &damage);
             let mut full = vec![0; shown_pixels.len()];
             paint(&mut renderer, &mut full, size, &[whole]);
+            let visible = visibly_different(&shown_pixels, &full);
             assert!(
-                shown_pixels == full,
-                "step {step}: repainted differs from a full redraw"
+                visible == 0,
+                "step {step}: {visible} pixels differ from a full redraw"
             );
             last = Some(layers);
         }
