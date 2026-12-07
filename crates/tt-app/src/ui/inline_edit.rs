@@ -860,12 +860,27 @@ pub fn root<'a, M: Clone + 'a>(
     open: Option<&Dismissal>,
     cancel: impl Fn(u64) -> M,
 ) -> Element<'a, M> {
+    root_with(content, open, &cancel, &cancel)
+}
+
+/// [`root`] with separate messages for Escape (`escape`) and a press
+/// outside (`away`).
+pub fn root_with<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    open: Option<&Dismissal>,
+    escape: impl Fn(u64) -> M,
+    away: impl Fn(u64) -> M,
+) -> Element<'a, M> {
     let content = content.into();
     match open {
         None => content,
         Some(d) => Element::new(Wrapper {
             content,
-            role: Role::Root(d.inside.clone(), cancel(d.serial)),
+            role: Role::Root {
+                inside: d.inside.clone(),
+                escape: escape(d.serial),
+                away: away(d.serial),
+            },
         }),
     }
 }
@@ -879,8 +894,12 @@ struct Wrapper<'a, M> {
 enum Role<M> {
     /// Marks presses inside.
     Area(Arc<AtomicBool>),
-    /// Sends the message on Escape and on presses no area marked.
-    Root(Arc<AtomicBool>, M),
+    /// Sends `escape` on Escape and `away` on presses no area marked.
+    Root {
+        inside: Arc<AtomicBool>,
+        escape: M,
+        away: M,
+    },
     /// Makes a combo box's input focusable by this id: iced 0.14's
     /// `ComboBox` does not take part in widget operations, so its input's
     /// state (its first child) is passed to them.
@@ -987,14 +1006,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                     inside.store(true, Ordering::Relaxed);
                 }
             }
-            Role::Root(inside, _) if press => inside.store(false, Ordering::Relaxed),
-            Role::Root(_, cancel) => {
+            Role::Root { inside, .. } if press => inside.store(false, Ordering::Relaxed),
+            Role::Root { escape, .. } => {
                 if let Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),
                     ..
                 }) = event
                 {
-                    shell.publish(cancel.clone());
+                    shell.publish(escape.clone());
                 }
             }
             Role::Focus(_) => {}
@@ -1002,11 +1021,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
         self.content.as_widget_mut().update(
             tree, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
-        if let Role::Root(inside, cancel) = &self.role
+        if let Role::Root { inside, away, .. } = &self.role
             && press
             && !inside.load(Ordering::Relaxed)
         {
-            shell.publish(cancel.clone());
+            shell.publish(away.clone());
         }
     }
 
