@@ -1420,7 +1420,10 @@ impl App {
                 Effect::OpenWindow(kind) => {
                     let (id, open) = window::open(window_settings(kind));
                     self.window_requested(kind, id);
-                    open.map(move |id| Message::WindowOpened(kind, id))
+                    let open = open.map(move |id| Message::WindowOpened(kind, id));
+                    #[cfg(windows)]
+                    let open = open.chain(set_window_icon(id));
+                    open
                 }
                 Effect::FocusWindow(id) => window::gain_focus(id),
                 Effect::CloseWindow(id) => window::close(id),
@@ -1654,6 +1657,23 @@ fn window_settings(kind: WindowKind) -> window::Settings {
         },
         ..window::Settings::default()
     }
+}
+
+/// Gives window `id` the exe's embedded icon on Windows (see
+/// [`tt_platform::windows::set_window_icon`]).
+#[cfg(windows)]
+fn set_window_icon(id: window::Id) -> Task<Message> {
+    use window::raw_window_handle::RawWindowHandle;
+    window::run(id, |w| {
+        if let Ok(RawWindowHandle::Win32(h)) = w.window_handle().map(|h| h.as_raw()) {
+            if let Err(e) = tt_platform::windows::set_window_icon(h.hwnd.get()) {
+                tracing::warn!("window icon: {e}");
+            }
+        } else {
+            tracing::warn!("window icon: no Win32 window handle");
+        }
+    })
+    .discard()
 }
 
 async fn apply_start_at_login(enabled: bool) -> Result<(), String> {

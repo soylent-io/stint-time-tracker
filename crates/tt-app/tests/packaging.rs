@@ -1,7 +1,7 @@
 //! App identity in `Cargo.toml` matches the code and the packaging files, and
 //! every packaged file exists.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use tt_app::ui::{APP_NAME, SHORT_NAME};
@@ -12,9 +12,14 @@ static METADATA: LazyLock<toml::Value> = LazyLock::new(|| {
     manifest["package"]["metadata"].clone()
 });
 
+fn repo_path(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
+}
+
 fn repo_file(path: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    std::fs::read_to_string(repo_path(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 #[test]
@@ -25,6 +30,34 @@ fn identity_matches_code() {
     assert_eq!(app["short-name"].as_str(), Some(SHORT_NAME));
     assert_eq!(METADATA["deb"]["name"].as_str(), Some(SHORT_NAME));
     assert_eq!(METADATA["generate-rpm"]["name"].as_str(), Some(SHORT_NAME));
+    for key in ["ProductName", "FileDescription"] {
+        assert_eq!(
+            METADATA["winresource"][key].as_str(),
+            Some(APP_NAME),
+            "{key}"
+        );
+    }
+}
+
+/// `build.rs` embeds `stint.ico` in the exe: Start-menu shortcuts that point at the exe
+/// (Scoop) take its icon from there. Each `.ico` image is stored as a resource verbatim.
+#[cfg(windows)]
+#[test]
+fn windows_exe_embeds_icon() {
+    let ico = std::fs::read(repo_path("packaging/icons/stint.ico")).unwrap();
+    let exe = std::fs::read(env!("CARGO_BIN_EXE_stint")).unwrap();
+    let u32_at = |at: usize| u32::from_le_bytes(ico[at..at + 4].try_into().unwrap()) as usize;
+    // ICONDIR (6 bytes), then 16-byte entries with the image size at +8 and offset at +12.
+    let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+    assert!(count > 0, "empty stint.ico");
+    for i in 0..count {
+        let entry = 6 + 16 * i;
+        let image = &ico[u32_at(entry + 12)..][..u32_at(entry + 8)];
+        assert!(
+            memchr::memmem::find(&exe, image).is_some(),
+            "stint.exe lacks icon image {i}"
+        );
+    }
 }
 
 #[test]

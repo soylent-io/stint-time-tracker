@@ -1,4 +1,4 @@
-//! Windows process identity: the user SID and session a process runs in.
+//! Windows process identity (the user SID and session a process runs in) and window icons.
 #![allow(unsafe_code)]
 
 use std::io;
@@ -7,9 +7,14 @@ use std::ptr;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW,
+    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
 };
 
 /// Closes a handle on drop.
@@ -97,6 +102,37 @@ pub fn process_session_id(pid: u32) -> io::Result<u32> {
     Ok(session)
 }
 
+/// Sets the big (taskbar, Alt-Tab) and small (title bar) icons of window `hwnd` from
+/// icon resource 1 of the exe, which the app's build script embeds with every size of
+/// the app icon. winit registers its window class without an icon and sets at most the
+/// small one, and the taskbar does not fall back to the exe's icon.
+pub fn set_window_icon(hwnd: isize) -> io::Result<()> {
+    for (kind, cx, cy) in [
+        (ICON_BIG, SM_CXICON, SM_CYICON),
+        (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+    ] {
+        // SAFETY: plain calls; a null module is this exe, resource id 1 is passed as an
+        // integer resource name (MAKEINTRESOURCE), and a null icon is checked below.
+        // LR_SHARED icons are owned by the system and never destroyed by us.
+        let icon = unsafe {
+            LoadImageW(
+                GetModuleHandleW(ptr::null()),
+                ptr::without_provenance(1),
+                IMAGE_ICON,
+                GetSystemMetrics(cx),
+                GetSystemMetrics(cy),
+                LR_DEFAULTCOLOR | LR_SHARED,
+            )
+        };
+        if icon.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: WM_SETICON takes the icon kind and handle; an invalid window is ignored.
+        unsafe { SendMessageW(hwnd as _, WM_SETICON, kind as usize, icon as isize) };
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +142,12 @@ mod tests {
         let me = process_user_sid(None).unwrap();
         assert!(me.starts_with("S-1-"), "{me}");
         assert_eq!(process_user_sid(Some(std::process::id())).unwrap(), me);
+    }
+
+    /// Only the app's exe embeds the icon; test binaries report it missing.
+    #[test]
+    fn window_icon_needs_the_exe_resource() {
+        assert!(set_window_icon(0).is_err());
     }
 
     #[test]
