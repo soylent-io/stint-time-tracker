@@ -48,7 +48,7 @@ pub enum Choice {
         project: String,
         activity: Option<String>,
     },
-    /// No client, project or activity (Start dialog).
+    /// No client, project or activity (Start view).
     #[default]
     NoProject,
     /// A break type.

@@ -84,7 +84,7 @@ pub struct MainView<'a> {
     pub catch_up_details: bool,
     pub include_unmatched: bool,
     pub notice: Option<&'a str>,
-    /// The Start dialog's form, while it is open.
+    /// The Start view's form, while it is open.
     pub start_form: Option<&'a start_form::StartForm>,
     pub running_view: &'a running_entry::RunningView,
     /// Break types to offer (empty unless breaks are in use).
@@ -136,17 +136,18 @@ pub fn notice_row(notice: &str) -> Element<'_, Message> {
     .into()
 }
 
-/// Top-row button that opens the Start dialog.
+/// Top-row button that opens the Start view.
 pub const START_BUTTON: &str = "Start…";
 /// Widget id of the reload icon.
 pub const REFRESH_ID: &str = "refresh";
 /// Widget id of the divider above the footer.
 pub const FOOTER_DIVIDER_ID: &str = "footer-divider";
 
-/// Reload icon at the left; the running entry in the middle; at the right
-/// Stop and Stop at… while it runs, else Start… (off while the store is
-/// unreadable).
-fn top_row<'a>(view: &MainView<'a>) -> Element<'a, Message> {
+/// Reload icon at the left; the new entry with Start and Cancel while the
+/// Start view is open; else the running entry in the middle with Stop and
+/// Stop at… at the right, or Start… (off while the store is unreadable);
+/// and what goes under it (the Start view's notice, the Stop at… input).
+fn top_row<'a>(view: &MainView<'a>) -> (Element<'a, Message>, Option<Element<'a, Message>>) {
     let refresh = icons::button(
         icons::Icon::Refresh,
         "Refresh",
@@ -154,8 +155,19 @@ fn top_row<'a>(view: &MainView<'a>) -> Element<'a, Message> {
         Message::Refresh,
         None,
     );
-    let (middle, actions) = match &view.core.running {
-        Some(entry) => (
+    let (middle, actions, under) = match (view.start_form, &view.core.running) {
+        (Some(form), _) => start_form::top(
+            form,
+            view.core,
+            view.now,
+            view.time,
+            // Not while a cycle is active: it would restart.
+            matches!(view.pomodoro, Some((None, _))),
+            !dialog_shown(view),
+            Message::ShowStart(false),
+            Message::StartForm,
+        ),
+        (None, Some(entry)) => (
             running_entry::summary(
                 entry,
                 view.now,
@@ -173,8 +185,9 @@ fn top_row<'a>(view: &MainView<'a>) -> Element<'a, Message> {
                 &view.break_types,
                 Message::Running,
             ),
+            running_entry::stop_at(view.running_view, entry, view.now, Message::Running),
         ),
-        None => (
+        (None, None) => (
             space::horizontal().into(),
             style::action_button(
                 START_BUTTON,
@@ -183,12 +196,13 @@ fn top_row<'a>(view: &MainView<'a>) -> Element<'a, Message> {
                     .is_none()
                     .then_some(Message::ShowStart(true)),
             ),
+            None,
         ),
     };
-    row![refresh, middle, actions]
+    let top = row![refresh, middle, actions]
         .spacing(STYLE.spacing)
-        .align_y(Alignment::Center)
-        .into()
+        .align_y(Alignment::Center);
+    (top.into(), under)
 }
 
 /// "N entries not in <provider>" after a dismissed catch-up question;
@@ -228,27 +242,14 @@ fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
         .into()
 }
 
-/// The start form, as a dialog.
-fn start_dialog<'a>(view: &MainView<'a>, form: &'a start_form::StartForm) -> Element<'a, Message> {
-    style::dialog(start_form::view(
-        form,
-        view.core,
-        view.now,
-        view.time,
-        // Not while a cycle is active: it would restart.
-        matches!(view.pomodoro, Some((None, _))),
-        Message::ShowStart(false),
-        Message::StartForm,
-    ))
-    .into()
+/// A dialog covers the main window's content (and has the keys).
+fn dialog_shown(view: &MainView<'_>) -> bool {
+    view.confirm_delete.is_some() || view.core.catch_up.is_some()
 }
 
 pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
-    let mut head = column![top_row(view)]
-        .push(view.core.running.as_ref().and_then(|entry| {
-            running_entry::stop_at(view.running_view, entry, view.now, Message::Running)
-        }))
-        .spacing(STYLE.spacing);
+    let (top, under_top) = top_row(view);
+    let mut head = column![top].push(under_top).spacing(STYLE.spacing);
     if let Some(error) = &view.core.store_error {
         head = head.push(text(format!("⚠ {error}")).size(STYLE.text_size));
     }
@@ -279,14 +280,17 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     ]
     .spacing(STYLE.spacing)
     .padding([STYLE.edge, 0.0]);
-    let content = inline_edit::root(content, view.inline.map(|e| &e.dismissal), |serial| {
-        Message::Inline(inline_edit::Msg::Cancel(serial))
-    });
+    // An open history editor has Escape and clicks elsewhere, else the Start
+    // view; not under a dialog, which has the keys then.
+    let content = match (view.inline, view.start_form.filter(|_| !dialog_shown(view))) {
+        (None, Some(form)) => start_form::root(form, content, Message::StartForm),
+        (inline, _) => inline_edit::root(content, inline.map(|e| &e.dismissal), |serial| {
+            Message::Inline(inline_edit::Msg::Cancel(serial))
+        }),
+    };
 
     let dialog: Option<Element<'a, Message>> = if let Some(entry) = view.confirm_delete {
         Some(confirm_delete(entry, view.time))
-    } else if let Some(form) = view.start_form {
-        Some(start_dialog(view, form))
     } else {
         view.core.catch_up.as_ref().map(|offer| {
             catch_up::dialog(

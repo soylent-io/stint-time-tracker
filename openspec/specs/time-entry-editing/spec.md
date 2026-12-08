@@ -148,7 +148,7 @@ Clicking the client/project label of a history row or the running entry SHALL tu
 - **THEN** clicking the label opens nothing
 
 ### Requirement: Enter and Escape in inline fields
-In every inline field (a field that replaces a value in place: names, description, start and end time, and the values of the Start dialog), Enter SHALL accept and save the highlighted, typed or entered value, and Escape SHALL leave the field and restore the value from before editing without saving or queuing anything. Clicking outside the edited entry SHALL behave like Escape. A save the app refuses SHALL reopen the field with the user's value and show the reason.
+In every inline field (a field that replaces a value in place: names, description, start and end time, and the project and start time of the Start view), Enter SHALL accept and save the highlighted, typed or entered value, and Escape SHALL leave the field and restore the value from before editing without saving or queuing anything. Clicking outside the edited entry SHALL behave like Escape. A save the app refuses SHALL reopen the field with the user's value and show the reason.
 
 #### Scenario: Enter saves
 - **WHEN** the inline drop-down highlights "Acme / Website" and the user presses Enter

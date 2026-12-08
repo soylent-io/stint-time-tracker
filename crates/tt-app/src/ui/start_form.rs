@@ -1,27 +1,33 @@
-//! Start form: the project (with client and activity) and the start time
-//! shown as values that open in place on a click (Enter accepts, Escape
-//! restores; a click elsewhere keeps a readable start time and restores the
-//! project), and the description. Validation uses the core
-//! rules (`tt_core::timer::check_start`), so the form and core agree.
+//! Start view: the new entry in the main window's top row, laid out like
+//! the running entry. The start (elapsed time and "now"/"since") and the
+//! project (with client and activity) are values that open in place on a
+//! click (Enter accepts, Escape restores; a click elsewhere keeps a readable
+//! start time and restores the project); the description is an open field
+//! (Enter starts). Start and Cancel stand where Stop and "Stop at…" do.
+//! Validation uses the core rules (`tt_core::timer::check_start`), so the
+//! view and core agree.
 
 use std::fmt;
 
 use iced::widget::{Column, button, column, combo_box, row, text_input};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element};
 use jiff::Timestamp;
+use tt_core::history::local_date;
+use tt_core::model::TimeEntry;
 use tt_core::timer::{self, StartRequest, TimeError};
 use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
 use super::inline_edit::{self, Choice, Dismissal};
 use super::names::client_of;
-use super::style::{STYLE, body, dialog_button, dialog_buttons, small};
+use super::running_entry;
+use super::style::{STYLE, action_button, one_line, small};
 use super::time_input::{self, TimeInput};
 
-/// Width of the "Project" and "Start time" labels.
-const LABEL_WIDTH: f32 = 64.0;
+/// Widget id of the description field (focused when the view opens).
+pub const DESCRIPTION_ID: &str = "start-description";
 
-/// A value of the form that opens in place.
+/// A value of the view that opens in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Project,
@@ -37,9 +43,12 @@ pub enum Msg {
     Time(time_input::Msg),
     /// Enter in the open start time.
     AcceptTime,
-    /// Escape, for the field opened as this serial.
+    /// The project drop-down closed, for the value opened as this serial.
     Cancel(u64),
-    /// A click elsewhere, for the field opened as this serial.
+    /// Escape: restores the value opened as this serial, or with none open
+    /// closes the view.
+    Escape(u64),
+    /// A click elsewhere, for the value opened as this serial.
     Away(u64),
     /// Start now instead of at a chosen time.
     Now,
@@ -73,10 +82,12 @@ impl fmt::Display for Problem {
 #[allow(clippy::large_enum_variant, reason = "a short-lived return value")]
 pub enum Outcome {
     Stay,
-    /// Start: send this and close the dialog.
+    /// Start: send this and close the view.
     Send(Command),
     /// A value opened: focus this input.
     Focus(&'static str),
+    /// Escape with no value open: close the view.
+    Close,
 }
 
 /// The open value.
@@ -113,6 +124,16 @@ impl StartForm {
         }
     }
 
+    /// Back to the defaults (the view closed or opens): no values, start
+    /// now, the last used project on the next [`Self::refresh`]. The serial
+    /// keeps growing, so messages for an old value stay stale.
+    pub fn reset(&mut self) {
+        *self = Self {
+            dismissal: Dismissal::new(self.dismissal.serial + 1),
+            ..Self::default()
+        };
+    }
+
     /// The request; an activity the provider does not offer does not count.
     fn request(&self, start: Option<Timestamp>, core: &AppState) -> StartRequest {
         let (client, project, activity) = match &self.project {
@@ -140,13 +161,25 @@ impl StartForm {
         }
     }
 
+    /// Closes the open value (a dialog covers the view).
+    pub fn close_value(&mut self) {
+        self.close();
+    }
+
+    /// Closes the open value; messages for it become stale.
+    fn close(&mut self) {
+        if self.editing.take().is_some() {
+            self.dismissal.serial += 1;
+        }
+    }
+
     /// Closes the open start time if it reads, keeping it.
     fn accept_time(&mut self) {
         if let Some(Editing::Time(input)) = &self.editing
             && input.parse("start").is_ok()
         {
             self.custom = Some(input.clone());
-            self.editing = None;
+            self.close();
         }
     }
 
@@ -179,27 +212,11 @@ impl StartForm {
         )
     }
 
-    /// The start command; the form keeps the project (now the last used)
-    /// without its activity.
-    fn start(&mut self, start: Option<Timestamp>, core: &AppState) -> Command {
-        let request = self.request(start, core);
-        self.description.clear();
-        if let Choice::Project { activity, .. } = &mut self.project {
-            *activity = None;
-        }
-        self.custom = None;
-        self.editing = None;
-        Command::Start {
-            request,
+    fn start(&self, start: Option<Timestamp>, core: &AppState) -> Outcome {
+        Outcome::Send(Command::Start {
+            request: self.request(start, core),
             mode: None,
-        }
-    }
-
-    /// Closes the open value and goes back to now (the dialog closed), so
-    /// the next opening does not start at an old time.
-    pub fn close_value(&mut self) {
-        self.editing = None;
-        self.custom = None;
+        })
     }
 
     /// Whether a value is open.
@@ -209,6 +226,7 @@ impl StartForm {
     }
 
     pub fn update(&mut self, msg: Msg, core: &AppState, now: Timestamp) -> Outcome {
+        let current = |serial| serial == self.dismissal.serial;
         match msg {
             Msg::Open(field) => {
                 self.dismissal.serial += 1;
@@ -233,7 +251,7 @@ impl StartForm {
             }
             Msg::Pick(choice) => {
                 self.project = choice;
-                self.editing = None;
+                self.close();
             }
             Msg::Time(m) => {
                 if let Some(Editing::Time(input)) = &mut self.editing {
@@ -241,29 +259,30 @@ impl StartForm {
                 }
             }
             Msg::AcceptTime => self.accept_time(),
-            Msg::Cancel(serial) => {
-                if serial == self.dismissal.serial {
-                    self.editing = None;
+            Msg::Cancel(serial) if current(serial) => self.close(),
+            Msg::Escape(serial) if current(serial) => {
+                if self.editing.is_none() {
+                    return Outcome::Close;
+                }
+                self.close();
+            }
+            Msg::Away(serial) if current(serial) => {
+                if matches!(self.editing, Some(Editing::Time(_))) {
+                    // An unreadable one stays open, so Start stays blocked.
+                    self.accept_time();
+                } else {
+                    self.close();
                 }
             }
-            Msg::Away(serial) => {
-                if serial == self.dismissal.serial {
-                    if matches!(self.editing, Some(Editing::Time(_))) {
-                        // An unreadable one stays open, so Start stays blocked.
-                        self.accept_time();
-                    } else {
-                        self.editing = None;
-                    }
-                }
-            }
+            Msg::Cancel(_) | Msg::Escape(_) | Msg::Away(_) => {}
             Msg::Now => {
                 self.custom = None;
-                self.editing = None;
+                self.close();
             }
             Msg::Description(d) => self.description = d,
             Msg::Start | Msg::StartPomodoro => {
                 if let Ok(start) = self.check(core, now) {
-                    return Outcome::Send(self.start(start, core));
+                    return self.start(start, core);
                 }
             }
             Msg::StartAtPreviousEnd => {
@@ -272,7 +291,7 @@ impl StartForm {
                     self.check(core, now)
                     && self.check_at(Some(previous_end), core, now).is_ok()
                 {
-                    return Outcome::Send(self.start(Some(previous_end), core));
+                    return self.start(Some(previous_end), core);
                 }
             }
         }
@@ -280,14 +299,71 @@ impl StartForm {
     }
 }
 
-/// "Project" with the project value, or its drop-down while open.
-fn project_row<M: Clone + 'static>(
-    form: &StartForm,
+/// The start: its date and time inputs while open (with why they do not
+/// read), else the elapsed time over "now (10:05)" or "since 09:30" (with
+/// Now to go back), which opens them unless the provider only starts now.
+fn start_value<'a, M: Clone + 'static>(
+    form: &'a StartForm,
+    core: &AppState,
+    now: Timestamp,
+    time: TimeFormat,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
-) -> Element<'_, M> {
+) -> Element<'a, M> {
+    if let Some(Editing::Time(input)) = &form.editing {
+        let inputs = time_input::fields(
+            input,
+            Some((inline_edit::START_DATE_ID, inline_edit::START_TIME_ID)),
+            STYLE.small_text_size,
+            move |m| wrap(Msg::Time(m)),
+            Some(wrap(Msg::AcceptTime)),
+        );
+        let mut col = column![inputs].spacing(STYLE.spacing / 2.0);
+        if let Err(problem) = input.parse("start") {
+            col = col.push(small(problem));
+        }
+        return inline_edit::area(col, Some(&form.dismissal));
+    }
+    // A closed start time always reads (it is kept only then).
+    let start = form.custom.as_ref().and_then(|i| i.parse("start").ok());
+    let tz = jiff::tz::TimeZone::system();
+    let since = match start {
+        None => format!("now ({})", time.clock(now)),
+        // Another day: with its date.
+        Some(t) if local_date(t, &tz) != local_date(now, &tz) => {
+            format!("since {}", time.date_time(t))
+        }
+        Some(t) => format!("since {}", time.clock(t)),
+    };
+    let value = running_entry::elapsed(
+        now.duration_since(start.unwrap_or(now)),
+        since,
+        core.capabilities
+            .backdated_start
+            .then(|| wrap(Msg::Open(Field::Time))),
+    );
+    match start {
+        None => value,
+        Some(_) => row![
+            value,
+            button(small("Now"))
+                .style(button::text)
+                .on_press(wrap(Msg::Now)),
+        ]
+        .align_y(Alignment::Center)
+        .into(),
+    }
+}
+
+/// The project names on the project's color, or the drop-down while open.
+fn project_value<'a, M: Clone + 'static>(
+    form: &'a StartForm,
+    core: &AppState,
+    now: Timestamp,
+    wrap: impl Fn(Msg) -> M + Copy + 'static,
+) -> Element<'a, M> {
     let label = form.project.to_string();
-    let value = match &form.editing {
-        Some(Editing::Project(state)) => inline_edit::area(
+    if let Some(Editing::Project(state)) = &form.editing {
+        return inline_edit::area(
             inline_edit::combo(
                 state,
                 &label,
@@ -297,142 +373,112 @@ fn project_row<M: Clone + 'static>(
                 move |c| wrap(Msg::Pick(c)),
             ),
             Some(&form.dismissal),
-        ),
-        _ => inline_edit::value(body(label), Some(wrap(Msg::Open(Field::Project)))),
-    };
-    row![small("Project").width(LABEL_WIDTH), value]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center)
-        .into()
-}
-
-/// "Start time" with "now (10:05)" or the chosen time (with Now to go back),
-/// or its date and time inputs while open; fixed to now without backdating.
-fn time_row<'a, M: Clone + 'static>(
-    form: &'a StartForm,
-    core: &'a AppState,
-    now: Timestamp,
-    time: TimeFormat,
-    wrap: impl Fn(Msg) -> M + Copy + 'static,
-) -> Element<'a, M> {
-    let mut line = row![small("Start time").width(LABEL_WIDTH)]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center);
-    if let Some(Editing::Time(input)) = &form.editing {
-        let inputs = time_input::fields(
-            input,
-            Some((inline_edit::START_DATE_ID, inline_edit::START_TIME_ID)),
-            STYLE.text_size,
-            move |m| wrap(Msg::Time(m)),
-            Some(wrap(Msg::AcceptTime)),
-        );
-        let mut col = column![inputs].spacing(STYLE.spacing / 2.0);
-        if let Err(problem) = input.parse("start") {
-            col = col.push(small(problem));
-        }
-        line = line.push(inline_edit::area(col, Some(&form.dismissal)));
-        return line.into();
-    }
-    let shown = match &form.custom {
-        None => format!("now ({})", time.clock(now)),
-        Some(input) => input
-            .parse("start")
-            .map_or_else(|e| e, |t| time.date_time(t)),
-    };
-    let open = core
-        .capabilities
-        .backdated_start
-        .then(|| wrap(Msg::Open(Field::Time)));
-    line = line.push(inline_edit::value(body(shown), open));
-    if form.custom.is_some() {
-        line = line.push(
-            button(small("Now"))
-                .style(button::text)
-                .on_press(wrap(Msg::Now)),
         );
     }
-    line.into()
-}
-
-/// The form with its buttons in one row (Start, Start Pomodoro when
-/// `pomodoro`, `cancel`); while a value is open, Escape restores it and a
-/// click outside it sends [`Msg::Away`].
-pub fn view<'a, M: Clone + 'static>(
-    form: &'a StartForm,
-    core: &'a AppState,
-    now: Timestamp,
-    time: TimeFormat,
-    pomodoro: bool,
-    cancel: M,
-    wrap: impl Fn(Msg) -> M + Copy + 'static,
-) -> Element<'a, M> {
-    let mut col: Column<'a, M> = column![
-        project_row(form, wrap),
-        time_row(form, core, now, time, wrap),
-        text_input("Description", &form.description)
-            .size(STYLE.text_size)
-            .on_input(move |d| wrap(Msg::Description(d)))
-            .on_submit(wrap(Msg::Start)),
-    ]
-    .spacing(STYLE.spacing);
-    if !core.capabilities.backdated_start {
-        col = col.push(small(
-            TimeError::BackdatingUnsupported {
-                provider: core.provider_name.clone(),
-            }
-            .to_string(),
-        ));
-    }
-    let col = match form.check(core, now) {
-        Err(Problem::Time(TimeError::Overlap { previous_end })) => {
-            let at = time.clock(previous_end);
-            col.push(body(format!(
-                "The start overlaps the previous entry, which ended at {at}."
-            )))
-            .push(dialog_buttons([
-                dialog_button("Cancel", Some(cancel)),
-                dialog_button("Use now", Some(wrap(Msg::Now))),
-                dialog_button(
-                    format!("Start at {at}"),
-                    Some(wrap(Msg::StartAtPreviousEnd)),
-                ),
-            ]))
-        }
-        // Shown under the open start time.
-        Err(Problem::Unreadable(_)) if matches!(form.editing, Some(Editing::Time(_))) => {
-            col.push(buttons(false, pomodoro, cancel, wrap))
-        }
-        Err(problem) => col
-            .push(small(problem.to_string()))
-            .push(buttons(false, pomodoro, cancel, wrap)),
-        Ok(_) => col.push(buttons(true, pomodoro, cancel, wrap)),
-    };
-    inline_edit::root_with(
-        col.width(Length::Fill),
-        form.editing.as_ref().map(|_| &form.dismissal),
-        move |serial| wrap(Msg::Cancel(serial)),
-        move |serial| wrap(Msg::Away(serial)),
+    let entry = inline_edit::apply(&TimeEntry::started(now), &form.project, &core.catalog);
+    let color = tt_core::catalog::entry_color(&core.catalog, &entry, core.current);
+    inline_edit::value(
+        one_line(&label, color, STYLE.text_size),
+        Some(wrap(Msg::Open(Field::Project))),
     )
 }
 
-/// Cancel, "Start Pomodoro" when `pomodoro`, and Start, in one row.
-fn buttons<'a, M: Clone + 'a>(
-    enabled: bool,
+/// The view's parts of the main window: the middle of the top row (laid
+/// out like the running entry: start, names, the description field where
+/// Enter starts); its right (Start, Start Pomodoro when `pomodoro`, and
+/// `cancel`, stacked like Stop and "Stop at…"; Start only while possible);
+/// and what goes under the top row: that the provider only starts now, why
+/// Start is not possible (an unreadable open time says so under itself),
+/// or the overlap choices. Without `live` (a dialog covers the view) the
+/// description takes no input.
+#[allow(clippy::too_many_arguments)]
+pub fn top<'a, M: Clone + 'static>(
+    form: &'a StartForm,
+    core: &AppState,
+    now: Timestamp,
+    time: TimeFormat,
     pomodoro: bool,
+    live: bool,
     cancel: M,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
-) -> Element<'a, M> {
-    let buttons = [
-        Some(dialog_button("Cancel", Some(cancel))),
-        pomodoro.then(|| {
-            dialog_button(
+) -> (Element<'a, M>, Element<'a, M>, Option<Element<'a, M>>) {
+    let summary = running_entry::layout(
+        start_value(form, core, now, time, wrap),
+        project_value(form, core, now, wrap),
+        text_input("Description", &form.description)
+            .id(DESCRIPTION_ID)
+            .size(STYLE.small_text_size)
+            .on_input_maybe(live.then_some(move |d| wrap(Msg::Description(d))))
+            .on_submit_maybe(live.then(|| wrap(Msg::Start))),
+    );
+    let check = form.check(core, now);
+    let enabled = check.is_ok();
+    let actions = column![action_button("Start", enabled.then(|| wrap(Msg::Start)))]
+        .push(pomodoro.then(|| {
+            action_button(
                 super::pomodoro::START,
                 enabled.then(|| wrap(Msg::StartPomodoro)),
             )
-        }),
-        Some(dialog_button("Start", enabled.then(|| wrap(Msg::Start)))),
-    ];
-    dialog_buttons(buttons.into_iter().flatten())
+        }))
+        .push(action_button("Cancel", Some(cancel)))
+        .spacing(STYLE.spacing / 2.0)
+        .into();
+    let mut lines: Vec<Element<'a, M>> = Vec::new();
+    if !core.capabilities.backdated_start {
+        lines.push(
+            small(
+                TimeError::BackdatingUnsupported {
+                    provider: core.provider_name.clone(),
+                }
+                .to_string(),
+            )
+            .into(),
+        );
+    }
+    match check {
+        Ok(_) => {}
+        Err(Problem::Time(TimeError::Overlap { previous_end })) => {
+            let at = time.clock(previous_end);
+            lines.push(
+                small(format!(
+                    "The start overlaps the previous entry, which ended at {at}."
+                ))
+                .into(),
+            );
+            lines.push(
+                row![
+                    button(small("Use now")).on_press(wrap(Msg::Now)),
+                    button(small(format!("Start at {at}"))).on_press(wrap(Msg::StartAtPreviousEnd)),
+                ]
+                .spacing(STYLE.spacing)
+                .into(),
+            );
+        }
+        // Shown under the open start time.
+        Err(Problem::Unreadable(_)) if matches!(form.editing, Some(Editing::Time(_))) => {}
+        Err(problem) => lines.push(small(problem.to_string()).into()),
+    }
+    let notice = (!lines.is_empty()).then(|| {
+        Column::with_children(lines)
+            .spacing(STYLE.spacing / 2.0)
+            .into()
+    });
+    (summary.into(), actions, notice)
+}
+
+/// `content` (the main window) while the view is shown: Escape sends
+/// [`Msg::Escape`], a press outside the open value [`Msg::Away`].
+pub fn root<'a, M: Clone + 'a>(
+    form: &StartForm,
+    content: impl Into<Element<'a, M>>,
+    wrap: impl Fn(Msg) -> M,
+) -> Element<'a, M> {
+    inline_edit::root_with(
+        content,
+        Some(&form.dismissal),
+        |serial| wrap(Msg::Escape(serial)),
+        |serial| wrap(Msg::Away(serial)),
+    )
 }
 
 #[cfg(test)]
@@ -447,6 +493,9 @@ mod tests {
     use tt_core::worker::Recent;
 
     use super::*;
+
+    /// Cancel's message in the tests.
+    const CANCEL: Msg = Msg::Description(String::new());
 
     fn at(h: u32, m: u32) -> Timestamp {
         format!("2026-11-02T{h:02}:{m:02}:00Z").parse().unwrap()
@@ -511,22 +560,37 @@ mod tests {
         ui_with(form, core, now, false)
     }
 
-    /// [`ui`] with Start Pomodoro when `pomodoro`.
+    /// The view as the main window lays it out (top row, notice under it,
+    /// the root around both), with Start Pomodoro when `pomodoro`.
     fn ui_with<'a>(
         form: &'a StartForm,
         core: &'a AppState,
         now: Timestamp,
         pomodoro: bool,
     ) -> Element<'a, Msg> {
-        view(
+        let (summary, actions, notice) = top(
             form,
             core,
             now,
             TimeFormat::default(),
             pomodoro,
-            Msg::Now,
+            true,
+            CANCEL,
             |m| m,
-        )
+        );
+        let content = iced::widget::column![row![summary, actions]].push(notice);
+        root(form, content, |m| m)
+    }
+
+    /// The messages of a click on `target` (a label or an id).
+    fn click<S>(view: Element<'_, Msg>, target: S) -> Vec<Msg>
+    where
+        S: iced_test::Selector + Send,
+        S::Output: iced_test::selector::Bounded + Clone + Send + Sync + 'static,
+    {
+        let mut sim = iced_test::simulator(view);
+        sim.click(target).unwrap();
+        sim.into_messages().collect()
     }
 
     /// Feeds the simulator's messages back into the form; the last outcome.
@@ -559,15 +623,38 @@ mod tests {
     }
 
     #[test]
+    fn laid_out_like_the_running_entry() {
+        let core = state();
+        let now = at(10, 5);
+        let mut form = StartForm::default();
+        form.refresh(&core);
+        let mut sim = iced_test::simulator(ui_with(&form, &core, now, true));
+        let since = format!("now ({})", TimeFormat::default().clock(now));
+        let elapsed = sim.find("00:00:00").unwrap().bounds();
+        let start_value = sim.find(since.as_str()).unwrap().bounds();
+        let names = sim.find("No project").unwrap().bounds();
+        let description = sim.find(Id::new(DESCRIPTION_ID)).unwrap().bounds();
+        assert!(elapsed.y < start_value.y, "elapsed over the start");
+        assert!(elapsed.x < names.x && names.y < description.y);
+        let start = sim.find("Start").unwrap().bounds();
+        let pomodoro = sim.find(super::super::pomodoro::START).unwrap().bounds();
+        let cancel = sim.find("Cancel").unwrap().bounds();
+        assert!(names.x + names.width < start.x, "buttons at the right");
+        assert!(
+            start.y < pomodoro.y && pomodoro.y < cancel.y,
+            "Start, Start Pomodoro, Cancel from the top"
+        );
+        assert!(sim.find("Set time").is_err(), "no Set time button");
+        assert_eq!(click(ui(&form, &core, now), "Cancel").last(), Some(&CANCEL));
+    }
+
+    #[test]
     fn project_value_opens_a_drop_down_and_picks_client_with_project() {
         let core = state();
         let mut form = StartForm::default();
         form.refresh(&core);
-        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
-        assert!(sim.find("Set time").is_err(), "no Set time button");
-        sim.click("No project").unwrap();
-        let msgs: Vec<Msg> = sim.into_messages().collect();
-        assert_eq!(msgs, [Msg::Open(Field::Project)]);
+        let msgs = click(ui(&form, &core, at(10, 0)), "No project");
+        assert_eq!(msgs.last(), Some(&Msg::Open(Field::Project)));
         assert_eq!(
             feed(&mut form, &core, at(10, 0), msgs),
             Outcome::Focus(inline_edit::NAMES_ID)
@@ -605,19 +692,23 @@ mod tests {
         sim.typewrite("glob");
         sim.tap_key(Key::Named(Named::Escape));
         let msgs: Vec<Msg> = sim.into_messages().collect();
-        assert!(msgs.iter().all(|m| matches!(m, Msg::Cancel(_))), "{msgs:?}");
-        feed(&mut form, &core, at(10, 0), msgs);
+        assert!(
+            msgs.iter()
+                .all(|m| matches!(m, Msg::Cancel(_) | Msg::Escape(_))),
+            "{msgs:?}"
+        );
+        // The drop-down's close and the root's Escape: only the value closes.
+        assert!(msgs.len() > 1, "{msgs:?}");
+        assert_eq!(feed(&mut form, &core, at(10, 0), msgs), Outcome::Stay);
         assert!(!form.editing());
         assert_eq!(form.project, project(Some("Acme"), "Website", None));
         // A click elsewhere closes the drop-down, also without a pick.
         form.update(Msg::Open(Field::Project), &core, at(10, 0));
-        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
-        sim.click("Description").unwrap();
-        let msgs: Vec<Msg> = sim.into_messages().collect();
+        let msgs = click(ui(&form, &core, at(10, 0)), Id::new(DESCRIPTION_ID));
         feed(&mut form, &core, at(10, 0), msgs);
         assert!(!form.editing());
         assert_eq!(form.project, project(Some("Acme"), "Website", None));
-        // The start time: typed, then a click on the description closes it.
+        // The start time: typed, then Escape restores now.
         form.update(Msg::Open(Field::Time), &core, at(10, 0));
         form.update(
             Msg::Time(time_input::Msg::Time("09:30".into())),
@@ -627,9 +718,36 @@ mod tests {
         let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
         sim.tap_key(Key::Named(Named::Escape));
         let msgs: Vec<Msg> = sim.into_messages().collect();
-        feed(&mut form, &core, at(10, 0), msgs);
+        assert_eq!(feed(&mut form, &core, at(10, 0), msgs), Outcome::Stay);
         assert!(!form.editing());
         assert_eq!(form.custom, None, "Escape: still now");
+    }
+
+    #[test]
+    fn escape_with_nothing_open_closes_and_enter_starts() {
+        let core = state();
+        let now = at(10, 0);
+        let mut form = StartForm::default();
+        let mut sim = iced_test::simulator(ui(&form, &core, now));
+        sim.tap_key(Key::Named(Named::Escape));
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        assert_eq!(feed(&mut form, &core, now, msgs), Outcome::Close);
+        // A stale Escape (for a value closed since) does nothing.
+        form.update(Msg::Open(Field::Project), &core, now);
+        let stale = Msg::Escape(form.dismissal.serial);
+        form.update(Msg::Cancel(form.dismissal.serial), &core, now);
+        assert_eq!(form.update(stale, &core, now), Outcome::Stay);
+        // Enter in the description starts.
+        let mut sim = iced_test::simulator(ui(&form, &core, now));
+        sim.click(Id::new(DESCRIPTION_ID)).unwrap();
+        sim.typewrite("planning");
+        sim.tap_key(Key::Named(Named::Enter));
+        let msgs: Vec<Msg> = sim.into_messages().collect();
+        let Outcome::Send(Command::Start { request, .. }) = feed(&mut form, &core, now, msgs)
+        else {
+            panic!("not started")
+        };
+        assert_eq!(request.description, "planning");
     }
 
     /// Opens the start time and types 09:30 (`at(9, 30)`) without Enter.
@@ -658,9 +776,7 @@ mod tests {
             let mut form = StartForm::default();
             type_half_past_nine(&mut form, &core, now);
             assert_eq!(form.check(&core, now), Ok(Some(at(9, 30))));
-            let mut sim = iced_test::simulator(ui_with(&form, &core, now, true));
-            sim.click(button).unwrap();
-            let msgs: Vec<Msg> = sim.into_messages().collect();
+            let msgs = click(ui_with(&form, &core, now, true), button);
             let Outcome::Send(Command::Start { request, .. }) = feed(&mut form, &core, now, msgs)
             else {
                 panic!("{button}: not started")
@@ -670,15 +786,15 @@ mod tests {
         // A click on the description keeps it, like Enter.
         let mut form = StartForm::default();
         let typed = type_half_past_nine(&mut form, &core, now);
-        let mut sim = iced_test::simulator(ui(&form, &core, now));
-        sim.click("Description").unwrap();
-        let msgs: Vec<Msg> = sim.into_messages().collect();
+        let msgs = click(ui(&form, &core, now), Id::new(DESCRIPTION_ID));
         feed(&mut form, &core, now, msgs);
         assert!(!form.editing());
         assert_eq!(form.custom, Some(typed));
-        // The dialog closed (Cancel): the next opening starts now.
-        form.close_value();
+        // The view closed (Cancel): the next opening starts now.
+        form.description = "planning".into();
+        form.reset();
         assert_eq!(form.check(&core, now), Ok(None));
+        assert_eq!(form.description, "");
     }
 
     #[test]
@@ -694,9 +810,7 @@ mod tests {
         ));
         assert_eq!(form.update(Msg::Start, &core, now), Outcome::Stay);
         assert_eq!(form.update(Msg::StartPomodoro, &core, now), Outcome::Stay);
-        let mut sim = iced_test::simulator(ui(&form, &core, now));
-        sim.click("Start").unwrap();
-        let msgs: Vec<Msg> = sim.into_messages().collect();
+        let msgs = click(ui(&form, &core, now), "Start");
         assert!(!msgs.contains(&Msg::Start), "Start disabled: {msgs:?}");
         feed(&mut form, &core, now, msgs);
         assert!(form.editing(), "the click elsewhere leaves it open");
@@ -708,10 +822,8 @@ mod tests {
         let core = state();
         let mut form = StartForm::default();
         let now = at(10, 5);
-        let mut sim = iced_test::simulator(ui(&form, &core, now));
         let shown = format!("now ({})", TimeFormat::default().clock(now));
-        sim.click(shown.as_str()).unwrap();
-        let msgs: Vec<Msg> = sim.into_messages().collect();
+        let msgs = click(ui(&form, &core, now), shown.as_str());
         assert_eq!(
             feed(&mut form, &core, now, msgs),
             Outcome::Focus(inline_edit::START_TIME_ID)
@@ -738,26 +850,21 @@ mod tests {
         assert!(!form.editing());
         assert_eq!(form.custom, Some(half_past_nine));
         assert_eq!(form.check(&core, now), Ok(Some(at(9, 30))));
-        let mut sim = iced_test::simulator(ui(&form, &core, now));
-        sim.click("Now").unwrap();
-        let msgs: Vec<Msg> = sim.into_messages().collect();
+        {
+            let mut sim = iced_test::simulator(ui(&form, &core, now));
+            let since = format!("since {}", TimeFormat::default().clock(at(9, 30)));
+            assert!(sim.find(since.as_str()).is_ok());
+            assert!(sim.find("00:35:00").is_ok(), "elapsed from the start");
+        }
+        let msgs = click(ui(&form, &core, now), "Now");
         feed(&mut form, &core, now, msgs);
         assert_eq!(form.custom, None);
-    }
-
-    #[test]
-    fn start_and_cancel_share_one_row() {
-        let core = state();
-        let form = StartForm::default();
-        let mut sim = iced_test::simulator(ui_with(&form, &core, at(10, 0), true));
-        let start = sim.find("Start").unwrap().bounds();
-        let pomodoro = sim.find(super::super::pomodoro::START).unwrap().bounds();
-        let cancel = sim.find("Cancel").unwrap().bounds();
-        assert!((start.y - cancel.y).abs() < 1.0 && (pomodoro.y - cancel.y).abs() < 1.0);
-        assert!(
-            cancel.x < pomodoro.x && pomodoro.x < start.x,
-            "Cancel first, Start last"
-        );
+        // Another day: with its date.
+        let yesterday = at(9, 30) - jiff::SignedDuration::from_hours(24);
+        form.custom = Some(TimeInput::local(yesterday));
+        let mut sim = iced_test::simulator(ui(&form, &core, now));
+        let since = format!("since {}", TimeFormat::default().date_time(yesterday));
+        assert!(sim.find(since.as_str()).is_ok(), "{since}");
     }
 
     #[test]
@@ -792,18 +899,12 @@ mod tests {
             ),
             (Some("Acme"), Some("Shop"), Some("QA"), "homepage")
         );
-        assert_eq!(form.description, "", "description cleared after start");
-        assert_eq!(
-            form.project,
-            project(Some("Acme"), "Shop", None),
-            "project kept: it is the last used"
-        );
         form.update(Msg::Pick(Choice::NoProject), &core, at(10, 0));
         assert_eq!(form.project, Choice::NoProject);
     }
 
     #[test]
-    fn last_used_project_is_the_first_default() {
+    fn last_used_project_is_the_default() {
         let mut core = state();
         let mut form = StartForm::default();
         form.refresh(&core);
@@ -819,6 +920,10 @@ mod tests {
         form.update(Msg::Pick(Choice::NoProject), &core, at(10, 0));
         form.refresh(&core);
         assert_eq!(form.project, Choice::NoProject);
+        // Reset: the last used one again.
+        form.reset();
+        form.refresh(&core);
+        assert_eq!(form.project, project(Some("Acme"), "Website", None));
     }
 
     #[test]
@@ -838,9 +943,12 @@ mod tests {
             let mut sim = iced_test::simulator(ui(&form, &core, now));
             assert!(sim.find("The time cannot be in the future.").is_ok());
             sim.click("Start").unwrap();
-            assert_eq!(sim.into_messages().count(), 0, "Start disabled");
+            assert!(
+                !sim.into_messages().any(|m| m == Msg::Start),
+                "Start disabled"
+            );
         }
-        // Overlap: previous ended 10:00, start 09:45 → prompt; "Start at" uses 10:00.
+        // Overlap: previous ended 10:00, start 09:45 → choices; "Start at" uses 10:00.
         core.last_end = Some(at(10, 0));
         form.custom = Some(TimeInput::local(at(9, 45)));
         assert_eq!(
@@ -849,22 +957,21 @@ mod tests {
                 previous_end: at(10, 0)
             }))
         );
+        let start_at = format!("Start at {}", TimeFormat::default().clock(at(10, 0)));
         {
             let mut sim = iced_test::simulator(ui(&form, &core, at(10, 5)));
-            let labels = [
-                "Cancel",
-                "Use now",
-                &*format!("Start at {}", TimeFormat::default().clock(at(10, 0))),
-            ];
-            let found: Vec<_> = labels
-                .iter()
-                .map(|l| sim.find(*l).unwrap().bounds())
-                .collect();
-            // The default simulator window is 1024 wide; the form fills it.
-            crate::ui::style::tests::assert_dialog_row(&labels, &found, 1024.0);
+            let use_now = sim.find("Use now").unwrap().bounds();
+            let start_at = sim.find(start_at.as_str()).unwrap().bounds();
+            let start = sim.find("Start").unwrap().bounds();
+            assert!((use_now.y - start_at.y).abs() < 1.0 && use_now.x < start_at.x);
+            assert!(start.y < use_now.y, "under the top row");
         }
-        let Outcome::Send(Command::Start { request, .. }) =
-            form.update(Msg::StartAtPreviousEnd, &core, at(10, 5))
+        assert_eq!(
+            click(ui(&form, &core, at(10, 5)), "Use now").last(),
+            Some(&Msg::Now)
+        );
+        let msgs = click(ui(&form, &core, at(10, 5)), start_at.as_str());
+        let Outcome::Send(Command::Start { request, .. }) = feed(&mut form, &core, at(10, 5), msgs)
         else {
             panic!()
         };
@@ -879,7 +986,7 @@ mod tests {
             panic!()
         };
         assert_eq!(request.start, Some(end));
-        // Provider without backdating: the start is plain text.
+        // Provider without backdating: the start is plain text, with a note.
         core.capabilities = Capabilities {
             backdated_start: false,
             ..Capabilities::default()
@@ -893,33 +1000,12 @@ mod tests {
         );
         form.custom = None;
         let mut sim = iced_test::simulator(ui(&form, &core, now));
+        assert!(sim.find("Jibble only starts entries now.").is_ok());
         sim.click(format!("now ({})", TimeFormat::default().clock(now)).as_str())
             .unwrap();
-        assert_eq!(sim.into_messages().count(), 0, "not editable");
-    }
-
-    #[test]
-    fn ui_fills_description_and_starts() {
-        let core = state();
-        let mut form = StartForm::default();
-        form.update(Msg::Pick(project(None, "Internal", None)), &core, at(10, 0));
-        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
-        sim.click("Description").unwrap();
-        sim.typewrite("planning");
-        let msgs: Vec<Msg> = sim.into_messages().collect();
-        feed(&mut form, &core, at(10, 0), msgs);
-        let mut sim = iced_test::simulator(ui(&form, &core, at(10, 0)));
-        sim.click("Start").unwrap();
-        let msgs: Vec<Msg> = sim.into_messages().collect();
-        assert_eq!(msgs, [Msg::Start]);
-        let Outcome::Send(Command::Start { request, .. }) =
-            form.update(Msg::Start, &core, at(10, 0))
-        else {
-            panic!()
-        };
-        assert_eq!(
-            (request.project.as_deref(), request.description.as_str()),
-            (Some("Internal"), "planning")
+        assert!(
+            !sim.into_messages().any(|m| matches!(m, Msg::Open(_))),
+            "not editable"
         );
     }
 
@@ -941,10 +1027,14 @@ mod tests {
 
     #[test]
     fn start_pomodoro_button_only_with_pomodoro_on() {
-        let mut off = iced_test::simulator(buttons(true, false, Msg::Now, |m| m));
+        let core = state();
+        let form = StartForm::default();
+        let mut off = iced_test::simulator(ui_with(&form, &core, at(10, 0), false));
         assert!(off.find(super::super::pomodoro::START).is_err());
-        let mut on = iced_test::simulator(buttons(true, true, Msg::Now, |m| m));
-        on.click(super::super::pomodoro::START).unwrap();
-        assert_eq!(on.into_messages().collect::<Vec<_>>(), [Msg::StartPomodoro]);
+        let msgs = click(
+            ui_with(&form, &core, at(10, 0), true),
+            super::super::pomodoro::START,
+        );
+        assert_eq!(msgs.last(), Some(&Msg::StartPomodoro));
     }
 }

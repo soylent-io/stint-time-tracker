@@ -4,7 +4,7 @@
 use jiff::{SignedDuration, Timestamp};
 use tt_core::pomodoro::{self, Change, Phase, Track};
 
-use super::{App, Effect, WindowKind, break_type_in_use};
+use super::{App, Effect, break_type_in_use};
 use crate::ui::pomodoro::Msg;
 
 /// A phase end noticed this much later was slept through.
@@ -18,10 +18,7 @@ impl App {
         match msg {
             Msg::Start if self.core_state.running.is_some() => self.pomodoro.start(now, s),
             // Nothing runs: pick what to work on first.
-            Msg::Start => {
-                self.start_open = true;
-                return self.show(WindowKind::Main);
-            }
+            Msg::Start => return self.open_start(),
             Msg::Skip => {
                 if let Some(change) = self.pomodoro.skip(now, s) {
                     self.pomodoro_track(&change, false);
@@ -47,7 +44,7 @@ impl App {
         vec![]
     }
 
-    /// The Start dialog's "Start Pomodoro" started an entry.
+    /// The Start view's "Start Pomodoro" started an entry.
     pub(super) fn pomodoro_started_with_entry(&mut self) {
         self.pomodoro.start(self.now, &self.settings.pomodoro);
         self.refresh_tray();

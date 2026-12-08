@@ -16,7 +16,7 @@ pub const ENABLE: &str = "Use Pomodoro";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Msg {
-    /// Start a work phase (with nothing running: open the Start dialog).
+    /// Start a work phase (with nothing running: open the Start view).
     Start,
     Skip,
     Stop,

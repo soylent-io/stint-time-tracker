@@ -78,7 +78,7 @@ pub enum Message {
     ThemeChanged(ThemePreference),
     Quit,
     QuitTimedOut,
-    /// Open or close the Start dialog over the main window.
+    /// Open or close the Start view in the main window's top row.
     ShowStart(bool),
     /// Re-fetch the loaded history.
     Refresh,
@@ -356,7 +356,7 @@ pub struct App {
     unsaved: bool,
     start_at_login_error: Option<String>,
     save_error: Option<String>,
-    /// The Start dialog shows over the main window.
+    /// The Start view shows in the main window's top row.
     start_open: bool,
     /// Detected OS theme; `None` until detected.
     os_theme: Option<Theme>,
@@ -611,7 +611,7 @@ impl App {
 
     /// A dialog over the main window's content.
     fn dialog_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.start_open || self.core_state.catch_up.is_some()
+        self.confirm_delete.is_some() || self.core_state.catch_up.is_some()
     }
 
     fn send(&mut self, command: Command) {
@@ -628,8 +628,6 @@ impl App {
         if self.dialog_open() {
             // A modal covers the rows: no editor stays open under it.
             self.inline = None;
-        }
-        if !self.start_open {
             self.start_form.close_value();
         }
         // The Dock icon goes first, so a window opened next can take focus.
@@ -662,6 +660,9 @@ impl App {
                 }
                 let mut effects = vec![Effect::SetWindowIcon(id)];
                 effects.extend(self.detect_theme());
+                if kind == WindowKind::Main && self.start_open {
+                    effects.push(Effect::Focus(ui::start_form::DESCRIPTION_ID));
+                }
                 if self.options.background {
                     effects.push(Effect::ReturnFocus);
                 }
@@ -691,8 +692,9 @@ impl App {
                 }
                 self.finish_quit()
             }
-            Message::ShowStart(open) => {
-                self.start_open = open;
+            Message::ShowStart(true) => self.open_start(),
+            Message::ShowStart(false) => {
+                self.start_open = false;
                 vec![]
             }
             Message::Refresh => {
@@ -883,6 +885,10 @@ impl App {
                 self.now = jiff::Timestamp::now();
                 let pomodoro = msg == ui::start_form::Msg::StartPomodoro;
                 match self.start_form.update(msg, &self.core_state, self.now) {
+                    ui::start_form::Outcome::Close => {
+                        self.start_open = false;
+                        vec![]
+                    }
                     ui::start_form::Outcome::Send(command) => {
                         self.send(command);
                         self.start_open = false;
@@ -959,7 +965,7 @@ impl App {
     }
 
     /// Any exit of the welcome dialog marks onboarding as done; finishing a
-    /// connection opens the main window with the Start dialog.
+    /// connection opens the main window with the Start view.
     fn finish_onboarding(&mut self, connected: bool) -> Vec<Effect> {
         self.welcome_adding = false;
         if !self.settings.onboarding_done {
@@ -971,8 +977,29 @@ impl App {
             effects.extend(self.close_window(id));
         }
         if connected {
-            self.start_open = true;
-            effects.extend(self.show(WindowKind::Main));
+            effects.extend(self.open_start());
+        }
+        effects
+    }
+
+    /// Shows the main window with the Start view open (afresh unless it
+    /// already was), its description focused.
+    fn open_start(&mut self) -> Vec<Effect> {
+        if !self.start_open {
+            self.start_form.reset();
+            // Before the first state the snapshot picks the default project.
+            if self.snapshots > 0 {
+                self.start_form.refresh(&self.core_state);
+            }
+        }
+        self.start_open = true;
+        self.inline = None;
+        // Its end input is hidden under the Start view.
+        self.running_view.reset();
+        self.now = jiff::Timestamp::now();
+        let mut effects = self.show(WindowKind::Main);
+        if matches!(self.windows.main, WindowState::Open(_)) {
+            effects.push(Effect::Focus(ui::start_form::DESCRIPTION_ID));
         }
         effects
     }
@@ -1257,10 +1284,7 @@ impl App {
                 }
                 vec![]
             }
-            MenuAction::StartForm => {
-                self.start_open = true;
-                self.show(WindowKind::Main)
-            }
+            MenuAction::StartForm => self.open_start(),
             MenuAction::About => self.show(WindowKind::About),
             MenuAction::OpenWindow => self.show(WindowKind::Main),
             MenuAction::Settings => self.show(WindowKind::Settings),
@@ -1540,8 +1564,16 @@ impl App {
             .pomodoro
             .due()
             .map(|due| wake_at(due).map(|()| Message::PomodoroDue));
-        let tick = (main_open && self.core_state.running.is_none())
-            .then(|| iced::time::every(status::MINUTE).map(|_| Message::Tick));
+        // While nothing runs (the status ticker covers a running entry);
+        // each second while the Start view shows an elapsed time.
+        let tick = (main_open && self.core_state.running.is_none()).then(|| {
+            let every = if self.start_open {
+                status::SECOND
+            } else {
+                status::MINUTE
+            };
+            iced::time::every(every).map(|_| Message::Tick)
+        });
         Subscription::batch(
             [core]
                 .into_iter()

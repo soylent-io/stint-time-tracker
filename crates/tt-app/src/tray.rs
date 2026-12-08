@@ -14,7 +14,7 @@ pub enum MenuAction {
     Stop,
     /// The recent project with this [`recent_key`].
     StartRecent(u64),
-    /// "Start…": the main window with the Start dialog.
+    /// "Start…": the main window with the Start view.
     StartForm,
     /// The break type with this [`break_key`].
     TakeBreak(u64),

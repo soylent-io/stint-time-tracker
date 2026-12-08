@@ -13,7 +13,7 @@ fn enable(s: &mut Setup) {
 }
 
 #[test]
-fn off_until_enabled_then_start_opens_the_dialog_with_nothing_running() {
+fn off_until_enabled_then_start_opens_the_start_view_with_nothing_running() {
     let mut s = linux();
     let mut rx = with_core(&mut s.app);
     let main = open_kind(&mut s.app, WindowKind::Main);
@@ -32,7 +32,7 @@ fn off_until_enabled_then_start_opens_the_dialog_with_nothing_running() {
     pick(&mut s.app, "pomodoro-start");
     assert!(s.app.start_open);
     assert!(s.app.pomodoro.phase().is_none(), "nothing runs yet");
-    // The dialog's Start Pomodoro starts the entry and the first phase.
+    // The Start view's Start Pomodoro starts the entry and the first phase.
     s.app
         .update(Message::StartForm(ui::start_form::Msg::StartPomodoro));
     assert!(matches!(next_command(&mut rx), Command::Start { .. }));

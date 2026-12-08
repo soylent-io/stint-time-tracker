@@ -2,9 +2,9 @@
 //! names and description (click to edit); Stop (now or at a chosen end
 //! time), and Take a break / End break.
 
-use iced::widget::{column, container, pick_list, row, text};
+use iced::widget::{Row, column, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tt_core::breaks;
 use tt_core::model::{BreakType, Rgb, TimeEntry};
 use tt_core::timer::{self, format_hms};
@@ -128,6 +128,39 @@ fn break_control<'a, M: Clone + 'static>(
     })
 }
 
+/// The elapsed time over `since` (when it started), opening `open` on a
+/// click.
+pub fn elapsed<'a, M: Clone + 'a>(
+    elapsed: SignedDuration,
+    since: String,
+    open: Option<M>,
+) -> Element<'a, M> {
+    inline_edit::value(
+        column![
+            text(format_hms(elapsed)).size(STYLE.title_size),
+            small(since),
+        ],
+        open,
+    )
+}
+
+/// The middle of the top row: the start at the left, the names over the
+/// description filling the rest.
+pub fn layout<'a, M: 'a>(
+    start: impl Into<Element<'a, M>>,
+    names: impl Into<Element<'a, M>>,
+    description: impl Into<Element<'a, M>>,
+) -> Row<'a, M> {
+    row![
+        start.into(),
+        column![names.into(), description.into()]
+            .spacing(super::style::LINE_GAP)
+            .width(Length::Fill),
+    ]
+    .spacing(STYLE.spacing)
+    .align_y(Alignment::Center)
+}
+
 /// The middle of the top row: elapsed time and start, names on one line
 /// (on the project's `color`) and the description, each edited in place on
 /// a click (the elapsed time and start open the start), unless
@@ -147,30 +180,22 @@ pub fn summary<'a, M: Clone + 'static>(
     let open = edit_blocked.is_none().then_some(entry.id);
     let since = inline_edit::times_editor(entry.id, editing, &core.capabilities.sync_modes, inline)
         .unwrap_or_else(|| {
-            inline_edit::value(
-                column![
-                    text(format_hms(now.duration_since(entry.start))).size(STYLE.title_size),
-                    small(format!("since {}", time.clock(entry.start))),
-                ],
+            elapsed(
+                now.duration_since(entry.start),
+                format!("since {}", time.clock(entry.start)),
                 open.map(|id| inline(inline_edit::Msg::Open(id, Target::Start))),
             )
         });
-    let content = row![
+    let content = layout(
         since,
-        column![
-            inline_edit::names(&title(entry), color, STYLE.text_size, open, editing, inline),
-            inline_edit::description(
-                &entry.description,
-                open.filter(|_| !entry.is_break()),
-                editing,
-                inline
-            ),
-        ]
-        .spacing(super::style::LINE_GAP)
-        .width(Length::Fill),
-    ]
-    .spacing(STYLE.spacing)
-    .align_y(Alignment::Center);
+        inline_edit::names(&title(entry), color, STYLE.text_size, open, editing, inline),
+        inline_edit::description(
+            &entry.description,
+            open.filter(|_| !entry.is_break()),
+            editing,
+            inline,
+        ),
+    );
     let content = style::blocked(content, edit_blocked);
     let col = column![content]
         .push(inline_edit::notice(

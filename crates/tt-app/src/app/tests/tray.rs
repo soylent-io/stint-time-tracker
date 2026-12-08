@@ -170,9 +170,15 @@ fn menu_actions_send_commands_and_open_windows() {
     assert_eq!(pick(&mut s.app, "start-form"), []);
     let id = open_kind(&mut s.app, WindowKind::Main);
     s.app.start_open = false;
-    assert_eq!(pick(&mut s.app, "start-form"), [Effect::FocusWindow(id)]);
-    assert!(s.app.start_open, "Start… opens the Start dialog");
-    // About opens its own window; the main window and its dialog stay.
+    assert_eq!(
+        pick(&mut s.app, "start-form"),
+        [
+            Effect::FocusWindow(id),
+            Effect::Focus(crate::ui::start_form::DESCRIPTION_ID)
+        ]
+    );
+    assert!(s.app.start_open, "Start… opens the Start view");
+    // About opens its own window; the main window and its Start view stay.
     assert_eq!(
         pick(&mut s.app, "about"),
         [Effect::OpenWindow(WindowKind::About)]

@@ -29,10 +29,10 @@ Settings SHALL provide work duration (default 25 min), short break (default 5 mi
 - **THEN** a 5-minute short break starts
 
 ### Requirement: Start links to time tracking
-Starting a Pomodoro SHALL start a work phase. If an entry is running, it SHALL keep it. If no entry is running, Start Pomodoro SHALL open the Start dialog, whose "Start Pomodoro" button (shown while Pomodoro is on) starts the entry and the work phase together.
+Starting a Pomodoro SHALL start a work phase. If an entry is running, it SHALL keep it. If no entry is running, Start Pomodoro SHALL open the Start view, whose "Start Pomodoro" button (shown while Pomodoro is on) starts the entry and the work phase together.
 
 #### Scenario: Nothing running
-- **WHEN** nothing is running, the user chooses Start Pomodoro, picks "Website" in the Start dialog and presses "Start Pomodoro"
+- **WHEN** nothing is running, the user chooses Start Pomodoro, picks "Website" in the Start view and presses "Start Pomodoro"
 - **THEN** a work phase begins and an entry for "Website" starts at the same time
 
 #### Scenario: Already tracking

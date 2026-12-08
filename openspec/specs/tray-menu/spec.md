@@ -52,11 +52,11 @@ Choosing an item in the Start recent submenu SHALL start a new entry at the curr
 - **THEN** the running entry stops at the current time and a new one starts for the picked project
 
 ### Requirement: Open start form and window from the tray
-"Start…" SHALL open the main window with the Start dialog shown; "Open Stint" SHALL open or focus the main window; Settings SHALL open the settings view; "About Stint" SHALL open the About window (see `app-shell`) without opening the main window.
+"Start…" SHALL open the main window with the Start view shown (see `time-tracking`); "Open Stint" SHALL open or focus the main window; Settings SHALL open the settings view; "About Stint" SHALL open the About window (see `app-shell`) without opening the main window.
 
 #### Scenario: Start form from tray
 - **WHEN** the user chooses "Start…"
-- **THEN** the main window comes to front with the Start dialog shown
+- **THEN** the main window comes to front with the Start view in its top row and the description focused
 
 #### Scenario: Open Stint
 - **WHEN** the main window is closed and the user chooses "Open Stint"

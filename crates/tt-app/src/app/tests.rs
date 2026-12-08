@@ -492,7 +492,7 @@ fn main_window_has_top_row_and_footer_without_app_commands() {
 }
 
 #[test]
-fn start_dialog_opens_cancels_and_closes_on_start() {
+fn start_view_opens_cancels_and_closes_on_start() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);
     let id = open(&mut app);
@@ -513,7 +513,7 @@ fn start_dialog_opens_cancels_and_closes_on_start() {
     assert!(matches!(next_command(&mut rx), Command::Start { .. }));
     assert!(!find(&app, id, "Description"), "closed after Start");
 
-    // Closing the window closes the dialog and its open value.
+    // Closing the window closes the Start view and its open value.
     click(&mut app, id, ui::START_BUTTON);
     click(&mut app, id, "No project");
     assert!(find_id(&app, id, ui::inline_edit::NAMES_ID));
@@ -524,6 +524,142 @@ fn start_dialog_opens_cancels_and_closes_on_start() {
     assert!(
         !find_id(&app, id, ui::inline_edit::NAMES_ID),
         "value closed"
+    );
+}
+
+#[test]
+fn start_view_takes_the_running_entrys_place() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    let id = open(&mut app);
+    // Opened from the window: no dialog, the description focused.
+    assert_eq!(
+        app.update(Message::ShowStart(true)),
+        [
+            Effect::FocusWindow(id),
+            Effect::Focus(ui::start_form::DESCRIPTION_ID)
+        ]
+    );
+    assert!(!app.dialog_open());
+    {
+        let mut ui = iced_test::simulator(app.view(id));
+        let refresh = ui
+            .find(iced::widget::Id::new(ui::REFRESH_ID))
+            .unwrap()
+            .bounds();
+        let elapsed = ui.find("00:00:00").unwrap().bounds();
+        let start = ui.find("Start").unwrap().bounds();
+        assert!(
+            refresh.x < elapsed.x && elapsed.x < start.x,
+            "in the top row"
+        );
+        assert!(ui.find(ui::START_BUTTON).is_err());
+    }
+    // Escape (no value open) through the window's root cancels.
+    app.update(Message::StartForm(ui::start_form::Msg::Description(
+        "planning".into(),
+    )));
+    let mut ui = iced_test::simulator(app.view(id));
+    ui.tap_key(iced::keyboard::Key::Named(
+        iced::keyboard::key::Named::Escape,
+    ));
+    let messages: Vec<_> = ui.into_messages().collect();
+    for m in messages {
+        app.update(m);
+    }
+    assert!(!app.start_open);
+    assert!(find(&app, id, ui::START_BUTTON));
+    assert!(
+        !commands(&mut rx)
+            .iter()
+            .any(|c| matches!(c, Command::Start { .. })),
+        "nothing started"
+    );
+    // Reopened: afresh.
+    app.update(Message::ShowStart(true));
+    assert_eq!(app.start_form.description, "");
+    // While an entry runs, the Start view stands in for it until Cancel.
+    let running = tt_core::model::TimeEntry::started(app.now - jiff::SignedDuration::from_mins(5));
+    core_state(
+        &mut app,
+        AppState {
+            running: Some(running),
+            ..state(vec![])
+        },
+    );
+    app.update(Message::ShowStart(false));
+    app.update(Message::Running(ui::running_entry::Msg::StopAt(true)));
+    app.update(Message::ShowStart(true));
+    assert!(!find(&app, id, "Stop at…") && find(&app, id, "Cancel"));
+    click(&mut app, id, "Cancel");
+    assert!(find(&app, id, "Stop at…"));
+}
+
+#[test]
+fn a_dialog_has_the_keys_over_the_start_view() {
+    let (mut app, _dir) = app();
+    let (id, done) = with_finished_entry(&mut app, tt_core::provider::Capabilities::default());
+    app.update(Message::ShowStart(true));
+    app.update(Message::StartForm(ui::start_form::Msg::Open(
+        ui::start_form::Field::Project,
+    )));
+    click(&mut app, id, ui::history::row_id("delete", done.id));
+    assert!(app.confirm_delete.is_some() && app.start_open);
+    assert!(
+        !find_id(&app, id, ui::inline_edit::NAMES_ID),
+        "the open value closed under the dialog"
+    );
+    let mut ui = iced_test::simulator(app.view(id));
+    // Focused before the dialog came, as when a catch-up offer arrives.
+    let _ = ui.click(iced::widget::Id::new(ui::start_form::DESCRIPTION_ID));
+    ui.typewrite("x");
+    for named in [
+        iced::keyboard::key::Named::Enter,
+        iced::keyboard::key::Named::Escape,
+    ] {
+        ui.tap_key(iced::keyboard::Key::Named(named));
+    }
+    let messages: Vec<_> = ui.into_messages().collect();
+    assert!(
+        !messages.iter().any(|m| matches!(m, Message::StartForm(_))),
+        "the dialog has the keys: {messages:?}"
+    );
+}
+
+#[test]
+fn start_view_before_the_first_state_gets_the_last_used_project() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    app.update(Message::ShowStart(true));
+    core_state(
+        &mut app,
+        AppState {
+            recent: tt_core::worker::Recent {
+                projects: vec!["Website".into()],
+                ..tt_core::worker::Recent::default()
+            },
+            ..AppState::default()
+        },
+    );
+    assert_eq!(app.start_form.project.to_string(), "Website");
+}
+
+#[test]
+fn start_view_opened_with_the_window_focuses_the_description() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    assert_eq!(
+        app.update(Message::ShowStart(true)),
+        [Effect::OpenWindow(WindowKind::Main)]
+    );
+    let id = window::Id::unique();
+    assert_eq!(
+        app.update(Message::WindowOpened(WindowKind::Main, id)),
+        [
+            Effect::SetWindowIcon(id),
+            Effect::DetectTheme,
+            Effect::Focus(ui::start_form::DESCRIPTION_ID)
+        ]
     );
 }
 
@@ -777,7 +913,7 @@ fn connect_from_welcome_verifies_saves_and_opens_main() {
         effects.contains(&Effect::FocusWindow(main)),
         "finishing opens the main window"
     );
-    assert!(find(&app, main, "Description"), "with the Start dialog");
+    assert!(find(&app, main, "Description"), "with the Start view");
     assert!(app.settings().onboarding_done);
 }
 
@@ -793,7 +929,7 @@ fn start_is_off_while_the_store_is_unreadable() {
         },
     );
     click(&mut app, id, ui::START_BUTTON);
-    assert!(!find(&app, id, "Description"), "no Start dialog");
+    assert!(!find(&app, id, "Description"), "no Start view");
 }
 
 #[test]
@@ -1969,13 +2105,13 @@ fn inline_client_project_enter_saves_escape_rolls_back() {
 }
 
 #[test]
-fn a_dialog_closes_the_inline_drop_down() {
+fn the_start_view_closes_the_inline_drop_down() {
     let (mut app, _dir) = app();
     let (id, _) = with_catalog_entry(&mut app);
     click(&mut app, id, "Intranet · Review");
     assert!(app.inline.is_some());
     app.update(Message::ShowStart(true));
-    assert!(app.inline.is_none(), "closed under the Start dialog");
+    assert!(app.inline.is_none(), "closed by the Start view");
 }
 
 mod idle;
@@ -2221,10 +2357,6 @@ fn every_dialog_has_one_right_aligned_row_of_equal_buttons() {
     click(&mut app, id, ui::history::row_id("delete", done.id));
     dialog_row(&app, id, &["Cancel", "Delete"], main);
     app.update(Message::ConfirmDelete(false));
-
-    click(&mut app, id, ui::START_BUTTON);
-    dialog_row(&app, id, &["Cancel", "Start"], main);
-    app.update(Message::ShowStart(false));
 
     core_state(
         &mut app,
