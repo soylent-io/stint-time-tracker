@@ -72,6 +72,8 @@ pub enum Message {
     CloseKind(WindowKind),
     WindowClosed(window::Id),
     WindowFocused,
+    /// Windows: the window's DPI changed.
+    WindowRescaled(window::Id),
     OsThemeDetected(Theme),
     ThemeChanged(ThemePreference),
     Quit,
@@ -153,6 +155,9 @@ pub enum Effect {
     CloseWindow(window::Id),
     /// A window sized to its content whose content grew.
     ResizeWindow(window::Id, Size),
+    /// Windows: give the window the exe's icon at its current DPI (once open, and
+    /// when its DPI changes).
+    SetWindowIcon(window::Id),
     DetectTheme,
     /// Background launch: give focus back to the previously active app.
     ReturnFocus,
@@ -655,7 +660,8 @@ impl App {
                     self.now = jiff::Timestamp::now();
                     self.send(Command::WindowOpened);
                 }
-                let mut effects = self.detect_theme();
+                let mut effects = vec![Effect::SetWindowIcon(id)];
+                effects.extend(self.detect_theme());
                 if self.options.background {
                     effects.push(Effect::ReturnFocus);
                 }
@@ -668,6 +674,7 @@ impl App {
             },
             Message::WindowClosed(id) => self.forget_window(id, true),
             Message::WindowFocused => self.detect_theme(),
+            Message::WindowRescaled(id) => vec![Effect::SetWindowIcon(id)],
             Message::OsThemeDetected(theme) => {
                 self.os_theme = Some(theme);
                 vec![]
@@ -1420,11 +1427,9 @@ impl App {
                 Effect::OpenWindow(kind) => {
                     let (id, open) = window::open(window_settings(kind));
                     self.window_requested(kind, id);
-                    let open = open.map(move |id| Message::WindowOpened(kind, id));
-                    #[cfg(windows)]
-                    let open = open.chain(set_window_icon(id));
-                    open
+                    open.map(move |id| Message::WindowOpened(kind, id))
                 }
+                Effect::SetWindowIcon(id) => set_window_icon(id),
                 Effect::FocusWindow(id) => window::gain_focus(id),
                 Effect::CloseWindow(id) => window::close(id),
                 Effect::ResizeWindow(id, size) => window::resize(id, size),
@@ -1488,8 +1493,10 @@ impl App {
         let windows = [
             window::close_requests().map(Message::CloseRequested),
             window::close_events().map(Message::WindowClosed),
-            window::events().filter_map(|(_, event)| {
-                matches!(event, window::Event::Focused).then_some(Message::WindowFocused)
+            window::events().filter_map(|(id, event)| match event {
+                window::Event::Focused => Some(Message::WindowFocused),
+                window::Event::Rescaled(_) if cfg!(windows) => Some(Message::WindowRescaled(id)),
+                _ => None,
             }),
         ];
         // On macOS Cmd+Q belongs to the app menu and arrives as `TerminateRequested`.
@@ -1655,8 +1662,29 @@ fn window_settings(kind: WindowKind) -> window::Settings {
             application_id: tt_core::dirs::APP_ID.to_owned(),
             ..Default::default()
         },
+        // Windows: the small icon from creation on; `set_window_icon` adds the big one
+        // once the window is open.
+        #[cfg(windows)]
+        icon: creation_icon(),
         ..window::Settings::default()
     }
+}
+
+/// The app icon for window creation: the window shows before
+/// [`Effect::SetWindowIcon`] runs.
+#[cfg(windows)]
+fn creation_icon() -> Option<window::Icon> {
+    let asset = tt_platform::tray::icons::Asset {
+        png: include_bytes!("../../../packaging/icons/hicolor/32x32/apps/io.soylent.stint.png"),
+        template: false,
+    };
+    asset
+        .decode()
+        .and_then(|rgba| {
+            window::icon::from_rgba(rgba.pixels, rgba.width, rgba.height).map_err(|e| e.to_string())
+        })
+        .inspect_err(|e| tracing::warn!("window icon: {e}"))
+        .ok()
 }
 
 /// Gives window `id` the exe's embedded icon on Windows (see
@@ -1674,6 +1702,11 @@ fn set_window_icon(id: window::Id) -> Task<Message> {
         }
     })
     .discard()
+}
+
+#[cfg(not(windows))]
+fn set_window_icon(_: window::Id) -> Task<Message> {
+    Task::none()
 }
 
 async fn apply_start_at_login(enabled: bool) -> Result<(), String> {

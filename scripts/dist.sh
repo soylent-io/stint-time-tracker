@@ -8,7 +8,8 @@
 # the binaries come back, to dist/target/<triple>/release/. Installers are made by the
 # package-*.sh scripts, e.g. on a Mac:
 #   CARGO_TARGET_DIR=dist/target scripts/package-macos.sh --target aarch64-apple-darwin --no-build
-# Requires: acola (ACOLA, default ~/bin/acola) and the toolchains on the host.
+# Requires: acola (ACOLA, default ~/bin/acola) and the toolchains on the host; Windows
+# also needs llvm-rc there (or RC_PATH), which embeds the exe's icon and version info.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

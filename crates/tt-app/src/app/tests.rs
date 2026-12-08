@@ -45,7 +45,7 @@ fn open(app: &mut App) -> window::Id {
     let id = window::Id::unique();
     assert_eq!(
         app.update(Message::WindowOpened(WindowKind::Main, id)),
-        [Effect::DetectTheme]
+        [Effect::SetWindowIcon(id), Effect::DetectTheme]
     );
     id
 }
@@ -128,12 +128,14 @@ fn background_launch_never_takes_focus() {
         ..deps(&dir)
     });
     app.update(Message::Activate);
+    let id = window::Id::unique();
     assert_eq!(
-        app.update(Message::WindowOpened(
-            WindowKind::Main,
-            window::Id::unique()
-        )),
-        [Effect::DetectTheme, Effect::ReturnFocus]
+        app.update(Message::WindowOpened(WindowKind::Main, id)),
+        [
+            Effect::SetWindowIcon(id),
+            Effect::DetectTheme,
+            Effect::ReturnFocus
+        ]
     );
     assert_eq!(app.update(Message::Activate), []);
 }
@@ -182,6 +184,16 @@ fn theme_follows_detection() {
 }
 
 #[test]
+fn rescaled_window_gets_its_icon_again() {
+    let (mut app, _dir) = app();
+    let id = window::Id::unique();
+    assert_eq!(
+        app.update(Message::WindowRescaled(id)),
+        [Effect::SetWindowIcon(id)]
+    );
+}
+
+#[test]
 fn focus_rereads_os_theme_only_for_system_setting() {
     let (mut app, _dir) = app();
     assert_eq!(app.update(Message::WindowFocused), [Effect::DetectTheme]);
@@ -189,7 +201,10 @@ fn focus_rereads_os_theme_only_for_system_setting() {
     app.update(Message::ThemeChanged(ThemePreference::Light));
     assert_eq!(app.update(Message::WindowFocused), []);
     let id = window::Id::unique();
-    assert_eq!(app.update(Message::WindowOpened(WindowKind::Main, id)), []);
+    assert_eq!(
+        app.update(Message::WindowOpened(WindowKind::Main, id)),
+        [Effect::SetWindowIcon(id)]
+    );
 }
 
 #[test]
