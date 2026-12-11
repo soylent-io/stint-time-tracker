@@ -171,7 +171,7 @@ fn pomodoro_item(pomodoro: Option<bool>) -> MenuItem {
     }
 }
 
-/// The tray menu: Open Stint, summary, Start…, Start recent ▸, Stop, the
+/// The tray menu: Open Stint and the summary, then Start…, Start recent ▸, Stop, the
 /// break item (with `breaks`), the Pomodoro item, Settings, About, Quit.
 /// Check for updates stays hidden until its feature exists.
 pub fn menu(
@@ -199,8 +199,8 @@ pub fn menu(
     let writable = state.store_error.is_none();
     let mut items = vec![
         MenuItem::action(OPEN, "Open Stint", true),
-        MenuItem::separator(),
         MenuItem::action(SUMMARY, summary(state, time), false),
+        MenuItem::separator(),
         MenuItem::action(START_FORM, "Start…", true),
         MenuItem::submenu(START, "Start recent", writable, start_items),
         MenuItem::action(STOP, "Stop", writable && state.running.is_some()),
@@ -258,7 +258,7 @@ mod tests {
 
     use super::*;
 
-    const SUMMARY_INDEX: usize = 2;
+    const SUMMARY_INDEX: usize = 1;
     const START_INDEX: usize = 4;
     const STOP_INDEX: usize = 5;
     const BREAK_INDEX: usize = 6;
@@ -302,6 +302,8 @@ mod tests {
         };
         assert_eq!(start.len(), 1);
         assert!(!start[0].enabled, "placeholder only");
+        // Open Stint and the summary form the first section.
+        assert!(matches!(menu.items[2].kind, ItemKind::Separator));
     }
 
     #[test]

@@ -18,7 +18,7 @@ The app SHALL show an icon in the macOS menu bar, the Windows notification area,
 - **THEN** the tray icon disappears and the process exits
 
 ### Requirement: Tray menu contents
-The tray menu SHALL contain, in order: "Open Stint", a summary of the running entry (or "Not tracking"), "Start…", a "Start recent" submenu listing up to 5 recent project combinations, Stop, a break item, a Pomodoro item, Settings, "About Stint", Quit. The break item SHALL read "End break" while a break runs and "Take a break" otherwise (a submenu of break types when there are several); it SHALL be shown when breaks are available (see `breaks`), and as "End break" whenever a break runs. The Pomodoro item SHALL be shown only while Pomodoro is enabled: "Start Pomodoro", or a "Pomodoro" submenu with Skip and Stop Pomodoro while a Pomodoro is active (see `pomodoro`). The Check for updates item SHALL stay hidden until that feature exists.
+The tray menu SHALL contain, in order: "Open Stint" and a summary of the running entry (or "Not tracking") as its first section, then "Start…", a "Start recent" submenu listing up to 5 recent project combinations, Stop, a break item, a Pomodoro item, Settings, "About Stint", Quit. The break item SHALL read "End break" while a break runs and "Take a break" otherwise (a submenu of break types when there are several); it SHALL be shown when breaks are available (see `breaks`), and as "End break" whenever a break runs. The Pomodoro item SHALL be shown only while Pomodoro is enabled: "Start Pomodoro", or a "Pomodoro" submenu with Skip and Stop Pomodoro while a Pomodoro is active (see `pomodoro`). The Check for updates item SHALL stay hidden until that feature exists.
 
 #### Scenario: Menu while tracking
 - **WHEN** an entry is running and the user opens the tray menu
@@ -30,7 +30,7 @@ The tray menu SHALL contain, in order: "Open Stint", a summary of the running en
 
 #### Scenario: Menu order
 - **WHEN** the user opens the tray menu
-- **THEN** "Open Stint" is the first item, "Start…", "Start recent" and "Stop" follow the summary in that order, and Settings, "About Stint" (no trailing "…") and Quit come last
+- **THEN** "Open Stint" is the first item and the summary is in its section, "Start…", "Start recent" and "Stop" follow the summary in that order, and Settings, "About Stint" (no trailing "…") and Quit come last
 
 #### Scenario: Break item
 - **WHEN** breaks are available and a work entry runs
