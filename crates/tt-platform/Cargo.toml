@@ -31,7 +31,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 # Desktop notifications; Linux uses zbus directly (notify-rust would add zbus 6).
 notify-rust = { version = "4", default-features = false }
 # Re-exports muda as `tray_icon::menu`; no GTK (Linux uses ksni).
-tray-icon = { version = "0.27", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Same versions as interprocess, so nothing is built twice.
