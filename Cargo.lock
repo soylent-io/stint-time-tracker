@@ -5069,7 +5069,7 @@ version = "26.12.0-rc3"
 dependencies = [
  "apple-native-keyring-store",
  "auto-launch",
- "block2 0.5.1",
+ "block2 0.6.2",
  "interprocess",
  "keyring-core",
  "ksni",
