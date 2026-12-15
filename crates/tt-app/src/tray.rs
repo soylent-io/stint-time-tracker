@@ -180,30 +180,24 @@ pub fn menu(
     breaks: &[BreakType],
     pomodoro: Option<bool>,
 ) -> TrayMenu {
-    // The running combination is left out: picking it would only split the entry.
-    let running = state.running.as_ref().map(|e| RecentProject {
-        client: e.client.clone(),
-        project: e.project.clone(),
-        activity: e.activity.clone(),
-    });
     let mut start_items: Vec<_> = state
         .recent
         .combinations
         .iter()
-        .filter(|r| Some(*r) != running.as_ref())
         .map(|r| MenuItem::action(recent_id(r), recent_label(r), true))
         .collect();
     if start_items.is_empty() {
         start_items.push(MenuItem::action("", "No recent projects", false));
     }
     let writable = state.store_error.is_none();
+    let running = state.running.is_some();
     let mut items = vec![
         MenuItem::action(OPEN, "Open Stint", true),
         MenuItem::action(SUMMARY, summary(state, time), false),
         MenuItem::separator(),
-        MenuItem::action(START_FORM, "Start…", true),
-        MenuItem::submenu(START, "Start recent", writable, start_items),
-        MenuItem::action(STOP, "Stop", writable && state.running.is_some()),
+        MenuItem::action(START_FORM, "Start…", !running),
+        MenuItem::submenu(START, "Start recent", writable && !running, start_items),
+        MenuItem::action(STOP, "Stop", writable && running),
     ];
     items.extend(break_item(state, breaks, writable));
     items.extend([
@@ -331,21 +325,10 @@ mod tests {
         );
         assert!(!menu.items[SUMMARY_INDEX].enabled);
         assert!(menu.items[STOP_INDEX].enabled, "Stop");
-        let ItemKind::Submenu(start) = &menu.items[START_INDEX].kind else {
-            panic!("Start recent is a submenu")
-        };
-        let recent: Vec<_> = start
-            .iter()
-            .map(|i| (i.id.clone(), i.label.as_str()))
-            .collect();
-        let combos = &state.recent.combinations;
-        assert_eq!(
-            recent,
-            [
-                (recent_id(&combos[0]), "Acme / Website"),
-                (recent_id(&combos[2]), "Docs")
-            ],
-            "running combination left out"
+        assert!(!menu.items[START_INDEX - 1].enabled, "Start… while running");
+        assert!(
+            !menu.items[START_INDEX].enabled,
+            "Start recent while running"
         );
     }
 

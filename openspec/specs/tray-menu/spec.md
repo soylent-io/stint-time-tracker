@@ -22,11 +22,11 @@ The tray menu SHALL contain, in order: "Open Stint" and a summary of the running
 
 #### Scenario: Menu while tracking
 - **WHEN** an entry is running and the user opens the tray menu
-- **THEN** the item after "Open Stint" shows the entry's project (or description) and start time, and Stop is enabled
+- **THEN** the item after "Open Stint" shows the entry's project (or description) and start time, Stop is enabled, and "Start…" and "Start recent" are disabled
 
 #### Scenario: Menu while idle
 - **WHEN** no entry is running and the user opens the tray menu
-- **THEN** the item after "Open Stint" reads "Not tracking" and Stop is disabled
+- **THEN** the item after "Open Stint" reads "Not tracking", Stop is disabled, and "Start…" and "Start recent" are enabled
 
 #### Scenario: Menu order
 - **WHEN** the user opens the tray menu
