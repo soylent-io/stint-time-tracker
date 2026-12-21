@@ -22,14 +22,18 @@ The app SHALL let the user edit an entry's start date and time, end date and tim
 - **THEN** no dialog opens over the window; the value turns into its input where it was shown
 
 ### Requirement: Edit time validation
-The end MUST be later than the start, and neither MUST be in the future. While edited times are invalid, the reason SHALL be shown in place under the edited entry and Enter SHALL NOT save.
+The end MUST be later than the start, and the start MUST NOT be in the future; the end MAY be in the future. While edited times are invalid, the reason SHALL be shown in place under the edited entry and Enter SHALL NOT save.
 
 #### Scenario: End before start
 - **WHEN** the user sets the end earlier than the start
 - **THEN** the row says the end must be after the start, and Enter saves nothing
 
 #### Scenario: Future end
-- **WHEN** the user sets the end later than now
+- **WHEN** the user sets a finished entry's end later than now
+- **THEN** Enter saves the entry
+
+#### Scenario: Future start
+- **WHEN** the user sets the start later than now
 - **THEN** the row says the time cannot be in the future, and Enter saves nothing
 
 ### Requirement: Overlap warning

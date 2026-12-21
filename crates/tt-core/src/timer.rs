@@ -211,8 +211,8 @@ fn check_fields(
     }
 }
 
-/// Checks an edit: the provider allows editing, no time is in the future,
-/// the end is after the start, a running entry stays running and a finished
+/// Checks an edit: the provider allows editing, the start is not in the
+/// future (the end may be), the end is after the start, a running entry stays running and a finished
 /// one keeps an end, and the fields fit the provider.
 pub fn check_edit(
     before: &TimeEntry,
@@ -228,7 +228,6 @@ pub fn check_edit(
     match (before.end, after.end) {
         (None, Some(_)) => return Err(TimeError::RunningHasNoEnd),
         (Some(_), None) => return Err(TimeError::EndRequired),
-        (_, Some(end)) if end > now => return Err(TimeError::Future),
         (_, Some(end)) if end <= after.start => return Err(TimeError::EndBeforeStart),
         _ => {}
     }
@@ -444,7 +443,8 @@ mod tests {
         );
         assert_eq!(
             check(&before, &edited(at(9, 0), Some(at(18, 1)))),
-            Err(TimeError::Future)
+            Ok(()),
+            "the end may be in the future"
         );
         assert_eq!(
             check(&before, &edited(at(18, 1), None)),
