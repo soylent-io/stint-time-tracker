@@ -1,2 +1,2 @@
-# acola (remote builds on builder-dev): keep build output on the build host.
-output_dirs = ["target"]
+# acola (remote builds on builder-linux): keep build output on the build host.
+pull_files = ["!target/"]
