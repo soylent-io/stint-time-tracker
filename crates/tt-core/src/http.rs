@@ -21,7 +21,11 @@ pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// it would turn writes into GETs).
 pub fn client() -> reqwest::Client {
     // Process-wide rustls provider; a second install is a no-op error.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // Deprecated for lacking post-quantum key exchange; kept because aws-lc-rs
+    // needs a C/CMake toolchain.
+    #[expect(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.install_default();
     reqwest::Client::builder()
         .timeout(TIMEOUT)
         .user_agent(concat!("stint/", env!("CARGO_PKG_VERSION")))
