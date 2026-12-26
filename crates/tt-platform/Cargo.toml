@@ -20,7 +20,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
 objc2-foundation = { version = "0.2", features = ["NSThread", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
-block2 = "0.5"
+block2 = "0.6"
 
 # tray-icon's versions, for the menu bar item's font.
 objc2-06 = { package = "objc2", version = "0.6" }
