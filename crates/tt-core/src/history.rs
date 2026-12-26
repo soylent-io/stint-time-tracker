@@ -59,34 +59,77 @@ fn page_of(date: Date, today: Date) -> usize {
     usize::try_from(i64::from(days) / PAGE_DAYS).unwrap_or(usize::MAX)
 }
 
+/// Work and break time, summed separately.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub work: SignedDuration,
+    pub breaks: SignedDuration,
+}
+
+impl Totals {
+    /// Adds `time` spent on `entry`.
+    fn add(&mut self, entry: &TimeEntry, time: SignedDuration) {
+        if entry.is_break() {
+            self.breaks += time;
+        } else {
+            self.work += time;
+        }
+    }
+
+    /// Today's totals so far: these plus the `running` entry's time since
+    /// the start of `today` (none if it starts after `now`, e.g. once the
+    /// clock was set back).
+    #[must_use]
+    pub fn with_running(
+        mut self,
+        running: &TimeEntry,
+        now: Timestamp,
+        today: Date,
+        tz: &TimeZone,
+    ) -> Self {
+        let from = running.start.max(start_of_day(today, tz));
+        self.add(running, now.duration_since(from).max(SignedDuration::ZERO));
+        self
+    }
+}
+
 /// A day header with the entries that ended that day, newest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Day<'a> {
     pub date: Date,
-    /// Work time inside this day (entries split at midnight).
-    pub total: SignedDuration,
-    /// Break time inside this day, never part of `total`.
-    pub breaks: SignedDuration,
+    /// Time inside this day (entries split at midnight).
+    pub totals: Totals,
     pub entries: Vec<&'a TimeEntry>,
 }
 
 /// Groups finished entries, given newest end first, by the local day of
 /// their end, newest day first. Every day an entry covers gets a header,
 /// also one where no entry ends (the start day of an overnight entry), but
-/// none before `first` (the oldest loaded day). Totals count only each entry's time inside the day; work and break time
-/// are summed separately.
-pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone, first: Date) -> Vec<Day<'a>> {
+/// none before `first` (the oldest loaded day). Totals count only each
+/// entry's time inside the day; work and break time are summed separately.
+///
+/// The `running` entry is listed under no day, but the days it covers up to
+/// `today` get headers too, and those before `today` count its time. Its
+/// time today grows with the clock: see [`Totals::with_running`].
+pub fn days<'a>(
+    entries: &'a [TimeEntry],
+    running: Option<&'a TimeEntry>,
+    tz: &TimeZone,
+    first: Date,
+    today: Date,
+) -> Vec<Day<'a>> {
     let mut days: std::collections::BTreeMap<Date, Day<'a>> = std::collections::BTreeMap::new();
-    for entry in entries {
-        let Some(end) = entry.end else { continue };
+    let finished = entries.iter().filter_map(|e| Some((e, e.end?)));
+    // Up to the start of today: a header for today, but no time.
+    let running = running.map(|e| (e, start_of_day(today, tz)));
+    for (entry, end) in finished.chain(running) {
         let end_date = local_date(end, tz);
         let start_date = local_date(entry.start, tz).max(first).min(end_date);
         let mut date = start_date;
         loop {
             let day = days.entry(date).or_insert_with(|| Day {
                 date,
-                total: SignedDuration::ZERO,
-                breaks: SignedDuration::ZERO,
+                totals: Totals::default(),
                 entries: Vec::new(),
             });
             // Day bounds only for an entry that crosses midnight.
@@ -99,15 +142,12 @@ pub fn days<'a>(entries: &'a [TimeEntry], tz: &TimeZone, first: Date) -> Vec<Day
                 )
             };
             if to > from {
-                let sum = if entry.is_break() {
-                    &mut day.breaks
-                } else {
-                    &mut day.total
-                };
-                *sum += to.duration_since(from);
+                day.totals.add(entry, to.duration_since(from));
             }
             if date >= end_date {
-                day.entries.push(entry);
+                if entry.end.is_some() {
+                    day.entries.push(entry);
+                }
                 break;
             }
             let Ok(next) = date.tomorrow() else { break };
@@ -200,6 +240,11 @@ mod tests {
     use crate::store::tests::finished as entry;
     use crate::timer::format_hms;
 
+    /// The days of `entries`, with nothing running.
+    fn grouped<'a>(entries: &'a [TimeEntry], tz: &TimeZone, first: Date) -> Vec<Day<'a>> {
+        days(entries, None, tz, first, jiff::civil::date(2026, 11, 30))
+    }
+
     #[test]
     fn groups_by_end_day_with_totals() {
         let tz = TimeZone::UTC;
@@ -208,12 +253,12 @@ mod tests {
             entry(t(2, 9, 30), t(2, 11, 0)),
             entry(t(1, 9, 0), t(1, 10, 0)),
         ];
-        let days = days(&entries, &tz, Date::MIN);
+        let days = grouped(&entries, &tz, Date::MIN);
         assert_eq!(days.len(), 2);
         assert_eq!(days[0].date, jiff::civil::date(2026, 11, 2));
         assert_eq!(days[0].entries.len(), 2);
-        assert_eq!(format_hms(days[0].total), "03:30:00");
-        assert_eq!(format_hms(days[1].total), "01:00:00");
+        assert_eq!(format_hms(days[0].totals.work), "03:30:00");
+        assert_eq!(format_hms(days[1].totals.work), "01:00:00");
         assert_eq!(rows_per_page(&days, 1, jiff::civil::date(2026, 11, 2)), [5]);
     }
 
@@ -229,11 +274,11 @@ mod tests {
             lunch,
             entry(t(2, 9, 0), t(2, 12, 30)),
         ];
-        let days = days(&entries, &tz, Date::MIN);
+        let days = grouped(&entries, &tz, Date::MIN);
         assert_eq!(days.len(), 1);
         assert_eq!(days[0].entries.len(), 3);
-        assert_eq!(format_hms(days[0].total), "07:25:00");
-        assert_eq!(format_hms(days[0].breaks), "00:35:00");
+        assert_eq!(format_hms(days[0].totals.work), "07:25:00");
+        assert_eq!(format_hms(days[0].totals.breaks), "00:35:00");
     }
 
     #[test]
@@ -244,10 +289,10 @@ mod tests {
             entry(t(1, 23, 30), t(2, 1, 15)),
             entry(t(1, 10, 0), t(1, 11, 0)),
         ];
-        let days = days(&entries, &tz, Date::MIN);
+        let days = grouped(&entries, &tz, Date::MIN);
         assert_eq!(days[0].entries.len(), 2, "listed under the end day");
-        assert_eq!(format_hms(days[0].total), "02:15:00");
-        assert_eq!(format_hms(days[1].total), "01:30:00");
+        assert_eq!(format_hms(days[0].totals.work), "02:15:00");
+        assert_eq!(format_hms(days[1].totals.work), "01:30:00");
         assert_eq!(days_spanned(&entries[1], &tz), 1);
         assert_eq!(days_spanned(&entries[0], &tz), 0);
     }
@@ -259,8 +304,8 @@ mod tests {
                 (
                     d.date.day(),
                     d.entries.len(),
-                    format_hms(d.total),
-                    format_hms(d.breaks),
+                    format_hms(d.totals.work),
+                    format_hms(d.totals.breaks),
                 )
             })
             .collect()
@@ -274,7 +319,7 @@ mod tests {
     fn overnight_entry_alone_gets_its_start_day() {
         let entries = [entry(t(1, 22, 0), t(2, 1, 0))];
         assert_eq!(
-            summary(&days(&entries, &TimeZone::UTC, Date::MIN)),
+            summary(&grouped(&entries, &TimeZone::UTC, Date::MIN)),
             [
                 (2, 1, s("01:00:00"), s("00:00:00")),
                 (1, 0, s("02:00:00"), s("00:00:00")),
@@ -290,7 +335,7 @@ mod tests {
             entry(t(2, 9, 0), t(2, 10, 0)),
         ];
         assert_eq!(
-            summary(&days(&entries, &TimeZone::UTC, Date::MIN)),
+            summary(&grouped(&entries, &TimeZone::UTC, Date::MIN)),
             [
                 (4, 1, s("02:00:00"), s("00:00:00")),
                 (3, 0, s("24:00:00"), s("00:00:00")),
@@ -299,7 +344,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            summary(&days(
+            summary(&grouped(
                 &entries[..1],
                 &TimeZone::UTC,
                 jiff::civil::date(2026, 11, 3)
@@ -319,12 +364,57 @@ mod tests {
             break_type: Some("Night".into()),
         };
         assert_eq!(
-            summary(&days(&[lunch], &TimeZone::UTC, Date::MIN)),
+            summary(&grouped(&[lunch], &TimeZone::UTC, Date::MIN)),
             [
                 (2, 1, s("00:00:00"), s("00:30:00")),
                 (1, 0, s("00:00:00"), s("01:00:00")),
             ]
         );
+    }
+
+    #[test]
+    fn running_entry_counts_in_every_day_it_covers() {
+        let tz = TimeZone::UTC;
+        let today = jiff::civil::date(2026, 11, 3);
+        let entries = [entry(t(1, 9, 0), t(1, 10, 0))];
+        let running = TimeEntry::started(t(1, 22, 0));
+        assert_eq!(
+            summary(&days(&entries, Some(&running), &tz, Date::MIN, today)),
+            [
+                (3, 0, s("00:00:00"), s("00:00:00")),
+                (2, 0, s("24:00:00"), s("00:00:00")),
+                (1, 1, s("03:00:00"), s("00:00:00")),
+            ],
+            "today's header without its time, which grows"
+        );
+        let time = |now| {
+            format_hms(
+                Totals::default()
+                    .with_running(&running, now, today, &tz)
+                    .work,
+            )
+        };
+        assert_eq!(time(t(3, 1, 15)), "01:15:00", "since midnight");
+    }
+
+    #[test]
+    fn running_entry_started_today() {
+        let tz = TimeZone::UTC;
+        let today = jiff::civil::date(2026, 11, 3);
+        let running = TimeEntry::started(t(3, 9, 0));
+        assert_eq!(
+            summary(&days(&[], Some(&running), &tz, Date::MIN, today)),
+            [(3, 0, s("00:00:00"), s("00:00:00"))]
+        );
+        let time = |now| {
+            format_hms(
+                Totals::default()
+                    .with_running(&running, now, today, &tz)
+                    .work,
+            )
+        };
+        assert_eq!(time(t(3, 10, 30)), "01:30:00");
+        assert_eq!(time(t(3, 8, 0)), "00:00:00", "clock set back");
     }
 
     #[test]
@@ -340,7 +430,7 @@ mod tests {
         };
         let entries = [entry(local(28, 22), local(30, 1))];
         assert_eq!(
-            summary(&days(&entries, &tz, Date::MIN)),
+            summary(&grouped(&entries, &tz, Date::MIN)),
             [
                 (30, 1, s("01:00:00"), s("00:00:00")),
                 (29, 0, s("23:00:00"), s("00:00:00")),
@@ -353,10 +443,13 @@ mod tests {
     fn days_follow_the_time_zone() {
         // 23:30 UTC on Nov 1 is 00:30 on Nov 2 in Berlin.
         let entries = [entry(t(1, 22, 0), t(1, 23, 30))];
-        assert_eq!(days(&entries, &TimeZone::UTC, Date::MIN)[0].date.day(), 1);
-        let berlin = days(&entries, &berlin(), Date::MIN);
+        assert_eq!(
+            grouped(&entries, &TimeZone::UTC, Date::MIN)[0].date.day(),
+            1
+        );
+        let berlin = grouped(&entries, &berlin(), Date::MIN);
         assert_eq!(berlin[0].date.day(), 2);
-        assert_eq!(format_hms(berlin[0].total), "00:30:00");
+        assert_eq!(format_hms(berlin[0].totals.work), "00:30:00");
     }
 
     #[test]
@@ -366,8 +459,8 @@ mod tests {
         let start = start_of_day(jiff::civil::date(2026, 10, 25), &tz);
         let end = start_of_day(jiff::civil::date(2026, 10, 26), &tz);
         let entries = [entry(start, end - SignedDuration::from_secs(60))];
-        let days = days(&entries, &tz, Date::MIN);
-        assert_eq!(format_hms(days[0].total), "24:59:00");
+        let days = grouped(&entries, &tz, Date::MIN);
+        assert_eq!(format_hms(days[0].totals.work), "24:59:00");
         assert_eq!(days_spanned(&entries[0], &tz), 0);
     }
 
@@ -421,7 +514,7 @@ mod tests {
             entry(t(10, 9, 0), t(10, 10, 0)),
         ];
         let rows = rows_per_page(
-            &days(&entries, &tz, Date::MIN),
+            &grouped(&entries, &tz, Date::MIN),
             3,
             jiff::civil::date(2026, 11, 30),
         );

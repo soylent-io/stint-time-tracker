@@ -58,6 +58,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 39 | ⬜ | [add-mobile-touch-layout](../changes/add-mobile-touch-layout/proposal.md) | Phone widths, touch-sized controls, editing without Escape or hover, insets and keyboard | 37 |  |
 | 40 | ⬜ | [add-mobile-background](../changes/add-mobile-background/proposal.md) | Suspend and resume, Pomodoro kept, scheduled notifications | 37, 38 |  |
 | 41 | ⬜ | [add-mobile-release](../changes/add-mobile-release/proposal.md) | Icons, versions, signing, TestFlight and APK in the release workflow | 39, 40 |  |
+| 42 | ✅ | [live-today-total](../changes/archive/2026-12-22-live-today-total/proposal.md) | Day totals include the running entry: the history's Today header shows the time worked today so far and grows every second; a running break counts as break time | 33 |  |
 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.
 

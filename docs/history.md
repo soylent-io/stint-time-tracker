@@ -6,6 +6,7 @@ Below its top row, the main window lists your finished entries. A running entry 
 
 - Entries are sorted by **end time**, newest first.
 - They are grouped under day headers ("Today", "Yesterday", then the date) in your computer's time zone. Each header shows that day's total as `HH:MM:SS`.
+- Totals include the running entry, so the one beside **Today** is the time you worked today so far and grows while an entry runs. A running break counts as break time, not as work.
 - An entry belongs to the day it **ended**.
 - Every day an entry covers has a header, also a day on which no entry ended (the start day of an overnight entry): that header shows the day's total and no rows.
 
