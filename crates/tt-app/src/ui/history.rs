@@ -1,5 +1,6 @@
 //! History: finished entries grouped by day, newest end first, loaded in
-//! pages while scrolling. The running entry is shown above it.
+//! pages while scrolling. The running entry is shown above it and counts in
+//! the day totals.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use tt_core::history::{self, SyncMark};
+use tt_core::history::{self, SyncMark, Totals};
 use tt_core::model::{AccountId, Catalog, EntryId, Rgb, TimeEntry};
 use tt_core::timer::{self, format_hms};
 use tt_core::worker::{AppState, Command};
@@ -23,6 +24,8 @@ use super::style::{self, STYLE, body, small, with_tooltip};
 /// Estimated row height, for "within 10 rows of the end".
 const ROW_HEIGHT: f32 = 44.0;
 const PRELOAD_ROWS: f32 = 10.0;
+/// Space between day headers and rows.
+const LIST_GAP: f32 = STYLE.spacing / 2.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Msg {
@@ -64,6 +67,8 @@ struct Inputs {
     history: Arc<Vec<TimeEntry>>,
     /// For the project colors.
     catalog: Arc<Catalog>,
+    /// The running entry's start and whether it is a break.
+    running: Option<(Timestamp, bool)>,
     pages: usize,
     current: Option<AccountId>,
     activities: bool,
@@ -82,6 +87,7 @@ impl Inputs {
     fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.history, &other.history)
             && Arc::ptr_eq(&self.catalog, &other.catalog)
+            && self.running == other.running
             && self.pages == other.pages
             && self.current == other.current
             && self.activities == other.activities
@@ -95,8 +101,10 @@ impl Inputs {
 
 #[derive(Debug)]
 struct DayRows {
+    date: Date,
     label: String,
-    total: String,
+    /// Without the running entry's time today.
+    totals: Totals,
     rows: Vec<RowData>,
 }
 
@@ -148,6 +156,7 @@ impl HistoryView {
         let inputs = Inputs {
             history: core.history.clone(),
             catalog: core.catalog.clone(),
+            running: core.running.as_ref().map(|e| (e.start, e.is_break())),
             pages: core.history_pages,
             current: core.current,
             activities: core.capabilities.activities,
@@ -163,8 +172,10 @@ impl HistoryView {
         }
         let days = history::days(
             &inputs.history,
+            core.running.as_ref(),
             &tz,
             history::first_day(inputs.pages, inputs.today),
+            inputs.today,
         );
         let rows_per_page = history::rows_per_page(&days, inputs.pages, inputs.today);
         let caps = &core.capabilities;
@@ -180,8 +191,9 @@ impl HistoryView {
             days: days
                 .iter()
                 .map(|day| DayRows {
+                    date: day.date,
                     label: day_label(day.date, inputs.today),
-                    total: day_total(day),
+                    totals: day.totals,
                     rows: day
                         .entries
                         .iter()
@@ -281,15 +293,12 @@ pub fn time_range(entry: &TimeEntry, tz: &TimeZone, time: TimeFormat) -> (String
 }
 
 /// "07:25:00", or "07:25:00 · break 00:35:00" when the day has breaks.
-fn day_total(day: &history::Day<'_>) -> String {
-    if day.breaks.is_zero() {
-        format_hms(day.total)
+fn day_total(totals: Totals) -> String {
+    let work = format_hms(totals.work);
+    if totals.breaks.is_zero() {
+        work
     } else {
-        format!(
-            "{} · break {}",
-            format_hms(day.total),
-            format_hms(day.breaks)
-        )
+        format!("{work} · break {}", format_hms(totals.breaks))
     }
 }
 
@@ -460,8 +469,8 @@ fn day_label(date: Date, today: Date) -> String {
     }
 }
 
-/// A day of the model, keyed by the model's version: its widgets are
-/// rebuilt only when the model changes.
+/// The rows of a day of the model, keyed by the model's version: their
+/// widgets are rebuilt only when the model changes.
 struct DayKey(u64, usize, Arc<Model>);
 
 impl Hash for DayKey {
@@ -470,25 +479,39 @@ impl Hash for DayKey {
     }
 }
 
-/// Day `index`'s header and rows; `editing` while one of its rows is edited.
-fn day<'a, M: Clone + 'static>(
+/// A day's header: its label and total. Today's total counts the running
+/// entry up to `now`.
+fn day_header<'a, M: 'a>(
+    day: &DayRows,
+    today: Date,
+    core: &AppState,
+    now: Timestamp,
+) -> Element<'a, M> {
+    let totals = match &core.running {
+        Some(entry) if day.date == today => {
+            day.totals
+                .with_running(entry, now, today, &TimeZone::system())
+        }
+        _ => day.totals,
+    };
+    row![
+        body(day.label.clone()),
+        space::horizontal(),
+        body(day_total(totals))
+    ]
+    .padding([STYLE.spacing / 2.0, 0.0])
+    .into()
+}
+
+/// Day `index`'s rows; `editing` while one of them is edited.
+fn day_rows<'a, M: Clone + 'static>(
     model: &Model,
     index: usize,
     editing: Option<Editing<'a>>,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let day = &model.days[index];
-    let mut list: Column<'a, M> = column![
-        row![
-            body(day.label.clone()),
-            space::horizontal(),
-            body(day.total.clone())
-        ]
-        .padding([STYLE.spacing / 2.0, 0.0])
-    ]
-    .spacing(STYLE.spacing / 2.0)
-    .width(Length::Fill);
-    for data in &day.rows {
+    let mut list: Column<'a, M> = column![].spacing(LIST_GAP).width(Length::Fill);
+    for data in &model.days[index].rows {
         let here = editing.filter(|e| e.edit.id == data.id);
         list = list.push(entry_row(data, model, here, wrap));
     }
@@ -504,16 +527,21 @@ pub fn view<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let editing = editing.map(|edit| Editing { edit, core, now });
     // A lazy child does not report its size: the list fills the width.
-    let mut list: Column<'a, M> = column![].spacing(STYLE.spacing / 2.0).width(Length::Fill);
+    let mut list: Column<'a, M> = column![].spacing(LIST_GAP).width(Length::Fill);
     if let Some(model) = &state.model {
         for (index, d) in model.days.iter().enumerate() {
+            // Not cached: today's total changes on every tick.
+            list = list.push(day_header(d, model.inputs.today, core, now));
+            if d.rows.is_empty() {
+                continue;
+            }
             // Cached per day; the day with an open editor is built directly
             // (cached widgets cannot borrow its state).
             let edited = editing.filter(|e| d.rows.iter().any(|r| r.id == e.edit.id));
             list = list.push(match edited {
-                Some(_) => day(model, index, edited, wrap),
+                Some(_) => day_rows(model, index, edited, wrap),
                 None => lazy(DayKey(state.version, index, model.clone()), move |k| {
-                    day(&k.2, k.1, None, wrap)
+                    day_rows(&k.2, k.1, None, wrap)
                 })
                 .into(),
             });
@@ -634,6 +662,49 @@ mod tests {
             rows[0] < rows[1] && rows[1] < rows[2],
             "three rows, newest first"
         );
+    }
+
+    /// Whether the list shows `text` at `now`.
+    fn shows(state: &HistoryView, core: &AppState, now: Timestamp, text: &str) -> bool {
+        iced_test::simulator(view(state, core, None, now, |m| m))
+            .find(text)
+            .is_ok()
+    }
+
+    #[test]
+    fn today_counts_the_running_entry_as_time_passes() {
+        let mut core = core(vec![finished("morning", today_at(9, 0), 210)]);
+        assert!(shows(&shown(&core), &core, now(), "03:30:00"));
+        core.running = Some(TimeEntry::started(today_at(13, 0)));
+        let mut state = shown(&core);
+        assert!(shows(&state, &core, now(), "04:30:00"), "03:30 + 01:00");
+        let version = state.version;
+        let later = now() + SignedDuration::from_secs(1);
+        state.refresh(&core, later, H24);
+        assert_eq!(state.version, version, "no rebuild on a tick");
+        assert!(shows(&state, &core, later, "04:30:01"));
+        // A corrected start counts at once.
+        core.running = Some(TimeEntry::started(today_at(13, 30)));
+        state.refresh(&core, now(), H24);
+        assert!(shows(&state, &core, now(), "04:00:00"));
+    }
+
+    #[test]
+    fn running_break_counts_as_break() {
+        let mut core = core(vec![finished("morning", today_at(9, 0), 210)]);
+        core.running = Some(tt_core::breaks::entry("Lunch", today_at(13, 30), now()));
+        let state = shown(&core);
+        assert!(shows(&state, &core, now(), "03:30:00 · break 00:30:00"));
+    }
+
+    #[test]
+    fn first_entry_of_the_day_running_shows_today() {
+        let mut core = core(vec![]);
+        assert!(!shows(&shown(&core), &core, now(), "Today"));
+        core.running = Some(TimeEntry::started(today_at(13, 0)));
+        let state = shown(&core);
+        assert!(shows(&state, &core, now(), "Today"));
+        assert!(shows(&state, &core, now(), "01:00:00"));
     }
 
     #[test]

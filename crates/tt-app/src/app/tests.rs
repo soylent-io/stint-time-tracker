@@ -1625,6 +1625,56 @@ fn running_since(start: jiff::Timestamp, project: &str) -> AppState {
     }
 }
 
+#[test]
+fn reopening_the_window_on_another_day_moves_the_rows_to_yesterday() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    let id = open(&mut app);
+    let _first = yesterday_entries(&mut app, 1);
+    // As left when the window closed the day before.
+    let before = app.now - jiff::SignedDuration::from_hours(24);
+    let time = app.options.time_format;
+    app.history.refresh(&app.core_state, before, time);
+    assert!(!find(&app, id, "Yesterday"));
+    app.update(Message::WindowOpened(WindowKind::Main, id));
+    assert!(find(&app, id, "Yesterday"));
+}
+
+#[test]
+fn todays_total_below_the_running_entry_grows_with_it() {
+    let (mut app, _dir) = app();
+    let _rx = with_core(&mut app);
+    let id = open(&mut app);
+    // Noon: the entry started today at any time of day.
+    let tz = jiff::tz::TimeZone::system();
+    let today = tt_core::history::local_date(app.now, &tz);
+    let noon = today
+        .at(12, 0, 0, 0)
+        .to_zoned_datetime(tz)
+        .unwrap()
+        .timestamp();
+    let start = noon - jiff::SignedDuration::from_mins(60);
+    let mut finished =
+        tt_core::model::TimeEntry::started(start - jiff::SignedDuration::from_mins(210));
+    finished.end = Some(start);
+    core_state(
+        &mut app,
+        AppState {
+            history: std::sync::Arc::new(vec![finished]),
+            ..running_since(start, "Website")
+        },
+    );
+    app.now = noon;
+    {
+        let mut ui = iced_test::simulator(app.view(id));
+        let mut y = |text: &str| ui.find(text).unwrap().bounds().y;
+        assert!(y("Website") < y("Today"));
+        assert!((y("04:30:00") - y("Today")).abs() < 0.5, "03:30 + 01:00");
+    }
+    app.now += jiff::SignedDuration::from_secs(1);
+    assert!(find(&app, id, "04:30:01"));
+}
+
 /// The main window with one finished entry in the history.
 fn with_finished_entry(
     app: &mut App,
