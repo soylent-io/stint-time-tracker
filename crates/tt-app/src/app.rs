@@ -656,6 +656,10 @@ impl App {
                 self.windows.set(kind, WindowState::Open(id));
                 if kind == WindowKind::Main {
                     self.now = jiff::Timestamp::now();
+                    // Another day than when it closed; core sends no state
+                    // when nothing else changed.
+                    self.history
+                        .refresh(&self.core_state, self.now, self.options.time_format);
                     self.send(Command::WindowOpened);
                 }
                 let mut effects = vec![Effect::SetWindowIcon(id)];
