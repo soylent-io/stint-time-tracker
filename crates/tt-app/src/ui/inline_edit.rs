@@ -771,12 +771,7 @@ pub fn linked_text(change: &LinkedChange, time: TimeFormat) -> Vec<String> {
     lines
 }
 
-fn overlap_warning<'a, M: Clone + 'a>(
-    o: &Overlap,
-    provider: &str,
-    time: TimeFormat,
-    wrap: impl Fn(Msg) -> M + Copy + 'static,
-) -> Column<'a, M> {
+fn overlap_warning<'a, M: 'a>(o: &Overlap, provider: &str, time: TimeFormat) -> Column<'a, M> {
     let mut col = column![small(format!(
         "This overlaps {} ({} – {}).",
         o.label,
@@ -787,17 +782,12 @@ fn overlap_warning<'a, M: Clone + 'a>(
     if !o.allowed {
         col = col.push(small(edit::overlap_refused(provider)));
     }
-    let mut buttons =
-        row![button(small("Adjust")).on_press(wrap(Msg::Adjust))].spacing(STYLE.spacing);
-    if o.allowed {
-        buttons = buttons.push(button(small("Save anyway")).on_press(wrap(Msg::SaveAnyway)));
-    }
-    col.push(buttons)
+    col
 }
 
 /// What the open editor of entry `id` has to say under it: why it cannot
 /// save, "Checking…", the provider's linked changes, an overlap; the times
-/// add Save and Cancel.
+/// add Save and Cancel, or over an overlap Adjust, Save anyway and Cancel.
 pub fn notice<'a, M: Clone + 'static>(
     id: EntryId,
     editing: Option<&'a InlineEdit>,
@@ -811,7 +801,8 @@ pub fn notice<'a, M: Clone + 'static>(
         return edit.problem.as_ref().map(|p| small(p.clone()).into());
     };
     let mut col: Column<'a, M> = column![].spacing(STYLE.spacing / 2.0);
-    let mut save = button(small("Save"));
+    let mut save = Some(button(small("Save")));
+    let mut buttons = row![].spacing(STYLE.spacing);
     match t.check(&edit.original, core, now) {
         Err(problem) => col = col.push(small(problem)),
         Ok(edited) => match t.fresh_preview(&edited) {
@@ -821,18 +812,22 @@ pub fn notice<'a, M: Clone + 'static>(
                     col = col.push(small(line));
                 }
                 match &preview.overlap {
-                    Some(o) => col = col.push(overlap_warning(o, &core.provider_name, time, wrap)),
-                    None => save = save.on_press(wrap(Msg::Accept)),
+                    Some(o) => {
+                        col = col.push(overlap_warning(o, &core.provider_name, time));
+                        buttons = buttons.push(button(small("Adjust")).on_press(wrap(Msg::Adjust)));
+                        save = o
+                            .allowed
+                            .then(|| button(small("Save anyway")).on_press(wrap(Msg::SaveAnyway)));
+                    }
+                    None => save = save.map(|s| s.on_press(wrap(Msg::Accept))),
                 }
             }
         },
     }
-    Some(
-        col.push(
-            row![save, button(small("Cancel")).on_press(edit.cancel(wrap))].spacing(STYLE.spacing),
-        )
-        .into(),
-    )
+    let buttons = buttons
+        .push(save)
+        .push(button(small("Cancel")).on_press(edit.cancel(wrap)));
+    Some(col.push(buttons).into())
 }
 
 /// `content` (an open editor's entry or value, with its notice): presses
@@ -1413,12 +1408,20 @@ mod tests {
                 iced_test::simulator(notice(e.id, Some(&edit), &core, now(), H24, |m| m).unwrap());
             assert!(ui.find("Save anyway").is_err());
             assert!(ui.find(edit::overlap_refused("Jibble").as_str()).is_ok());
-            ui.click("Save").unwrap();
-            assert_eq!(ui.into_messages().count(), 0, "Save off over an overlap");
+            assert!(ui.find("Save").is_err(), "no Save over an overlap");
         }
         assert_eq!(edit.update(Msg::Accept, &core, now()), Outcome::Stay);
         assert_eq!(edit.update(Msg::SaveAnyway, &core, now()), Outcome::Stay);
         edit.answer(vec![], Some(overlap(true, &e)));
+        {
+            let mut ui =
+                iced_test::simulator(notice(e.id, Some(&edit), &core, now(), H24, |m| m).unwrap());
+            let [adjust, save, cancel] =
+                ["Adjust", "Save anyway", "Cancel"].map(|l| ui.find(l).unwrap().bounds());
+            let same_line = |a: f32, b: f32| (a - b).abs() < 1.0;
+            assert!(same_line(adjust.y, save.y) && same_line(save.y, cancel.y));
+            assert!(adjust.x < save.x && save.x < cancel.x);
+        }
         let (saved, ..) = saved_of(edit.update(Msg::SaveAnyway, &core, now()));
         assert_eq!(saved.end, Some(later.parse("end").unwrap()));
         // Adjust moves the end to the other entry's start.

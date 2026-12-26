@@ -37,7 +37,7 @@ The end MUST be later than the start, and the start MUST NOT be in the future; t
 - **THEN** the row says the time cannot be in the future, and Enter saves nothing
 
 ### Requirement: Overlap warning
-When edited times overlap another entry, the app SHALL warn in place under the edited entry and name the overlapping entry, offering to adjust the times or save anyway; Enter SHALL NOT save while the warning shows. Save anyway MUST NOT be offered when the entry's sync mode cannot represent overlaps.
+When edited times overlap another entry, the app SHALL warn in place under the edited entry and name the overlapping entry, offering to adjust the times, save anyway or cancel, with the buttons on one line; Enter SHALL NOT save while the warning shows. Save anyway MUST NOT be offered when the entry's sync mode cannot represent overlaps.
 
 #### Scenario: Overlap with neighbour
 - **WHEN** the user extends an entry's end past the next entry's start
