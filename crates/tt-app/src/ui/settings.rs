@@ -5,6 +5,7 @@ use iced::widget::{Row, button, checkbox, column, container, row, rule, scrollab
 use iced::{Alignment, Element, Length};
 use tt_core::idle::{AtEvent, AwayAction, OnReturn, THRESHOLD_MINUTES, Trigger};
 use tt_core::model::AccountId;
+use tt_core::os::Os;
 use tt_core::settings::{Settings, ThemePreference};
 use tt_core::worker::{AccountView, AppState};
 
@@ -53,8 +54,9 @@ pub const IDLE_AS_BREAK: &str =
 
 pub struct SettingsView<'a> {
     pub settings: &'a Settings,
-    /// macOS: offer "Menu bar only".
-    pub menu_bar_only_setting: bool,
+    /// Mobile has no start at login and no "Away from the computer"; only
+    /// macOS has "Menu bar only".
+    pub os: Os,
     /// The tray shows text next to its icon: offer the status text settings.
     pub status_settings: bool,
     /// Why input idle time cannot be read, if it cannot.
@@ -78,12 +80,15 @@ fn settings_connect(msg: connect::Msg) -> Message {
 }
 
 fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
-    let mut col = column![
-        title("General"),
+    let start_at_login = (!view.os.is_mobile()).then(|| {
         checkbox(view.settings.start_at_login)
             .label("Start at login")
             .on_toggle(Message::StartAtLoginToggled)
-            .text_size(STYLE.text_size),
+            .text_size(STYLE.text_size)
+    });
+    let mut col = column![
+        title("General"),
+        start_at_login,
         labeled(
             "Theme",
             drop_down(
@@ -94,7 +99,7 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         ),
     ]
     .spacing(STYLE.spacing);
-    if view.menu_bar_only_setting {
+    if view.os == Os::MacOs {
         col = col.push(
             checkbox(view.settings.menu_bar_only)
                 .label("Menu bar only (no Dock icon while windows are closed)")
@@ -433,11 +438,13 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
 pub const SETTINGS_CONTENT_ID: &str = "settings-content";
 
 pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
+    let gap = STYLE.spacing * 2.0;
+    let away =
+        (!view.os.is_mobile()).then(|| column![idle(view), rule::horizontal(1)].spacing(gap));
     let mut col = column![
         general(view),
         rule::horizontal(1),
-        idle(view),
-        rule::horizontal(1),
+        away,
         super::pomodoro::settings(
             &view.settings.pomodoro,
             view.breaks_supported && view.settings.use_breaks,
@@ -446,7 +453,7 @@ pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         rule::horizontal(1),
         accounts(view)
     ]
-    .spacing(STYLE.spacing * 2.0);
+    .spacing(gap);
     // Local items are offered while no account is current (Local).
     if current_choice(view.core) == AccountChoice::Local {
         col = col.push(rule::horizontal(1).boxed()).push(

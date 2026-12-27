@@ -17,6 +17,11 @@ auto-launch.workspace = true
 interprocess.workspace = true
 open = "5"
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Same versions as winit and iced, so nothing is built twice.
+android-activity = { version = "0.6", features = ["native-activity"] }
+jni = "0.22"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # Same versions as winit 0.30, so nothing is built twice.

@@ -4567,17 +4567,20 @@ dependencies = [
  "tracing",
  "tt-app",
  "tt-core",
+ "tt-platform",
 ]
 
 [[package]]
 name = "tt-platform"
 version = "26.12.0-rc6"
 dependencies = [
+ "android-activity",
  "apple-native-keyring-store",
  "auto-launch",
  "block2 0.5.1",
  "futures",
  "interprocess",
+ "jni",
  "keyring-core",
  "ksni",
  "notify-rust",

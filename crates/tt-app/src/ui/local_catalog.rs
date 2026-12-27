@@ -504,6 +504,22 @@ impl LocalCatalog {
         self.editing.as_ref().map(|e| &e.dismissal)
     }
 
+    /// The message that closes the topmost question, dialog (in
+    /// [`Self::dialog`]'s order) or editor.
+    pub fn close_topmost(&self) -> Option<Msg> {
+        if self.confirm_project.is_some() {
+            return Some(Msg::ConfirmDeleteProject(false));
+        }
+        if let Some(dialog) = &self.dialog {
+            return Some(if dialog.confirm_delete {
+                Msg::ConfirmDeleteClient(false)
+            } else {
+                Msg::CloseDialog
+            });
+        }
+        self.open_editor().map(|d| Msg::CancelProject(d.serial))
+    }
+
     /// The client dialog or the project's delete question, when open.
     pub fn dialog<'a, M: Clone + 'a>(
         &'a self,

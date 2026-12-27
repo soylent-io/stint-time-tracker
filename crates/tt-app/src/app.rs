@@ -54,6 +54,17 @@ impl WindowKind {
         Self::Idle,
         Self::About,
     ];
+
+    /// For window titles and the header of a mobile screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Main => ui::APP_NAME,
+            Self::Settings => "Settings",
+            Self::Welcome => "Welcome",
+            Self::Idle => "Away",
+            Self::About => "About",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +82,8 @@ pub enum Message {
     /// window's Close; single-instance `close-window` request for the main
     /// window).
     CloseKind(WindowKind),
+    /// Android's Back.
+    Back,
     WindowClosed(window::Id),
     WindowFocused,
     /// Windows: the window's DPI changed.
@@ -154,6 +167,8 @@ pub enum Effect {
     OpenWindow(WindowKind),
     FocusWindow(window::Id),
     CloseWindow(window::Id),
+    /// Android: show the previous app; this one keeps running.
+    MoveToBack,
     /// A window sized to its content whose content grew.
     ResizeWindow(window::Id, Size),
     /// Windows: give the window the exe's icon at its current DPI (once open, and
@@ -347,6 +362,8 @@ impl Deps {
 #[allow(clippy::struct_excessive_bools)] // independent flags
 pub struct App {
     windows: Windows,
+    /// Mobile: the screens over the main one, topmost last.
+    screens: Vec<WindowKind>,
     lifecycle: Lifecycle,
     /// macOS asked to terminate and waits for our reply.
     terminate_pending: bool,
@@ -426,6 +443,7 @@ impl App {
                 idle: WindowState::Closed,
                 about: WindowState::Closed,
             },
+            screens: vec![],
             lifecycle: Lifecycle::Running,
             terminate_pending: false,
             core: None,
@@ -618,9 +636,11 @@ impl App {
         }
     }
 
-    /// A dialog over the main window's content.
-    fn dialog_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.core_state.catch_up.is_some()
+    /// A dialog or, on mobile, a screen covers the main window's content.
+    fn main_covered(&self) -> bool {
+        !self.screens.is_empty()
+            || self.confirm_delete.is_some()
+            || self.core_state.catch_up.is_some()
     }
 
     fn send(&mut self, command: Command) {
@@ -634,8 +654,8 @@ impl App {
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         tracing::debug!(?message, "update");
         let effects = self.handle(message);
-        if self.dialog_open() {
-            // A modal covers the rows: no editor stays open under it.
+        if self.main_covered() {
+            // The rows are covered: no editor stays open under it.
             self.inline = None;
             self.start_form.close_value();
         }
@@ -678,10 +698,8 @@ impl App {
                 effects
             }
             Message::CloseRequested(id) => self.close_window(id),
-            Message::CloseKind(kind) => match self.windows.get(kind) {
-                WindowState::Open(id) => self.close(id, false),
-                _ => vec![],
-            },
+            Message::Back => self.back(),
+            Message::CloseKind(kind) => self.close_kind(kind),
             Message::WindowClosed(id) => self.forget_window(id, true),
             Message::WindowFocused => self.detect_theme(),
             Message::WindowRescaled(id) => vec![Effect::SetWindowIcon(id)],
@@ -981,10 +999,7 @@ impl App {
             self.settings.onboarding_done = true;
             self.save_settings();
         }
-        let mut effects = Vec::new();
-        if let WindowState::Open(id) = self.windows.welcome {
-            effects.extend(self.close_window(id));
-        }
+        let mut effects = self.close_kind(WindowKind::Welcome);
         if connected {
             effects.extend(self.open_start());
         }
@@ -1318,17 +1333,37 @@ impl App {
         }]
     }
 
+    /// Opens or focuses a window; on mobile a screen in the only window.
     fn show(&mut self, kind: WindowKind) -> Vec<Effect> {
+        if self.lifecycle != Lifecycle::Running {
+            return vec![];
+        }
+        let mut effects = vec![];
+        if self.os.is_mobile() {
+            if kind != WindowKind::Main {
+                self.open_screen(kind);
+                return effects;
+            }
+            effects = self.close_screens();
+        }
         match self.windows.get(kind) {
-            _ if self.lifecycle != Lifecycle::Running => vec![],
             WindowState::Closed => {
                 self.windows.set(kind, WindowState::Opening(None));
-                vec![Effect::OpenWindow(kind)]
+                effects.push(Effect::OpenWindow(kind));
             }
-            WindowState::Opening(_) => vec![],
+            WindowState::Opening(_) => {}
             // A background (dev/test) instance never takes focus.
-            WindowState::Open(_) if self.options.background => vec![],
-            WindowState::Open(id) => vec![Effect::FocusWindow(id)],
+            WindowState::Open(_) if self.options.background => {}
+            WindowState::Open(id) => effects.push(Effect::FocusWindow(id)),
+        }
+        effects
+    }
+
+    /// Closes the window or screen if it is open; never quits.
+    fn close_kind(&mut self, kind: WindowKind) -> Vec<Effect> {
+        match self.windows.get(kind) {
+            WindowState::Open(id) => self.close(id, false),
+            _ => self.close_screen(kind),
         }
     }
 
@@ -1337,47 +1372,54 @@ impl App {
     }
 
     fn close(&mut self, id: window::Id, quit_without_tray: bool) -> Vec<Effect> {
-        let welcome = self.windows.kind_of(id) == Some(WindowKind::Welcome);
         let mut effects = vec![Effect::CloseWindow(id)];
         effects.extend(self.forget_window(id, quit_without_tray));
-        // Closing the welcome dialog without choosing counts as a choice.
-        if welcome && self.lifecycle == Lifecycle::Running {
-            effects.extend(self.finish_onboarding(false));
-        }
         effects
     }
 
     /// Without a tray, closing the main window quits (if `quit_without_tray`).
     fn forget_window(&mut self, id: window::Id, quit_without_tray: bool) -> Vec<Effect> {
-        match self.windows.kind_of(id) {
-            Some(WindowKind::Main) => {
-                self.windows.main = WindowState::Closed;
+        let Some(kind) = self.windows.kind_of(id) else {
+            return vec![];
+        };
+        self.windows.set(kind, WindowState::Closed);
+        let mut effects = self.leave(kind);
+        if kind == WindowKind::Main
+            && quit_without_tray
+            && matches!(self.tray, TrayState::Absent(_))
+        {
+            effects.extend(self.quit());
+        }
+        effects
+    }
+
+    /// Clean-up after a window or screen closed.
+    fn leave(&mut self, kind: WindowKind) -> Vec<Effect> {
+        match kind {
+            WindowKind::Main => {
                 self.start_open = false;
                 self.inline = None;
                 self.send(Command::WindowClosed);
-                if quit_without_tray && matches!(self.tray, TrayState::Absent(_)) {
-                    return self.quit();
-                }
             }
-            Some(WindowKind::Settings) => {
-                self.windows.settings = WindowState::Closed;
+            WindowKind::Settings => {
                 self.settings_flow = None;
                 self.confirm_remove = None;
                 self.local_catalog = ui::local_catalog::LocalCatalog::default();
             }
-            Some(WindowKind::Welcome) => {
-                self.windows.welcome = WindowState::Closed;
+            WindowKind::Welcome => {
                 self.welcome_flow = Flow::new();
+                // Closing it without choosing counts as a choice.
+                if self.lifecycle == Lifecycle::Running {
+                    return self.finish_onboarding(false);
+                }
             }
-            Some(WindowKind::About) => self.windows.about = WindowState::Closed,
+            WindowKind::About => {}
             // Closing the prompt without an answer leaves the entry ended.
-            Some(WindowKind::Idle) => {
-                self.windows.idle = WindowState::Closed;
+            WindowKind::Idle => {
                 if self.idle_prompt.is_some() {
                     return self.answer_idle(tt_core::idle::Answer::StayStopped);
                 }
             }
-            None => {}
         }
         vec![]
     }
@@ -1465,6 +1507,13 @@ impl App {
                 Effect::SetWindowIcon(id) => set_window_icon(id),
                 Effect::FocusWindow(id) => window::gain_focus(id),
                 Effect::CloseWindow(id) => window::close(id),
+                Effect::MoveToBack => {
+                    #[cfg(target_os = "android")]
+                    if let Err(e) = tt_platform::android::move_to_back() {
+                        tracing::warn!(error = %e, "leaving the app failed");
+                    }
+                    Task::none()
+                }
                 Effect::ResizeWindow(id, size) => window::resize(id, size),
                 Effect::DetectTheme => Task::perform(
                     async {
@@ -1600,9 +1649,19 @@ impl App {
 
     pub fn view(&self, window: window::Id) -> Element<'_, Message> {
         match self.windows.kind_of(window) {
-            Some(WindowKind::Settings) => ui::settings::window(&ui::settings::SettingsView {
+            Some(WindowKind::Main) if self.os.is_mobile() => self.view_screens(),
+            Some(kind) => self.view_kind(kind),
+            // A window being closed.
+            None => iced::widget::space().boxed(),
+        }
+    }
+
+    fn view_kind(&self, kind: WindowKind) -> Element<'_, Message> {
+        let mobile = self.os.is_mobile();
+        match kind {
+            WindowKind::Settings => ui::settings::window(&ui::settings::SettingsView {
                 settings: &self.settings,
-                menu_bar_only_setting: self.os == Os::MacOs,
+                os: self.os,
                 status_settings: self.tray_shows_title(),
                 idle_unavailable: self.idle_unavailable(),
                 breaks_supported: self.core_state.capabilities.breaks,
@@ -1618,21 +1677,24 @@ impl App {
                 local_catalog: &self.local_catalog,
                 notice: self.notice.as_deref(),
             }),
-            Some(WindowKind::Welcome) => {
+            WindowKind::Welcome => {
                 ui::welcome::window(&self.welcome_flow, self.welcome_adding, &self.core_state)
             }
-            Some(WindowKind::Idle) => match &self.idle_prompt {
+            WindowKind::Idle => match &self.idle_prompt {
                 Some(prompt) => {
                     ui::idle_prompt::window(prompt, &self.core_state, self.options.time_format)
                 }
                 None => iced::widget::space().boxed(),
             },
-            Some(WindowKind::About) => ui::about::window(),
-            // A window being closed.
-            None => iced::widget::space().boxed(),
-            Some(WindowKind::Main) => ui::main_window(&ui::MainView {
+            WindowKind::About => ui::about::window(!mobile),
+            WindowKind::Main => ui::main_window(&ui::MainView {
                 core: &self.core_state,
-                app_commands: matches!(self.tray, TrayState::Absent(_)),
+                app_commands: match self.tray {
+                    _ if mobile => ui::AppCommands::WithoutQuit,
+                    TrayState::Absent(_) => ui::AppCommands::WithQuit,
+                    _ => ui::AppCommands::InTray,
+                },
+                covered: self.main_covered(),
                 catch_up_details: self.catch_up_details,
                 include_unmatched: self.include_unmatched,
                 notice: self.notice.as_deref(),
@@ -1652,11 +1714,9 @@ impl App {
 
     pub fn title(&self, window: window::Id) -> String {
         match self.windows.kind_of(window) {
-            Some(WindowKind::Settings) => format!("Settings — {}", ui::APP_NAME),
-            Some(WindowKind::Welcome) => format!("Welcome — {}", ui::APP_NAME),
-            Some(WindowKind::Idle) => format!("Away — {}", ui::APP_NAME),
             Some(WindowKind::About) => ui::about::TITLE.to_owned(),
-            _ => ui::APP_NAME.to_owned(),
+            None | Some(WindowKind::Main) => ui::APP_NAME.to_owned(),
+            Some(kind) => format!("{} — {}", kind.name(), ui::APP_NAME),
         }
     }
 }
@@ -1787,5 +1847,6 @@ pub fn is_quit_shortcut(
 
 mod idle;
 mod pomodoro;
+mod screens;
 #[cfg(test)]
 mod tests;

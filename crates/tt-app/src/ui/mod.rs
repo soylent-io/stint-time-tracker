@@ -19,8 +19,8 @@ pub mod time_input;
 pub mod welcome;
 
 use iced::widget::Widget as _;
-use iced::widget::{button, column, container, row, rule, space, text};
-use iced::{Alignment, Element};
+use iced::widget::{button, column, container, opaque, row, rule, space, text};
+use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tt_core::model::TimeEntry;
@@ -78,10 +78,21 @@ pub const APP_NAME: &str = "Stint - Time Tracker";
 /// Short name where space is tight.
 pub const SHORT_NAME: &str = "stint";
 
+/// Settings, About and Quit in the main window's footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppCommands {
+    /// Not there: the tray menu has them.
+    InTray,
+    WithQuit,
+    /// Mobile apps have no Quit.
+    WithoutQuit,
+}
+
 pub struct MainView<'a> {
     pub core: &'a AppState,
-    /// Settings, About and Quit in the footer (no tray menu to offer them).
-    pub app_commands: bool,
+    pub app_commands: AppCommands,
+    /// A dialog or another screen covers the content (and has the keys).
+    pub covered: bool,
     pub catch_up_details: bool,
     pub include_unmatched: bool,
     pub notice: Option<&'a str>,
@@ -126,6 +137,35 @@ fn confirm_delete(entry: &TimeEntry, time: TimeFormat) -> Element<'_, Message> {
     .boxed()
 }
 
+/// Widget id of a screen's back button.
+pub const BACK_ID: &str = "back";
+
+/// A mobile screen: a back button and the title over `content`.
+pub fn screen<'a>(
+    title: &'a str,
+    back: Message,
+    content: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let header = row![
+        icons::button(icons::Icon::Back, "Back", BACK_ID, back, None),
+        style::title(title),
+    ]
+    .spacing(STYLE.spacing)
+    .align_y(Alignment::Center);
+    let page = column![
+        container(header).padding([STYLE.edge, STYLE.side]),
+        rule::horizontal(1),
+        container(content).height(Length::Fill),
+    ];
+    opaque(
+        container(page)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme: &iced::Theme| container::background(theme.seed().background)),
+    )
+    .boxed()
+}
+
 /// A refused command or failure, with a Dismiss button.
 pub fn notice_row(notice: &str) -> Element<'_, Message> {
     row![
@@ -164,7 +204,7 @@ fn top_row<'a>(view: &MainView<'a>) -> (Element<'a, Message>, Option<Element<'a,
             view.time,
             // Not while a cycle is active: it would restart.
             matches!(view.pomodoro, Some((None, _))),
-            !dialog_shown(view),
+            !view.covered,
             Message::ShowStart(false),
             Message::StartForm,
         ),
@@ -218,15 +258,15 @@ pub fn catch_up_waiting(core: &AppState) -> Option<String> {
     })
 }
 
-/// Entries waiting for catch-up; Settings, About and Quit only when there
-/// is no tray menu; the connection status at the right.
+/// Entries waiting for catch-up; the [`AppCommands`]; the connection status
+/// at the right.
 fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     let mut footer = row![
         catch_up_waiting(view.core).map(|label| style::link(label, Some(Message::SyncEntries))),
     ]
     .spacing(STYLE.spacing)
     .align_y(Alignment::Center);
-    if view.app_commands {
+    if view.app_commands != AppCommands::InTray {
         footer = footer.extend([
             button(style::small("Settings"))
                 .on_press(Message::OpenSettings)
@@ -234,17 +274,14 @@ fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
             button(style::small("About"))
                 .on_press(Message::OpenAbout)
                 .boxed(),
-            button(style::small("Quit")).on_press(Message::Quit).boxed(),
         ]);
+    }
+    if view.app_commands == AppCommands::WithQuit {
+        footer = footer.push(button(style::small("Quit")).on_press(Message::Quit).boxed());
     }
     footer
         .push(status::bar(&view.core.connectivity, view.time))
         .boxed()
-}
-
-/// A dialog covers the main window's content (and has the keys).
-fn dialog_shown(view: &MainView<'_>) -> bool {
-    view.confirm_delete.is_some() || view.core.catch_up.is_some()
 }
 
 pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
@@ -282,7 +319,7 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     .padding([STYLE.edge, 0.0]);
     // An open history editor has Escape and clicks elsewhere, else the Start
     // view; not under a dialog, which has the keys then.
-    let content = match (view.inline, view.start_form.filter(|_| !dialog_shown(view))) {
+    let content = match (view.inline, view.start_form.filter(|_| !view.covered)) {
         (None, Some(form)) => start_form::root(form, content, Message::StartForm),
         (inline, _) => inline_edit::root(content, inline.map(|e| &e.dismissal), |serial| {
             Message::Inline(inline_edit::Msg::Cancel(serial))

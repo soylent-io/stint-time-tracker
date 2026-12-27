@@ -1,6 +1,6 @@
 # iOS and Android
 
-In development: the app starts and keeps its data, but there is no phone layout, no Settings and no accounts yet.
+In development: the app starts and keeps its data, but there is no phone layout and accounts cannot be connected yet.
 
 | | iOS | Android |
 |---|---|---|
@@ -10,6 +10,14 @@ In development: the app starts and keeps its data, but there is no phone layout,
 | Files | `Library/Application Support/io.soylent.stint` in the app's container | `files/stint` in the app's internal storage |
 
 Settings, database and log are private to the app. The versions come from the workspace version.
+
+## Navigation
+
+The app has one window. Settings, About and Welcome open as screens over the main screen, with a back button at the top; the main screen offers Settings and About at the bottom.
+
+Android's Back closes the topmost of these: drop-down, dialog or question, editor, Start view, screen. In the welcome screen's connect steps it returns to the choice of account. On the main screen with nothing open it leaves the app, which keeps running. While the keyboard is shown, Android uses Back to close it first.
+
+Not on mobile: tray and Quit, start at login, menu bar options, idle detection ("Away from the computer"), a second window.
 
 ## iOS
 
@@ -70,7 +78,8 @@ On 2026-12-27:
 | Running entry survives Home and reopen | yes | yes |
 | Running entry survives a terminated process | yes | yes, also when swiped away |
 | Rotation | yes | yes |
-| Reopen after Back | – | not applicable: Back does nothing yet |
+| Settings, About, Welcome: open and leave with the back button | yes | yes |
+| Back: drop-down, editor, screen, then leaves the app; reopen | – | yes |
 
 No check has run on a phone or tablet.
 
@@ -81,7 +90,6 @@ Known problems, with who fixes them:
 | Android: the app hangs when the system destroys its activity but keeps the process, for example after a late overlay change just after boot. Close it and start it again. | iced fork (winit ignores `Destroy`) |
 | Android: dark mode is not followed. | iced fork |
 | Android: the status bar icons are white on white. | iced fork |
-| Android: Back does nothing. | change `add-mobile-navigation` |
 | iOS: the keyboard stays open after the form with the focused field closes. | iced fork |
 | iOS: winit logs a warning on every event-loop turn; the log filter hides winit's warnings. | iced fork |
-| The welcome dialog does not appear, because mobile has one window. | change `add-mobile-navigation` |
+| Texts say "this computer". | change `add-mobile-touch-layout` |

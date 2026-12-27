@@ -41,20 +41,23 @@ fn header() -> [(&'static str, f32); 3] {
     ]
 }
 
-pub fn window<'a>() -> Element<'a, Message> {
+/// `close`: with a Close button (a screen has its back button).
+pub fn window<'a>(close: bool) -> Element<'a, Message> {
     let licenses = THIRD_PARTY.iter().fold(
         column![text(LICENSES_HEADING).size(STYLE.text_size)].spacing(LINE_GAP),
         |col, line| col.push(text(*line).size(STYLE.small_text_size).boxed()),
     );
-    let close = dialog_buttons([dialog_button(
-        "Close",
-        Some(Message::CloseKind(crate::app::WindowKind::About)),
-    )]);
+    let close = close.then(|| {
+        dialog_buttons([dialog_button(
+            "Close",
+            Some(Message::CloseKind(crate::app::WindowKind::About)),
+        )])
+    });
     let lines = header().map(|(line, size)| text(line).size(size).boxed());
     iced::widget::container(
         column(lines)
             .push(licenses.boxed())
-            .push(close)
+            .push(close.boxed())
             .spacing(STYLE.spacing),
     )
     .padding(STYLE.padding)
@@ -87,7 +90,7 @@ mod tests {
     fn window_fits_its_content() {
         let size = size();
         let mut ui =
-            iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, window());
+            iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, window(true));
         let close = ui.find("Close").unwrap().bounds();
         let pad = crate::ui::style::DIALOG_BUTTON_PADDING;
         let below = size.height - (close.y + close.height + pad.bottom);

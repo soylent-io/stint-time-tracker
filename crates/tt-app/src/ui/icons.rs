@@ -30,16 +30,19 @@ pub enum Icon {
     StartAgain,
     /// Thin trash bin.
     Delete,
+    /// Thick chevron to the left.
+    Back,
 }
 
 impl Icon {
     #[cfg(test)]
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Refresh,
         Self::Synced,
         Self::NotSynced,
         Self::StartAgain,
         Self::Delete,
+        Self::Back,
     ];
 }
 
@@ -104,6 +107,11 @@ fn path(icon: Icon, k: f32) -> Path {
             b.move_to(p(k, 10.5, 5.5));
             b.line_to(p(k, 5.5, 10.5));
         }
+        Icon::Back => {
+            b.move_to(p(k, 10.0, 3.0));
+            b.line_to(p(k, 5.0, 8.0));
+            b.line_to(p(k, 10.0, 13.0));
+        }
         Icon::Delete => {
             b.move_to(p(k, 2.5, 4.0));
             b.line_to(p(k, 13.5, 4.0));
@@ -139,7 +147,7 @@ impl<M> canvas::Program<M> for Glyph {
             Icon::Synced => (BLUE, THIN),
             Icon::NotSynced => (text.scale_alpha(0.55), THIN),
             Icon::Delete => (text, THIN),
-            Icon::Refresh | Icon::StartAgain => (text, THICK),
+            Icon::Refresh | Icon::StartAgain | Icon::Back => (text, THICK),
         };
         let color = if self.dim {
             color.scale_alpha(0.35)

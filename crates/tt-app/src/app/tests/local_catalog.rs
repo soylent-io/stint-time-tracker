@@ -8,7 +8,7 @@ use crate::ui::local_catalog::{self as local, ClientChoice, Msg};
 
 /// Clients Globex and Acme; Acme has Website and Shop; one project
 /// without a client.
-fn catalog() -> Catalog {
+pub(super) fn catalog() -> Catalog {
     let mut c = Catalog::default();
     add_local_item(&mut c, LocalItem::Client, "Globex");
     add_local_item(&mut c, LocalItem::Client, "Acme");

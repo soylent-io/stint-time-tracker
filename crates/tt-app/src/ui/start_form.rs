@@ -162,6 +162,11 @@ impl StartForm {
         }
     }
 
+    /// Names the open value (or none) in [`Msg::Escape`].
+    pub fn serial(&self) -> u64 {
+        self.dismissal.serial
+    }
+
     /// Closes the open value (a dialog covers the view).
     pub fn close_value(&mut self) {
         self.close();

@@ -554,7 +554,7 @@ fn start_view_takes_the_running_entrys_place() {
             Effect::Focus(ui::start_form::DESCRIPTION_ID)
         ]
     );
-    assert!(!app.dialog_open());
+    assert!(!app.main_covered());
     {
         let mut ui = iced_test::simulator(app.view(id));
         let refresh = ui
@@ -2131,6 +2131,7 @@ fn the_start_view_closes_the_inline_drop_down() {
 mod idle;
 mod local_catalog;
 mod pomodoro;
+mod screens;
 mod tray;
 
 /// The main window's top row, footer divider and status line, laid out at

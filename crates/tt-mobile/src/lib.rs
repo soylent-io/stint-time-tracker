@@ -11,6 +11,7 @@ use tt_core::os::Os;
 fn android_main(app: AndroidApp) {
     // The home directory that `directories` finds is not writable.
     let files = app.internal_data_path();
+    tt_platform::android::set_app(app.clone());
     iced::android::set_app(app);
     if let Some(files) = files {
         // Failures are in the app log.

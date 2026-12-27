@@ -32,6 +32,10 @@ On Android, Back SHALL close the topmost of these that is open: a dialog, an in-
 - **WHEN** the user presses Back in Settings with no dialog open
 - **THEN** the main screen is shown
 
+#### Scenario: Connecting an account in the welcome screen
+- **WHEN** the user presses Back in the connect steps of the welcome screen
+- **THEN** the welcome screen's choice of account is shown again
+
 #### Scenario: On the main screen
 - **WHEN** an entry runs and the user presses Back on the main screen
 - **THEN** the app goes to the background and the entry keeps running
