@@ -17,7 +17,7 @@
 ## Decisions
 
 - **Keep `iced::daemon`, open one window at boot.** `App::boot` already does exactly that, so desktop and mobile share one runtime path. `iced::application` is the fallback if the daemon misbehaves in the first run; it is a change in `run` only.
-- **Split `run()`** into shared set-up (directories, logging, settings, core config) and two thin starters. The mobile one passes a tray factory that reports "not supported", no instance, no session watch and no idle tick file, and skips the idle source.
+- **Split `run()`** into shared set-up (directories, logging, settings, core config) and two thin starters. The mobile one passes no tray factory, no instance, no session watch and no idle tick file, and skips the idle source.
 - **`crates/tt-mobile`** is a `cdylib` with `android_main` and nothing else. Making `tt-app` itself a `cdylib` would add a library link to every desktop build. `android_main` calls `iced::android::set_app` first and takes the data directory from `internal_data_path()`: `directories` would resolve to `/data`, which is not writable.
 - **iOS uses the `stint` binary** and `directories` (`Library/Application Support` in the sandbox).
 - **XcodeGen spec, no committed `.xcodeproj`**, as in the fork: the project is generated, reviewable and never conflicts. Gradle has no committed wrapper; the version is pinned in CI and documented.

@@ -99,6 +99,52 @@ fn macos_and_windows_templates_take_identity_from_cargo() {
     );
 }
 
+/// Both take the version from the workspace when they are built.
+#[test]
+fn mobile_projects_use_identity() {
+    let short_name = "Stint";
+    assert!(APP_NAME.starts_with(short_name));
+    for (path, needles) in [
+        (
+            "mobile/ios/project.yml",
+            vec![
+                format!("PRODUCT_BUNDLE_IDENTIFIER: {APP_ID}"),
+                format!("CFBundleDisplayName: {short_name}"),
+                "MARKETING_VERSION: ${STINT_VERSION}".to_owned(),
+                "iOS: \"15.0\"".to_owned(),
+            ],
+        ),
+        (
+            "mobile/ios/build.sh",
+            vec!["STINT_VERSION=\"$APP_NUMERIC_VERSION\" xcodegen".to_owned()],
+        ),
+        (
+            "mobile/android/build.sh",
+            vec!["-PstintVersion=\"$APP_VERSION\"".to_owned()],
+        ),
+        (
+            "mobile/android/app/build.gradle.kts",
+            vec![
+                format!("applicationId = \"{APP_ID}\""),
+                "versionName = providers.gradleProperty(\"stintVersion\")".to_owned(),
+                "minSdk = 26".to_owned(),
+            ],
+        ),
+        (
+            "mobile/android/app/src/main/AndroidManifest.xml",
+            vec![
+                format!("android:label=\"{short_name}\""),
+                "android:value=\"tt_mobile\"".to_owned(),
+            ],
+        ),
+    ] {
+        let file = repo_file(path);
+        for needle in needles {
+            assert!(file.contains(&needle), "{path} lacks {needle}");
+        }
+    }
+}
+
 #[test]
 fn package_assets_exist() {
     let deb = METADATA["deb"]["assets"].as_array().unwrap().iter();

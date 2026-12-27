@@ -119,6 +119,11 @@ mod tests {
         let dirs = |os| AppDirs::from_base(os, base, base);
         assert_eq!(dirs(Os::Ios), dirs(Os::MacOs));
         assert_eq!(dirs(Os::Android), dirs(Os::Linux));
+        // Android's internal storage is private to the app.
+        let files = Path::new("/data/user/0/io.soylent.stint/files");
+        let dirs = AppDirs::from_base(Os::Android, files, files);
+        assert_eq!(dirs.database_file(), files.join("stint/stint.db"));
+        assert_eq!(dirs.settings_file(), files.join("stint/settings.toml"));
     }
 
     #[test]

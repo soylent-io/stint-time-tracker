@@ -3,6 +3,7 @@
 #   packaging/icons/stint.icns                        macOS (needs iconutil, macOS only)
 #   packaging/icons/stint.ico                         Windows (16-256 px, PNG entries)
 #   packaging/icons/hicolor/<n>x<n>/apps/<app id>.png      Linux, n = 16..512
+#   mobile/ios and mobile/android                     app icons (1024 and 192 px)
 #
 #   scripts/render-icons
 #
@@ -19,7 +20,7 @@ command -v rsvg-convert >/dev/null || { echo "rsvg-convert not found (install li
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-for n in "${HICOLOR_SIZES[@]}" 1024; do # 1024: @2x of the 512 icns entry
+for n in "${HICOLOR_SIZES[@]}" 192 1024; do # 1024: also @2x of the 512 icns entry
   rsvg-convert -w "$n" -h "$n" "$SVG" -o "$tmp/$n.png"
 done
 
@@ -29,6 +30,10 @@ for n in "${HICOLOR_SIZES[@]}"; do
   mkdir -p "$ICONS/hicolor/${n}x${n}/apps"
   cp "$tmp/$n.png" "$ICONS/hicolor/${n}x${n}/apps/$APP_ID.png"
 done
+
+# iOS and Android.
+cp "$tmp/1024.png" "$ROOT/mobile/ios/Assets.xcassets/AppIcon.appiconset/icon.png"
+cp "$tmp/192.png" "$ROOT/mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
 
 # Windows .ico with PNG-compressed entries (supported since Vista).
 "$PYTHON" - "$ICONS/stint.ico" "$tmp" <<'PY'
@@ -59,4 +64,4 @@ if command -v iconutil >/dev/null; then
 else
   echo "iconutil not found (macOS only): kept the existing stint.icns" >&2
 fi
-echo "Icons written to $ICONS"
+echo "Icons written to $ICONS and $ROOT/mobile"

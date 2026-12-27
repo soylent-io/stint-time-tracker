@@ -81,7 +81,7 @@ Optional: [actionlint](https://github.com/rhysd/actionlint) and [ShellCheck](htt
 rustup target add x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin
 ```
 
-iOS and Android (in development: the workspace compiles for them, there is no app yet; tools and commands in `docs/ci.md`):
+iOS and Android (in development; tools, builds and running on a simulator or emulator in `docs/mobile.md`):
 
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-linux-android x86_64-linux-android

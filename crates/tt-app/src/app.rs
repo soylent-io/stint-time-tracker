@@ -296,8 +296,8 @@ enum TrayState {
     Pending(TrayFactory),
     Present(Box<dyn Tray>),
     Absent(Unavailable),
-    /// Dropped at quit, which removes the icon.
-    Removed,
+    /// No tray on this platform, or dropped at quit, which removes the icon.
+    None,
 }
 
 /// Everything [`App::new`] needs from the outside world.
@@ -309,7 +309,8 @@ pub struct Deps {
     pub instance: Option<InstanceHandle>,
     /// Core worker configuration (store, providers, secrets).
     pub core: CoreConfig,
-    pub tray: TrayFactory,
+    /// `None` where the platform has no tray.
+    pub tray: Option<TrayFactory>,
     /// Whose platform rules to follow (tests pick one).
     pub os: Os,
     /// Where the last idle reading is kept across restarts.
@@ -335,7 +336,7 @@ impl Deps {
             options: Options::default(),
             instance: None,
             core,
-            tray: Box::new(|| Ok(Box::new(Recorder::default()))),
+            tray: Some(Box::new(|| Ok(Box::new(Recorder::default())))),
             os: Os::current(),
             idle_tick_file: None,
             session_watch: None,
@@ -456,7 +457,7 @@ impl App {
             running_color: None,
             confirm_delete: None,
             now: jiff::Timestamp::now(),
-            tray: TrayState::Pending(deps.tray),
+            tray: deps.tray.map_or(TrayState::None, TrayState::Pending),
             tray_menu: None,
             tray_status: None,
             snapshots: 0,
@@ -477,13 +478,15 @@ impl App {
 
     /// Initial state plus the effects of launching: create the tray, open the
     /// main window (on macOS in menu-bar-only mode, only if there is no tray)
-    /// and reconcile the login item with the settings.
+    /// and reconcile the login item with the settings. Mobile only opens the
+    /// window.
     pub fn boot(deps: Deps) -> (Self, Vec<Effect>) {
         let mut app = Self::new(deps);
-        let mut effects = vec![
-            Effect::CreateTray,
-            Effect::OpenIdleSource(app.idle_threshold()),
-        ];
+        let mut effects = vec![];
+        if matches!(app.tray, TrayState::Pending(_)) {
+            effects.push(Effect::CreateTray);
+        }
+        effects.extend(app.open_idle_source());
         if !app.menu_bar_only() {
             effects.extend(app.show(WindowKind::Main));
         }
@@ -491,6 +494,11 @@ impl App {
             effects.push(Effect::ApplyStartAtLogin(app.settings.start_at_login));
         }
         (app, effects)
+    }
+
+    /// Mobile has no idle detection.
+    fn open_idle_source(&self) -> Option<Effect> {
+        (!self.os.is_mobile()).then(|| Effect::OpenIdleSource(self.idle_threshold()))
     }
 
     pub fn window(&self) -> WindowState {
@@ -749,7 +757,7 @@ impl App {
                 self.settings.idle.threshold_minutes = minutes;
                 self.save_settings();
                 // Wayland's source is created for a threshold.
-                vec![Effect::OpenIdleSource(self.idle_threshold())]
+                self.open_idle_source().into_iter().collect()
             }
             Message::AwayAction(trigger, action) => {
                 *self.settings.idle.action_mut(trigger) = action;
@@ -1153,7 +1161,7 @@ impl App {
         if self.lifecycle != Lifecycle::Running {
             return vec![];
         }
-        let factory = match std::mem::replace(&mut self.tray, TrayState::Removed) {
+        let factory = match std::mem::replace(&mut self.tray, TrayState::None) {
             TrayState::Pending(factory) => factory,
             other => {
                 self.tray = other;
@@ -1430,7 +1438,7 @@ impl App {
         }
         self.lifecycle = Lifecycle::Done;
         // Removes the icon before the process exits.
-        self.tray = TrayState::Removed;
+        self.tray = TrayState::None;
         if self.terminate_pending {
             vec![Effect::ReplyTerminate]
         } else {

@@ -82,7 +82,7 @@ The UI reads only from the local store. The sync engine pushes queued local chan
 
 ## Platform matrix
 
-iOS and Android (in development) have no tray, idle detection, login item or single-instance check: `tt-platform` has stubs that report "not supported". `Os::is_mobile()` marks them for decisions made at run time.
+iOS and Android (in development) have no tray, idle detection, login item or single-instance check; start-up is split into `desktop.rs` and `mobile.rs` in `tt-app`. iOS runs the `stint` binary, Android loads the library `tt-mobile`. `Os::is_mobile()` marks them for decisions made at run time.
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|

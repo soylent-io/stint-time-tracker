@@ -24,7 +24,9 @@ fn tray_app_with(
     let deps = Deps {
         settings,
         os,
-        tray: Box::new(move || tray.map(|()| Box::new(recorder) as Box<dyn Tray>)),
+        tray: Some(Box::new(move || {
+            tray.map(|()| Box::new(recorder) as Box<dyn Tray>)
+        })),
         ..deps(&dir)
     };
     let (app, boot) = App::boot(deps);
@@ -93,10 +95,10 @@ fn tray_is_created_by_the_first_message_after_boot() {
     let created = Arc::new(Mutex::new(0));
     let count = created.clone();
     let (mut app, effects) = App::boot(Deps {
-        tray: Box::new(move || {
+        tray: Some(Box::new(move || {
             *count.lock().unwrap() += 1;
             Ok(Box::new(Recorder::default()))
-        }),
+        })),
         ..deps(&dir)
     });
     assert_eq!(effects[0], Effect::CreateTray);
@@ -213,7 +215,7 @@ fn quitting_removes_the_tray() {
     let mut s = linux();
     s.app.update(Message::Quit);
     s.app.update(Message::QuitTimedOut);
-    assert!(matches!(s.app.tray, TrayState::Removed));
+    assert!(matches!(s.app.tray, TrayState::None));
 }
 
 #[test]

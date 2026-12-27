@@ -10,6 +10,8 @@ fn creates_log_file_in_data_dir() {
         data_dir: data_dir.path().to_path_buf(),
     };
     logging::init(&dirs.log_dir()).unwrap();
+    // A relaunched Android activity starts again in the same process.
+    logging::init(&dirs.log_dir()).unwrap();
     tracing::info!("hello from the log test");
     logging::flush();
 

@@ -93,6 +93,20 @@ fn boot_opens_window_and_reconciles_login_item() {
 }
 
 #[test]
+fn mobile_boot_only_opens_the_window() {
+    for os in [Os::Ios, Os::Android] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, effects) = App::boot(Deps {
+            os,
+            tray: None,
+            ..deps(&dir)
+        });
+        assert_eq!(effects, [Effect::OpenWindow(WindowKind::Main)], "{os:?}");
+        assert_eq!(app.update(Message::IdleThreshold(10)), [], "{os:?}");
+    }
+}
+
+#[test]
 fn opening_window_is_not_duplicated() {
     let (mut app, _dir) = app();
     assert_eq!(

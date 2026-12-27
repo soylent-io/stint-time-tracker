@@ -11,14 +11,14 @@
 | `test (x86_64-pc-windows-msvc)` | `windows-latest` | same |
 | `test (x86_64-unknown-linux-gnu)` | `ubuntu-latest` | same |
 | `test (x86_64-apple-darwin)` | `macos-latest` | nextest (under Rosetta 2) and release build for x86_64; no clippy (the arm64 job lints macOS code) |
-| `lint-ios` | `macos-latest` | clippy for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios` |
-| `lint-android` | `ubuntu-latest` | clippy for `aarch64-linux-android` and `x86_64-linux-android` through `cargo-ndk` |
+| `ios` | `macos-latest` | clippy for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`; unsigned debug app for the simulator |
+| `android` | `ubuntu-latest` | clippy for `aarch64-linux-android` and `x86_64-linux-android` through `cargo-ndk`; debug APK, uploaded as `stint-android-debug` |
 
-The `test` jobs start after `lint` passes and don't cancel each other when one fails. Each uploads its JUnit report (`junit-<target>`).
+The other jobs start after `lint` passes; the `test` jobs don't cancel each other when one fails. Each `test` job uploads its JUnit report (`junit-<target>`).
 
 No job uses an Intel runner (GitHub retires them in August 2027). The x86_64 macOS job sets `CARGO_BUILD_TARGET` on Apple Silicon and installs Rosetta 2 if the image lacks it. Each `test` job caches under its own key (the target), since both macOS jobs share runner OS and architecture.
 
-Linux system packages come from the composite action `.github/actions/linux-deps`, which other workflows reuse. Actions are pinned to commit SHAs; Dependabot (`.github/dependabot.yml`) updates them and Cargo dependencies weekly. cargo-deny and cargo-nextest versions are pinned in `ci.yml` and bumped by hand.
+Linux system packages come from the composite action `.github/actions/linux-deps`, which other workflows reuse. Actions are pinned to commit SHAs; Dependabot (`.github/dependabot.yml`) updates them and Cargo dependencies weekly. cargo-deny, cargo-nextest, cargo-ndk and XcodeGen versions are pinned in `ci.yml` and bumped by hand.
 
 ## Run locally
 
@@ -54,10 +54,10 @@ Clippy for another OS (check only; needs the target from the README):
 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
-Clippy for iOS (macOS with Xcode) and for Android (JDK 17 or later, `cargo install --locked cargo-ndk`, `ANDROID_HOME` with build-tools and platform 35, `ANDROID_NDK_HOME` with NDK r27 or later), with the mobile targets from the README. `xtask` is a desktop tool and is left out:
+Clippy for iOS and Android (tools in `docs/mobile.md`). `xtask` is a desktop tool and is left out:
 
 ```bash
-cargo clippy --workspace --exclude xtask --locked --target aarch64-apple-ios -- -D warnings
+cargo clippy --workspace --exclude xtask --locked --target aarch64-apple-ios --target aarch64-apple-ios-sim --target x86_64-apple-ios -- -D warnings
 ```
 
 ```bash
