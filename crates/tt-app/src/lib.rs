@@ -133,6 +133,7 @@ pub fn run() -> ExitCode {
         },
         App::view,
     )
+    .settings(ui::style::iced_settings())
     .title(App::title)
     .theme(|app: &App, _| app.theme())
     .subscription(App::subscription)

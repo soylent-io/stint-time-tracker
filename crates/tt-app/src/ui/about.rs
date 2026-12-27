@@ -87,7 +87,8 @@ mod tests {
     #[test]
     fn window_fits_its_content() {
         let size = size();
-        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, window());
+        let mut ui =
+            iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, window());
         let close = ui.find("Close").unwrap().bounds();
         let pad = crate::ui::style::DIALOG_BUTTON_PADDING;
         let below = size.height - (close.y + close.height + pad.bottom);

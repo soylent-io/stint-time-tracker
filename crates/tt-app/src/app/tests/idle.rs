@@ -497,7 +497,7 @@ fn prompt_buttons_are_one_right_aligned_row() {
     click(&mut i.app, id, idle_prompt::ASSIGN);
     // In the window grown for the selectors.
     let mut ui = iced_test::Simulator::with_size(
-        iced::Settings::default(),
+        crate::ui::style::iced_settings(),
         ui::idle_prompt::size(true),
         i.app.view(id),
     );
@@ -525,7 +525,7 @@ fn away_rows_fit_the_smallest_settings_window() {
     let (app, id, _dir) = settings_at(idle);
     // Wide enough that the section takes its natural width.
     let mut ui = iced_test::Simulator::with_size(
-        iced::Settings::default(),
+        crate::ui::style::iced_settings(),
         iced::Size::new(2000.0, 2000.0),
         app.view(id),
     );
@@ -552,7 +552,7 @@ fn threshold_beyond_the_range_shows_as_applied() {
         ..IdleSettings::default()
     });
     let mut ui = iced_test::Simulator::with_size(
-        iced::Settings::default(),
+        crate::ui::style::iced_settings(),
         iced::Size::new(2000.0, 2000.0),
         app.view(id),
     );
@@ -575,7 +575,8 @@ fn on_return_is_disabled_while_the_event_is_ignored() {
     let click_on_return = |idle: IdleSettings| {
         let (app, id, _dir) = settings_at(idle);
         let size = window_settings(WindowKind::Settings).size;
-        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+        let mut ui =
+            iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, app.view(id));
         let label = ui.find("Idle").unwrap().bounds();
         let on_return = ui.find(ui::settings::ON_RETURN).unwrap().bounds();
         assert!(
@@ -618,7 +619,8 @@ fn prompt_fits_its_content_and_grows_for_assign() {
     let style = ui::style::STYLE;
     let pad = ui::style::DIALOG_BUTTON_PADDING;
     let fits = |app: &App, size: iced::Size, last: &str, first: &str| {
-        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+        let mut ui =
+            iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, app.view(id));
         let last = ui.find(last).unwrap().bounds();
         let below = size.height - (last.y + last.height + pad.bottom);
         assert!(

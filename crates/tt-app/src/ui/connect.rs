@@ -390,7 +390,7 @@ pub fn view<'a, M: Clone + 'a>(
     wrap: impl Fn(Msg) -> M + Copy + 'a,
 ) -> Element<'a, M> {
     let kind = match &flow.step {
-        Step::Choose => return iced::widget::space().boxed(),
+        Step::Choose => return iced::widget::Void.boxed(),
         Step::Credentials { kind, .. } | Step::Verified { kind, .. } => kind,
     };
     let Some(p) = ProviderInfo::find(providers, kind) else {

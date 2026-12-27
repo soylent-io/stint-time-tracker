@@ -1983,7 +1983,7 @@ fn status_sits_at_the_right_of_the_footer() {
     let (mut app, _dir) = app();
     let id = open(&mut app);
     let mut ui = iced_test::Simulator::with_size(
-        iced::Settings::default(),
+        crate::ui::style::iced_settings(),
         iced::Size::new(800.0, 600.0),
         app.view(id),
     );
@@ -2124,7 +2124,8 @@ mod tray;
 fn edge_gaps(app: &App, id: window::Id) -> (f32, f32, f32) {
     let size = window_settings(WindowKind::Main).size;
     let (icon, status) = ui::status::label(&app.core_state().connectivity, |t| t.to_string());
-    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+    let mut ui =
+        iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, app.view(id));
     let refresh = ui
         .find(iced::widget::Id::new(ui::REFRESH_ID))
         .unwrap()
@@ -2228,7 +2229,8 @@ fn main_window_sides_are_symmetrical() {
     // The default scrollbar is 10 wide, at the window's right edge.
     for (count, total, scrollbar) in [(1, "00:05:00", 0.0), (40, "03:20:00", 10.0)] {
         let first = yesterday_entries(&mut app, count);
-        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+        let mut ui =
+            iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, app.view(id));
         let mut at = |s: iced::widget::Id| ui.find(s).unwrap().bounds();
         let refresh = at(iced::widget::Id::new(ui::REFRESH_ID));
         let divider = at(iced::widget::Id::new(ui::FOOTER_DIVIDER_ID));
@@ -2292,7 +2294,8 @@ fn settings_controls_share_the_label_column() {
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Settings);
     let size = window_settings(WindowKind::Settings).size;
-    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+    let mut ui =
+        iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, app.view(id));
     let theme = ui.find("Theme").unwrap().bounds();
     for label in [
         "Idle",
@@ -2326,7 +2329,8 @@ fn settings_controls_share_the_label_column() {
 /// ending at `right` in window `id` laid out at its default size.
 pub(super) fn dialog_row(app: &App, id: window::Id, labels: &[&str], right: f32) {
     let size = window_settings(app.windows.kind_of(id).unwrap()).size;
-    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+    let mut ui =
+        iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, app.view(id));
     let found: Vec<_> = labels
         .iter()
         .map(|l| ui.find(*l).unwrap().bounds())
@@ -2450,7 +2454,8 @@ fn settings_edges_and_away_rows() {
     core_state(&mut app, state(vec![]));
     let id = open_kind(&mut app, WindowKind::Settings);
     let size = window_settings(WindowKind::Settings).size;
-    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, app.view(id));
+    let mut ui =
+        iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, app.view(id));
     let mut at = |label: &str| ui.find(label).unwrap().bounds();
     let edge = ui::style::STYLE.edge;
 

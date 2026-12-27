@@ -87,11 +87,20 @@ pub fn link<'a, M: 'a>(
         .on_press_maybe(msg)
 }
 
-/// Height of a line of text of `size` (iced's default line height).
+/// Line height of all text (iced 0.14's default; later versions use 1.375).
+const LINE_HEIGHT: iced::widget::text::LineHeight = iced::widget::text::LineHeight::Relative(1.3);
+
+/// iced's settings with the app's line height.
+pub fn iced_settings() -> iced::Settings {
+    iced::Settings {
+        line_height: LINE_HEIGHT,
+        ..iced::Settings::default()
+    }
+}
+
+/// Height of a line of text of `size`.
 pub fn line_height(size: f32) -> f32 {
-    iced::widget::text::LineHeight::default()
-        .to_absolute(iced::Pixels(size))
-        .0
+    LINE_HEIGHT.to_absolute(iced::Pixels(size)).0
 }
 
 /// The font text is drawn with: the renderer's default (the OS's own
@@ -110,7 +119,7 @@ pub fn text_width(s: &str, size: f32) -> f32 {
         content: s,
         bounds: iced::Size::INFINITE,
         size: size.into(),
-        line_height: text::LineHeight::default(),
+        line_height: LINE_HEIGHT,
         font: FONT,
         align_x: text::Alignment::Default,
         align_y: iced::alignment::Vertical::Top,
@@ -413,7 +422,7 @@ pub fn one_line<'a, M: 'a>(
     use iced::widget::{container, text};
     use iced::{Color, Length, border};
     if names.is_empty() {
-        return iced::widget::space().boxed();
+        return iced::widget::Void.boxed();
     }
     let label = text(names.to_owned())
         .size(size)
@@ -497,7 +506,7 @@ pub(crate) mod tests {
         use iced::widget::column;
         let window = iced::Size::new(600.0, 300.0);
         let mut ui = iced_test::Simulator::with_size(
-            iced::Settings::default(),
+            iced_settings(),
             window,
             modal::<()>(
                 iced::widget::space()
@@ -536,7 +545,7 @@ pub(crate) mod tests {
         let long = "Website relaunch for the northern region · Acme Corporation International";
         for color in [None, tt_core::model::Rgb::parse("#2da608")] {
             let mut ui = iced_test::Simulator::with_size(
-                iced::Settings::default(),
+                iced_settings(),
                 iced::Size::new(200.0, 100.0),
                 one_line::<()>(long, color, STYLE.text_size),
             );

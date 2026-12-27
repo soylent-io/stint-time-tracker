@@ -377,7 +377,7 @@ fn entry_row<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let inline = move |m| wrap(Msg::Inline(m));
     let mark: Element<'a, M> = match &d.mark {
-        SyncMark::None => space::horizontal().width(0).boxed(),
+        SyncMark::None => iced::widget::Void.boxed(),
         SyncMark::Synced => container(with_tooltip(icons::icon(Icon::Synced), "Synced"))
             .padding(4)
             .id(row_id("sync", d.id))
@@ -878,7 +878,7 @@ mod tests {
         let id = core.history[0].id;
         let width = 600.0;
         let mut ui = iced_test::Simulator::with_size(
-            iced::Settings::default(),
+            crate::ui::style::iced_settings(),
             iced::Size::new(width, 300.0),
             view(&state, &core, None, now(), |m| m),
         );
