@@ -21,9 +21,11 @@ On macOS it also prints the physical footprint (Activity Monitor's "Memory"). ma
 | `"s"` | 5,014,040 B |
 | `3` | 5,089,200 B |
 
-The difference is 1.5 %. `3` is used because tiny-skia renders on the CPU.
+The difference is 1.5 %. `3` is used because the software renderer runs on the CPU.
 
 ## Renderer: tiny-skia vs wgpu (task 4.4)
+
+Measured with iced 0.14. The app now uses iced's git version, where `vello-cpu` replaces tiny-skia; these numbers were not repeated. One macOS x86_64 comparison on 2026-12-27: binary 15.0 MB (14.1 MB with tiny-skia), RSS with the window open 62.6 MB (62.1 MB), no idle CPU use.
 
 macOS 26.7, Intel Core i5-1038NG7 (MacBook Pro 13" 2020, Iris Plus), main window 480×360 at 2× scale, release builds. The wgpu build is `--features wgpu`: wgpu with tiny-skia as fallback; `ICED_BACKEND=tiny-skia|wgpu` forces one at run time.
 

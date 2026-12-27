@@ -11,7 +11,6 @@ unmaintained = "all"
 yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2024-0436", reason = "paste: build-time macro via metal <- wgpu-hal, optional `wgpu` feature only; no safe upgrade" },
-  { id = "RUSTSEC-2026-0192", reason = "ttf-parser: font parsing in iced (fontdb, ab_glyph <- winit); no safe upgrade in iced 0.14" },
   { id = "RUSTSEC-2026-0370", reason = "zvariant: merged into zbus 6; via zbus 5 <- dark-light 3; no safe upgrade" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names: merged into zbus 6; via zbus 5 <- dark-light 3; no safe upgrade" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: merged into zbus 6; via zbus 5 <- dark-light 3; no safe upgrade" },
@@ -46,3 +45,10 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = [
+  # iced fork (upstream master plus mobile support) and the git dependencies it pins.
+  "https://github.com/soylent-io/iced",
+  "https://github.com/iced-rs/winit.git",
+  "https://github.com/iced-rs/cryoglyph.git",
+  "https://github.com/hecrj/cosmic-text.git",
+]

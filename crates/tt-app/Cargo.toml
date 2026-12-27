@@ -14,7 +14,7 @@ name = "stint"
 path = "src/main.rs"
 
 [features]
-# Hardware renderer, only for footprint comparisons (task 4.4); release builds use tiny-skia.
+# Hardware renderer, only for footprint comparisons (task 4.4); release builds use vello-cpu.
 wgpu = ["iced/wgpu"]
 
 [dependencies]

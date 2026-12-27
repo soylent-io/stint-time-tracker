@@ -166,7 +166,8 @@ impl<M> canvas::Program<M> for Glyph {
 /// The icon, drawn in a render layer of its own, clipped to the icon (a
 /// [`stack`](widget::stack) draws every child after the first in one).
 ///
-/// Workaround for iced 0.14's software renderer (tiny-skia), which repaints
+/// Written for iced 0.14's software renderer (tiny-skia), and probably not
+/// needed with vello-cpu. That renderer repaints
 /// only what changed when the window keeps its last frame (Windows, X11):
 /// it pairs a layer's texts with the previous frame's by position in the
 /// list and places a new text with the transformation of the old item it

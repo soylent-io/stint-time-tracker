@@ -1,4 +1,4 @@
-//! Full-redraw time of the main window with the tiny-skia renderer (headless,
+//! Full-redraw time of the main window with the vello-cpu renderer (headless,
 //! scale factor 2, including pixel readback). Manual measurement for
 //! `docs/footprint.md`:
 //!
