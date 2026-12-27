@@ -7,7 +7,7 @@ Shared decisions every change builds on. Changes reference this file instead of 
 | Concern | Choice | Why |
 |---|---|---|
 | Language | Rust stable (MSRV pinned in `rust-toolchain.toml`) | Small native binary, no runtime |
-| UI | iced 0.15-dev from the `soylent-io/iced` fork, branch `mobile` (`iced::daemon`, `vello-cpu` software renderer, `tokio` feature) + `iced_aw` 0.14 (date/time pickers) | MIT, Elm architecture (testable `update`), redraws only on change, app runs with zero windows; software renderer avoids GPU driver memory |
+| UI | iced 0.15-dev from the `soylent-io/iced` fork, branch `mobile`, pinned by commit because the branch is rebased (`iced::daemon`, `vello-cpu` software renderer, `tokio` feature) + `iced_aw` 0.14 (date/time pickers) | MIT, Elm architecture (testable `update`), redraws only on change, app runs with zero windows; software renderer avoids GPU driver memory |
 | Tray / menu bar | `tray-icon` + `muda` on macOS/Windows; `ksni` (D-Bus StatusNotifierItem) on Linux | `tray-icon` supports macOS menu-bar title text; `ksni` avoids pulling GTK into a winit app |
 | Async / HTTP | `tokio` via iced's executor + `reqwest` with `rustls` | One runtime, no extra thread; no OpenSSL dependency |
 | Local storage | SQLite via `rusqlite` (`bundled`) | Offline queue, cache, history; single file |
