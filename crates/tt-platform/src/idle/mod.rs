@@ -71,7 +71,7 @@ pub fn watch_session(
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     let inner: Box<dyn std::any::Any> = {
         let _ = on_event;
-        return Err("not supported on this platform".into());
+        Err(String::from("not supported on this platform"))?
     };
     Ok(SessionWatch { _inner: inner })
 }

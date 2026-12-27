@@ -181,8 +181,6 @@ impl Platform {
     pub const CURRENT: Self = Self::MacOs;
     #[cfg(windows)]
     pub const CURRENT: Self = Self::Windows;
-    #[cfg(not(any(target_os = "macos", windows)))]
-    pub const CURRENT: Self = Self::Linux;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

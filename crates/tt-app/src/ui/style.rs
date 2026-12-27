@@ -22,7 +22,8 @@ pub struct Style {
 pub const fn for_os(os: Os) -> Style {
     match os {
         // AppKit: 13 pt system font, 20 pt window margins.
-        Os::MacOs => Style {
+        // iOS and Android: desktop sizes until the touch layout.
+        Os::MacOs | Os::Ios => Style {
             spacing: 8.0,
             padding: 20.0,
             text_size: 13.0,
@@ -42,7 +43,7 @@ pub const fn for_os(os: Os) -> Style {
             side: 12.0,
         },
         // GNOME/KDE: ~14.7 px (11 pt) body.
-        Os::Linux => Style {
+        Os::Linux | Os::Android => Style {
             spacing: 6.0,
             padding: 18.0,
             text_size: 14.0,

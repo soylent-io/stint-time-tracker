@@ -223,7 +223,7 @@ static COLOR_ICONS: [[&[u8]; 2]; 4] = icon_table!("color");
 pub fn icon(os: Os, state: TrackState, sync_error: bool) -> Asset {
     let (table, template) = match os {
         Os::MacOs => (&TEMPLATE_ICONS, true),
-        Os::Windows | Os::Linux => (&COLOR_ICONS, false),
+        Os::Windows | Os::Linux | Os::Ios | Os::Android => (&COLOR_ICONS, false),
     };
     Asset {
         png: table[state as usize][usize::from(sync_error)],

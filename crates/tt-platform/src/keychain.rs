@@ -15,8 +15,8 @@ pub fn platform_store() -> keyring_core::Result<Arc<CredentialStore>> {
     #[cfg(target_os = "linux")]
     let store: Arc<CredentialStore> = zbus_secret_service_keyring_store::Store::new()?;
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    let store: Arc<CredentialStore> = return Err(keyring_core::Error::NotSupportedByStore(
+    let store: Arc<CredentialStore> = Err(keyring_core::Error::NotSupportedByStore(
         "no credential store on this platform".into(),
-    ));
+    ))?;
     Ok(store)
 }

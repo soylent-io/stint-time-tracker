@@ -8,11 +8,14 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-auto-launch.workspace = true
-interprocess.workspace = true
 keyring-core.workspace = true
 png = "0.18"
 tracing.workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+auto-launch.workspace = true
+interprocess.workspace = true
+open = "5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }

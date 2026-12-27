@@ -2,7 +2,7 @@
 
 ## 1. Start-up
 
-- [ ] 1.1 Split `run()` into shared set-up and a desktop and a mobile starter; verify desktop tests pass unchanged and a unit test with a mobile `Os` boots with exactly one `OpenWindow` and no login-item, tray or idle effects
+- [ ] 1.1 Split `run()` into shared set-up and a desktop and a mobile starter, and drop the stub `single_instance_mobile.rs`; verify desktop tests pass unchanged and a unit test with a mobile `Os` boots with exactly one `OpenWindow` and no login-item, tray or idle effects
 - [ ] 1.2 Take the Android data directory from the activity and keep iOS on the sandbox directories; verify unit tests for both layouts
 - [ ] 1.3 Add `crates/tt-mobile` with `android_main`; verify it links for both Android targets and is an empty library on desktop
 

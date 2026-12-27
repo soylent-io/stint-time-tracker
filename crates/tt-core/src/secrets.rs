@@ -12,6 +12,7 @@ use std::sync::Arc;
 use keyring_core::{CredentialStore, Entry, Error};
 
 use crate::model::AccountId;
+use crate::os::Os;
 use crate::provider::Credentials;
 
 const USER: &str = "credentials";
@@ -41,12 +42,16 @@ impl std::error::Error for SecretError {}
 
 /// Name of the OS credential store, for error messages.
 pub fn store_name() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "macOS Keychain"
-    } else if cfg!(target_os = "windows") {
-        "Windows Credential Manager"
-    } else {
-        "Secret Service (e.g. GNOME Keyring or KWallet)"
+    store_name_on(Os::current())
+}
+
+const fn store_name_on(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "macOS Keychain",
+        Os::Windows => "Windows Credential Manager",
+        Os::Linux => "Secret Service (e.g. GNOME Keyring or KWallet)",
+        Os::Ios => "iOS Keychain",
+        Os::Android => "Android Keystore",
     }
 }
 
@@ -217,6 +222,12 @@ mod tests {
         let error = secrets.save(account, &creds()).unwrap_err();
         assert!(matches!(error, SecretError::Unavailable(_)), "{error:?}");
         assert!(error.to_string().contains(store_name()), "{error}");
+    }
+
+    #[test]
+    fn mobile_stores_have_their_own_names() {
+        assert_eq!(store_name_on(Os::Ios), "iOS Keychain");
+        assert_eq!(store_name_on(Os::Android), "Android Keystore");
     }
 
     #[test]

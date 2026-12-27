@@ -29,12 +29,13 @@ impl AppDirs {
 
     /// Builds the app directories from the OS base config and data directories
     /// (macOS `~/Library/Application Support`, Windows `%APPDATA%`,
-    /// Linux `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME`).
+    /// Linux `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME`). iOS is laid out like macOS
+    /// and Android like Linux, inside the app's own storage.
     ///
     /// Matches the layout of `directories::ProjectDirs::from("io", ORG, APP)`.
     pub fn from_base(os: Os, config_base: &Path, data_base: &Path) -> Self {
         match os {
-            Os::MacOs => Self {
+            Os::MacOs | Os::Ios => Self {
                 config_dir: config_base.join(APP_ID),
                 data_dir: data_base.join(APP_ID),
             },
@@ -42,7 +43,7 @@ impl AppDirs {
                 config_dir: config_base.join(ORG).join(APP).join("config"),
                 data_dir: data_base.join(ORG).join(APP).join("data"),
             },
-            Os::Linux => Self {
+            Os::Linux | Os::Android => Self {
                 config_dir: config_base.join(APP),
                 data_dir: data_base.join(APP),
             },
@@ -110,6 +111,14 @@ mod tests {
             Path::new("/home/a/.config/stint/settings.toml")
         );
         assert_eq!(dirs.log_dir(), Path::new("/home/a/.local/share/stint/logs"));
+    }
+
+    #[test]
+    fn mobile_layouts() {
+        let base = Path::new("/app");
+        let dirs = |os| AppDirs::from_base(os, base, base);
+        assert_eq!(dirs(Os::Ios), dirs(Os::MacOs));
+        assert_eq!(dirs(Os::Android), dirs(Os::Linux));
     }
 
     #[test]

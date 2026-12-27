@@ -7,7 +7,7 @@ Shared decisions every change builds on. Changes reference this file instead of 
 | Concern | Choice | Why |
 |---|---|---|
 | Language | Rust stable (MSRV pinned in `rust-toolchain.toml`) | Small native binary, no runtime |
-| UI | iced 0.15-dev from the `soylent-io/iced` fork, branch `mobile`, pinned by tag because the branch is rebased (`iced::daemon`, `vello-cpu` software renderer, `tokio` feature) + `iced_aw` 0.14 (date/time pickers) | MIT, Elm architecture (testable `update`), redraws only on change, app runs with zero windows; software renderer avoids GPU driver memory |
+| UI | iced 0.15-dev from the `soylent-io/iced` fork, branch `mobile`, pinned by tag because the branch is rebased (`iced::daemon`, `vello-cpu` software renderer on desktop, `wgpu` on iOS and Android, `tokio` feature) + `iced_aw` 0.14 (date/time pickers) | MIT, Elm architecture (testable `update`), redraws only on change, app runs with zero windows; software renderer avoids GPU driver memory |
 | Tray / menu bar | `tray-icon` + `muda` on macOS/Windows; `ksni` (D-Bus StatusNotifierItem) on Linux | `tray-icon` supports macOS menu-bar title text; `ksni` avoids pulling GTK into a winit app |
 | Async / HTTP | `tokio` via iced's executor + `reqwest` with `rustls` | One runtime, no extra thread; no OpenSSL dependency |
 | Local storage | SQLite via `rusqlite` (`bundled`) | Offline queue, cache, history; single file |
@@ -81,6 +81,8 @@ trait Provider: Send + Sync {
 The UI reads only from the local store. The sync engine pushes queued local changes and pulls remote entries for the visible range; it is the only caller of the provider trait.
 
 ## Platform matrix
+
+iOS and Android (in development) have no tray, idle detection, login item or single-instance check: `tt-platform` has stubs that report "not supported". `Os::is_mobile()` marks them for decisions made at run time.
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|

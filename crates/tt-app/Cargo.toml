@@ -32,7 +32,13 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
-open = "5"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+iced = { workspace = true, features = ["vello-cpu", "x11", "wayland"] }
+
+# The software renderer does not exist on mobile.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+iced = { workspace = true, features = ["wgpu"] }
 
 # Embeds the app icon and version info in stint.exe (Start-menu and Explorer icons).
 # Not host-gated: scripts/dist.sh cross-builds the Windows exe on Linux (cargo xwin).

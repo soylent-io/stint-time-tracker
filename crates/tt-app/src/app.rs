@@ -1501,7 +1501,7 @@ impl App {
                     Task::none()
                 }
                 Effect::OpenUrl(url) => {
-                    if let Err(e) = open::that_detached(&url) {
+                    if let Err(e) = tt_platform::links::open(&url) {
                         tracing::warn!(%url, error = %e, "opening link failed");
                     }
                     Task::none()
@@ -1525,8 +1525,10 @@ impl App {
             }),
         ];
         // On macOS Cmd+Q belongs to the app menu and arrives as `TerminateRequested`.
+        // Mobile apps have no Quit.
         #[cfg(not(target_os = "macos"))]
-        let keys = Some(iced::keyboard::listen().filter_map(quit_shortcut));
+        let keys =
+            (!self.os.is_mobile()).then(|| iced::keyboard::listen().filter_map(quit_shortcut));
         #[cfg(target_os = "macos")]
         let keys = None;
         let main_open = matches!(self.windows.main, WindowState::Open(_));

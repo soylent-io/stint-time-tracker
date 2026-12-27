@@ -11,6 +11,8 @@
 | `test (x86_64-pc-windows-msvc)` | `windows-latest` | same |
 | `test (x86_64-unknown-linux-gnu)` | `ubuntu-latest` | same |
 | `test (x86_64-apple-darwin)` | `macos-latest` | nextest (under Rosetta 2) and release build for x86_64; no clippy (the arm64 job lints macOS code) |
+| `lint-ios` | `macos-latest` | clippy for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios` |
+| `lint-android` | `ubuntu-latest` | clippy for `aarch64-linux-android` and `x86_64-linux-android` through `cargo-ndk` |
 
 The `test` jobs start after `lint` passes and don't cancel each other when one fails. Each uploads its JUnit report (`junit-<target>`).
 
@@ -50,6 +52,16 @@ Clippy for another OS (check only; needs the target from the README):
 
 ```bash
 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
+```
+
+Clippy for iOS (macOS with Xcode) and for Android (JDK 17 or later, `cargo install --locked cargo-ndk`, `ANDROID_HOME` with build-tools and platform 35, `ANDROID_NDK_HOME` with NDK r27 or later), with the mobile targets from the README. `xtask` is a desktop tool and is left out:
+
+```bash
+cargo clippy --workspace --exclude xtask --locked --target aarch64-apple-ios -- -D warnings
+```
+
+```bash
+cargo ndk -t arm64-v8a -t x86_64 --platform 26 clippy --workspace --exclude xtask --locked -- -D warnings
 ```
 
 Size report for a local release build:

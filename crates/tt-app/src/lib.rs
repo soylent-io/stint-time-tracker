@@ -17,7 +17,7 @@ use tt_core::registry::ProviderRegistry;
 use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::SettingsStore;
 use tt_core::worker::CoreConfig;
-use tt_platform::autostart::{self, AutoLaunchItems};
+use tt_platform::autostart;
 use tt_platform::single_instance::{self, Instance, InstanceKey, Request};
 
 use crate::app::{App, Deps, Message, Options};
@@ -193,8 +193,8 @@ pub fn providers() -> ProviderRegistry {
 
 /// Makes the OS login item (named by the app id) match the setting. Blocking.
 pub(crate) fn reconcile_start_at_login(enabled: bool) -> std::io::Result<autostart::Reconciled> {
-    let items = AutoLaunchItems::for_current_exe(APP_ID)?;
-    let change = autostart::reconcile(enabled, &items)?;
+    let items = autostart::login_items(APP_ID)?;
+    let change = autostart::reconcile(enabled, &*items)?;
     if change != autostart::Reconciled::Unchanged {
         tracing::info!(?change, "login item reconciled with settings");
     }
