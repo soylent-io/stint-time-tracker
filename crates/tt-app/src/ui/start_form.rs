@@ -9,6 +9,7 @@
 
 use std::fmt;
 
+use iced::widget::Widget as _;
 use iced::widget::{Column, button, column, combo_box, row, text_input};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
@@ -319,7 +320,7 @@ fn start_value<'a, M: Clone + 'static>(
         );
         let mut col = column![inputs].spacing(STYLE.spacing / 2.0);
         if let Err(problem) = input.parse("start") {
-            col = col.push(small(problem));
+            col = col.push(small(problem).boxed());
         }
         return inline_edit::area(col, Some(&form.dismissal));
     }
@@ -350,7 +351,7 @@ fn start_value<'a, M: Clone + 'static>(
                 .on_press(wrap(Msg::Now)),
         ]
         .align_y(Alignment::Center)
-        .into(),
+        .boxed(),
     }
 }
 
@@ -414,15 +415,19 @@ pub fn top<'a, M: Clone + 'static>(
     let check = form.check(core, now);
     let enabled = check.is_ok();
     let actions = column![action_button("Start", enabled.then(|| wrap(Msg::Start)))]
-        .push(pomodoro.then(|| {
-            action_button(
-                super::pomodoro::START,
-                enabled.then(|| wrap(Msg::StartPomodoro)),
-            )
-        }))
+        .push(
+            pomodoro
+                .then(|| {
+                    action_button(
+                        super::pomodoro::START,
+                        enabled.then(|| wrap(Msg::StartPomodoro)),
+                    )
+                })
+                .boxed(),
+        )
         .push(action_button("Cancel", Some(cancel)))
         .spacing(STYLE.spacing / 2.0)
-        .into();
+        .boxed();
     let mut lines: Vec<Element<'a, M>> = Vec::new();
     if !core.capabilities.backdated_start {
         lines.push(
@@ -432,7 +437,7 @@ pub fn top<'a, M: Clone + 'static>(
                 }
                 .to_string(),
             )
-            .into(),
+            .boxed(),
         );
     }
     match check {
@@ -443,7 +448,7 @@ pub fn top<'a, M: Clone + 'static>(
                 small(format!(
                     "The start overlaps the previous entry, which ended at {at}."
                 ))
-                .into(),
+                .boxed(),
             );
             lines.push(
                 row![
@@ -451,26 +456,26 @@ pub fn top<'a, M: Clone + 'static>(
                     button(small(format!("Start at {at}"))).on_press(wrap(Msg::StartAtPreviousEnd)),
                 ]
                 .spacing(STYLE.spacing)
-                .into(),
+                .boxed(),
             );
         }
         // Shown under the open start time.
         Err(Problem::Unreadable(_)) if matches!(form.editing, Some(Editing::Time(_))) => {}
-        Err(problem) => lines.push(small(problem.to_string()).into()),
+        Err(problem) => lines.push(small(problem.to_string()).boxed()),
     }
     let notice = (!lines.is_empty()).then(|| {
         Column::with_children(lines)
             .spacing(STYLE.spacing / 2.0)
-            .into()
+            .boxed()
     });
-    (summary.into(), actions, notice)
+    (summary.boxed(), actions, notice)
 }
 
 /// `content` (the main window) while the view is shown: Escape sends
 /// [`Msg::Escape`], a press outside the open value [`Msg::Away`].
 pub fn root<'a, M: Clone + 'a>(
     form: &StartForm,
-    content: impl Into<Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     wrap: impl Fn(Msg) -> M,
 ) -> Element<'a, M> {
     inline_edit::root_with(
@@ -578,7 +583,7 @@ mod tests {
             CANCEL,
             |m| m,
         );
-        let content = iced::widget::column![row![summary, actions]].push(notice);
+        let content = iced::widget::column![row![summary, actions]].push(notice.boxed());
         root(form, content, |m| m)
     }
 

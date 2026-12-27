@@ -46,10 +46,10 @@ memchr = "2"
 
 [dev-dependencies]
 iced_test.workspace = true
-iced_tiny_skia.workspace = true
+iced_vello_cpu.workspace = true
 iced_graphics.workspace = true
 iced_runtime.workspace = true
-tiny-skia.workspace = true
+vello_cpu.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 toml.workspace = true

@@ -1,5 +1,6 @@
 //! About window: version, license and third-party licenses.
 
+use iced::widget::Widget as _;
 use iced::widget::{column, text};
 use iced::{Element, Size};
 
@@ -44,21 +45,21 @@ fn header() -> [(&'static str, f32); 3] {
 pub fn window<'a>() -> Element<'a, Message> {
     let licenses = THIRD_PARTY.iter().fold(
         column![text(LICENSES_HEADING).size(STYLE.text_size)].spacing(LINE_GAP),
-        |col, line| col.push(text(*line).size(STYLE.small_text_size)),
+        |col, line| col.push(text(*line).size(STYLE.small_text_size).boxed()),
     );
     let close = dialog_buttons([dialog_button(
         "Close",
         Some(Message::CloseKind(crate::app::WindowKind::About)),
     )]);
-    let lines = header().map(|(line, size)| text(line).size(size).into());
+    let lines = header().map(|(line, size)| text(line).size(size).boxed());
     iced::widget::container(
         column(lines)
-            .push(licenses)
+            .push(licenses.boxed())
             .push(close)
             .spacing(STYLE.spacing),
     )
     .padding(STYLE.padding)
-    .into()
+    .boxed()
 }
 
 /// Window size that fits [`window`]'s content: the header lines, the

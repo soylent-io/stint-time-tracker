@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use iced::widget::Widget as _;
 use iced::{Element, Size, Subscription, Task, Theme, window};
 use tokio::sync::mpsc::UnboundedSender;
 use tt_core::clock::SystemClock;
@@ -1614,11 +1615,11 @@ impl App {
                 Some(prompt) => {
                     ui::idle_prompt::window(prompt, &self.core_state, self.options.time_format)
                 }
-                None => iced::widget::space().into(),
+                None => iced::widget::space().boxed(),
             },
             Some(WindowKind::About) => ui::about::window(),
             // A window being closed.
-            None => iced::widget::space().into(),
+            None => iced::widget::space().boxed(),
             Some(WindowKind::Main) => ui::main_window(&ui::MainView {
                 core: &self.core_state,
                 app_commands: matches!(self.tray, TrayState::Absent(_)),

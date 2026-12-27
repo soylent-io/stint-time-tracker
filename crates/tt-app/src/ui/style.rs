@@ -1,5 +1,6 @@
 //! Spacing and font sizes per OS, close to each platform's defaults.
 
+use iced::widget::Widget as _;
 use tt_core::os::Os;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,8 +80,8 @@ pub const LINE_GAP: f32 = 2.0;
 pub fn link<'a, M: 'a>(
     label: impl iced::widget::text::IntoFragment<'a>,
     msg: Option<M>,
-) -> iced::widget::Button<'a, M> {
-    iced::widget::button(small(label))
+) -> iced::widget::Button<'a, M, iced::Element<'a, M>> {
+    iced::widget::button(small(label).boxed())
         .style(iced::widget::button::text)
         .padding(0)
         .on_press_maybe(msg)
@@ -89,7 +90,7 @@ pub fn link<'a, M: 'a>(
 /// Height of a line of text of `size` (iced's default line height).
 pub fn line_height(size: f32) -> f32 {
     iced::widget::text::LineHeight::default()
-        .to_absolute(size.into())
+        .to_absolute(iced::Pixels(size))
         .0
 }
 
@@ -97,7 +98,7 @@ pub fn line_height(size: f32) -> f32 {
 /// sans-serif font, so widths differ per OS), which `iced_test` replaces
 /// with its bundled Fira Sans.
 const FONT: iced::Font = if cfg!(test) {
-    iced::Font::with_name("Fira Sans")
+    iced::Font::new("Fira Sans")
 } else {
     iced::Font::DEFAULT
 };
@@ -115,6 +116,8 @@ pub fn text_width(s: &str, size: f32) -> f32 {
         align_y: iced::alignment::Vertical::Top,
         shaping: text::Shaping::default(),
         wrapping: text::Wrapping::None,
+        ellipsis: text::Ellipsis::None,
+        hint_factor: None,
     })
     .min_width()
 }
@@ -165,10 +168,10 @@ pub fn label_width() -> f32 {
 /// A label in the label column, then its control.
 pub fn labeled<'a, M: 'a>(
     label: &'a str,
-    control: impl Into<iced::Element<'a, M>>,
-) -> iced::widget::Row<'a, M> {
+    control: impl iced::widget::Widget<M> + 'a,
+) -> iced::widget::Row<iced::Element<'a, M>> {
     debug_assert!(LABELS.contains(&label), "{label:?} not in LABELS");
-    iced::widget::row![body(label).width(label_width()), control.into()]
+    iced::widget::row![body(label).width(label_width()), control.boxed()]
         .spacing(STYLE.spacing)
         .align_y(iced::Alignment::Center)
 }
@@ -200,7 +203,8 @@ where
     M: Clone,
 {
     let height = menu_height(options.borrow().len(), STYLE.text_size);
-    iced::widget::pick_list(options, selected, on_select)
+    iced::widget::pick_list(selected, options, T::to_string)
+        .on_select(on_select)
         .text_size(STYLE.text_size)
         .menu_height(height)
 }
@@ -227,15 +231,15 @@ pub fn dimmed_drop_down(
 /// `content` laid out and drawn as usual, but it cannot be used: a layer
 /// over it takes the pointer (iced 0.14 widgets have no disabled state).
 pub fn disabled<'a, M: Clone + 'a>(
-    content: impl Into<iced::Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
 ) -> iced::Element<'a, M> {
     use iced::widget::{mouse_area, space, stack};
     stack![
-        content.into(),
+        content.boxed(),
         mouse_area(space().width(iced::Length::Fill).height(iced::Length::Fill))
             .interaction(iced::mouse::Interaction::NotAllowed),
     ]
-    .into()
+    .boxed()
 }
 
 /// Padding of every dialog button.
@@ -256,8 +260,8 @@ pub fn dialog_button_height() -> f32 {
 pub fn dialog_button<'a, M: Clone + 'a>(
     label: impl iced::widget::text::IntoFragment<'a>,
     msg: Option<M>,
-) -> iced::widget::Button<'a, M> {
-    iced::widget::button(body(label))
+) -> iced::widget::Button<'a, M, iced::Element<'a, M>> {
+    iced::widget::button(body(label).boxed())
         .padding(DIALOG_BUTTON_PADDING)
         .on_press_maybe(msg)
 }
@@ -266,15 +270,15 @@ pub fn dialog_button<'a, M: Clone + 'a>(
 /// The row fills the width its parent gives it, so a parent that shrinks
 /// to its content must be wider than the buttons (see [`dialog`]).
 pub fn dialog_buttons<'a, M: Clone + 'a>(
-    buttons: impl IntoIterator<Item = iced::widget::Button<'a, M>>,
+    buttons: impl IntoIterator<Item = iced::widget::Button<'a, M, iced::Element<'a, M>>>,
 ) -> iced::Element<'a, M> {
     iced::widget::container(
-        iced::widget::Row::with_children(buttons.into_iter().map(iced::Element::from))
+        iced::widget::Row::with_children(buttons.into_iter().map(iced::Widget::boxed))
             .spacing(STYLE.spacing),
     )
     .width(iced::Length::Fill)
     .align_x(iced::alignment::Horizontal::Right)
-    .into()
+    .boxed()
 }
 
 /// Width of dialogs shown over a window (less when the window is narrower).
@@ -283,29 +287,28 @@ pub const DIALOG_WIDTH: f32 = 460.0;
 /// The frame of a dialog shown over a window: [`DIALOG_WIDTH`] wide, so
 /// its [`dialog_buttons`] row always has room.
 pub fn dialog<'a, M: 'a>(
-    content: impl Into<iced::Element<'a, M>>,
-) -> iced::widget::Container<'a, M> {
-    iced::widget::container(content)
+    content: impl iced::widget::Widget<M> + 'a,
+) -> iced::widget::Container<'a, iced::Element<'a, M>> {
+    iced::widget::container(content.boxed())
         .padding(STYLE.padding)
-        .width(iced::Length::Fill)
-        .max_width(DIALOG_WIDTH)
+        .width(iced::Length::Fill.max(DIALOG_WIDTH))
         .style(iced::widget::container::bordered_box)
 }
 
 /// `content` with `dialog`, if any, centered over it; the content cannot be
 /// used while the dialog shows.
 pub fn modal<'a, M: 'a>(
-    content: impl Into<iced::Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     dialog: Option<iced::Element<'a, M>>,
 ) -> iced::Element<'a, M> {
     use iced::widget::{center, opaque, stack};
     match dialog {
         Some(dialog) => stack![
-            content.into(),
+            content.boxed(),
             opaque(center(dialog).padding(STYLE.padding))
         ]
-        .into(),
-        None => content.into(),
+        .boxed(),
+        None => content.boxed(),
     }
 }
 
@@ -330,7 +333,7 @@ pub fn ink(c: tt_core::model::Rgb) -> iced::Color {
 
 /// `content` with `text` as its tooltip, at `position`.
 pub fn tooltip_at<'a, M: 'a>(
-    content: impl Into<iced::Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     text: impl Into<String>,
     position: iced::widget::tooltip::Position,
 ) -> iced::Element<'a, M> {
@@ -340,25 +343,25 @@ pub fn tooltip_at<'a, M: 'a>(
         container(small(text.into()))
             .padding(4)
             .style(container::bordered_box),
-        position,
     )
-    .into()
+    .position(position)
+    .boxed()
 }
 
 /// `content`, with `reason` (why it is read-only) as its tooltip below it.
 pub fn blocked<'a, M: 'a>(
-    content: impl Into<iced::Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     reason: Option<&str>,
 ) -> iced::Element<'a, M> {
     match reason {
         Some(reason) => tooltip_at(content, reason, iced::widget::tooltip::Position::Bottom),
-        None => content.into(),
+        None => content.boxed(),
     }
 }
 
 /// `content` with `text` as its tooltip above it.
 pub fn with_tooltip<'a, M: 'a>(
-    content: impl Into<iced::Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     text: impl Into<String>,
 ) -> iced::Element<'a, M> {
     tooltip_at(content, text, iced::widget::tooltip::Position::Top)
@@ -376,19 +379,19 @@ pub fn action_button<'a, M: Clone + 'a>(label: &'a str, msg: Option<M>) -> iced:
     )
     .width(ACTION_WIDTH)
     .on_press_maybe(msg)
-    .into()
+    .boxed()
 }
 
 /// A value that opens its in-place editor on a click: transparent, the
 /// weak background on hover, a pointer cursor.
 pub fn field<'a, M: Clone + 'a>(
-    content: impl Into<iced::Element<'a, M>>,
-) -> iced::widget::Button<'a, M> {
+    content: impl iced::widget::Widget<M> + 'a,
+) -> iced::widget::Button<'a, M, iced::Element<'a, M>> {
     use iced::widget::button;
-    button(content)
+    button(content.boxed())
         .padding([1.0, 2.0])
         .style(|theme: &iced::Theme, status| {
-            let palette = theme.extended_palette();
+            let palette = theme.palette();
             button::Style {
                 background: matches!(status, button::Status::Hovered)
                     .then(|| palette.background.weak.color.into()),
@@ -410,7 +413,7 @@ pub fn one_line<'a, M: 'a>(
     use iced::widget::{container, text};
     use iced::{Color, Length, border};
     if names.is_empty() {
-        return iced::widget::space().into();
+        return iced::widget::space().boxed();
     }
     let label = text(names.to_owned())
         .size(size)
@@ -429,7 +432,7 @@ pub fn one_line<'a, M: 'a>(
         }
     };
     // Shrink: as wide as the text, at most the space left.
-    with_tooltip(container(pill).width(Length::Shrink).clip(true), names)
+    with_tooltip(container(pill).width(Length::Fit).clip(true), names)
 }
 
 /// "1 change", "3 changes".
@@ -509,7 +512,7 @@ pub(crate) mod tests {
                             dialog_button("Another wide button", None),
                         ]),
                     ])
-                    .into(),
+                    .boxed(),
                 ),
             ),
         );

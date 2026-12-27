@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::f32::consts::PI;
 
+use iced::widget::Widget as _;
 use iced::widget::canvas::{self, LineCap, LineJoin, Path, Stroke, path::Arc};
 use iced::widget::{self, Id, container};
 use iced::{Color, Element, Point, Rectangle, Renderer, Theme, Vector, mouse};
@@ -133,7 +134,7 @@ impl<M> canvas::Program<M> for Glyph {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let text = theme.palette().text;
+        let text = theme.seed().text;
         let (color, width) = match self.icon {
             Icon::Synced => (BLUE, THIN),
             Icon::NotSynced => (text.scale_alpha(0.55), THIN),
@@ -181,7 +182,7 @@ fn glyph<'a, M: 'a>(icon: Icon, dim: bool) -> Element<'a, M> {
             .height(SIZE),
     ]
     .clip(true)
-    .into()
+    .boxed()
 }
 
 /// The icon alone (a sync mark).
@@ -204,7 +205,7 @@ pub fn button<'a, M: Clone + 'a>(
         .on_press_maybe(blocked.is_none().then_some(msg));
     container(with_tooltip(b, blocked.unwrap_or(label)))
         .id(id)
-        .into()
+        .boxed()
 }
 
 #[cfg(test)]

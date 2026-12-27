@@ -18,6 +18,7 @@ pub mod style;
 pub mod time_input;
 pub mod welcome;
 
+use iced::widget::Widget as _;
 use iced::widget::{button, column, container, row, rule, space, text};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
@@ -122,7 +123,7 @@ fn confirm_delete(entry: &TimeEntry, time: TimeFormat) -> Element<'_, Message> {
         ]
         .spacing(STYLE.spacing),
     )
-    .into()
+    .boxed()
 }
 
 /// A refused command or failure, with a Dismiss button.
@@ -133,7 +134,7 @@ pub fn notice_row(notice: &str) -> Element<'_, Message> {
         button(style::small("Dismiss")).on_press(Message::DismissNotice),
     ]
     .spacing(STYLE.spacing)
-    .into()
+    .boxed()
 }
 
 /// Top-row button that opens the Start view.
@@ -188,7 +189,7 @@ fn top_row<'a>(view: &MainView<'a>) -> (Element<'a, Message>, Option<Element<'a,
             running_entry::stop_at(view.running_view, entry, view.now, Message::Running),
         ),
         (None, None) => (
-            space::horizontal().into(),
+            space::horizontal().boxed(),
             style::action_button(
                 START_BUTTON,
                 view.core
@@ -202,7 +203,7 @@ fn top_row<'a>(view: &MainView<'a>) -> (Element<'a, Message>, Option<Element<'a,
     let top = row![refresh, middle, actions]
         .spacing(STYLE.spacing)
         .align_y(Alignment::Center);
-    (top.into(), under)
+    (top.boxed(), under)
 }
 
 /// "N entries not in <provider>" after a dismissed catch-up question;
@@ -220,26 +221,25 @@ pub fn catch_up_waiting(core: &AppState) -> Option<String> {
 /// Entries waiting for catch-up; Settings, About and Quit only when there
 /// is no tray menu; the connection status at the right.
 fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
-    let mut footer = row![]
-        .push(
-            catch_up_waiting(view.core).map(|label| style::link(label, Some(Message::SyncEntries))),
-        )
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center);
+    let mut footer = row![
+        catch_up_waiting(view.core).map(|label| style::link(label, Some(Message::SyncEntries))),
+    ]
+    .spacing(STYLE.spacing)
+    .align_y(Alignment::Center);
     if view.app_commands {
         footer = footer.extend([
             button(style::small("Settings"))
                 .on_press(Message::OpenSettings)
-                .into(),
+                .boxed(),
             button(style::small("About"))
                 .on_press(Message::OpenAbout)
-                .into(),
-            button(style::small("Quit")).on_press(Message::Quit).into(),
+                .boxed(),
+            button(style::small("Quit")).on_press(Message::Quit).boxed(),
         ]);
     }
     footer
         .push(status::bar(&view.core.connectivity, view.time))
-        .into()
+        .boxed()
 }
 
 /// A dialog covers the main window's content (and has the keys).
@@ -249,9 +249,9 @@ fn dialog_shown(view: &MainView<'_>) -> bool {
 
 pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     let (top, under_top) = top_row(view);
-    let mut head = column![top].push(under_top).spacing(STYLE.spacing);
+    let mut head = column![top].push(under_top.boxed()).spacing(STYLE.spacing);
     if let Some(error) = &view.core.store_error {
-        head = head.push(text(format!("⚠ {error}")).size(STYLE.text_size));
+        head = head.push(text(format!("⚠ {error}")).size(STYLE.text_size).boxed());
     }
     if let Some(notice) = view.notice {
         head = head.push(notice_row(notice));
@@ -262,7 +262,7 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     // The history pads its own sides, so its scrollbar sits at the edge.
     let sides = |c| container(c).padding([0.0, STYLE.side]);
     let content = column![
-        sides(head.push(rule::horizontal(1))),
+        sides(head.push(rule::horizontal(1).boxed())),
         history::view(
             view.history,
             view.core,

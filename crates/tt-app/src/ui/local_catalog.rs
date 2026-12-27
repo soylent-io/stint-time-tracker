@@ -5,6 +5,7 @@
 //! question; the last line adds one. Deleting asks with the number of time
 //! entries, which core counts.
 
+use iced::widget::Widget as _;
 use iced::widget::{Column, button, column, container, row, text_input};
 use iced::{Alignment, Element, Length};
 use tt_core::local_only::{LocalEdit, LocalItem};
@@ -436,12 +437,13 @@ impl LocalCatalog {
         ]
         .spacing(STYLE.spacing);
         let Some(chosen) = chosen else {
-            return col.into();
+            return col.boxed();
         };
         let list = projects(catalog, chosen.id());
-        let mut rows: Column<'a, M> = column![].spacing(style::LINE_GAP).width(Length::Fill);
+        let mut rows: Column<iced::Element<'a, M>> =
+            column![].spacing(style::LINE_GAP).width(Length::Fill);
         if list.is_empty() {
-            rows = rows.push(small("No projects yet."));
+            rows = rows.push(small("No projects yet.").boxed());
         }
         for (id, name) in list {
             let value: Element<'a, M> = match self.editing.as_ref().filter(|e| e.id == id) {
@@ -456,7 +458,7 @@ impl LocalCatalog {
                 None => style::field(body(name.to_owned()))
                     .width(Length::Fill)
                     .on_press(wrap(Msg::EditProject(id.to_owned())))
-                    .into(),
+                    .boxed(),
             };
             rows = rows.push(
                 row![
@@ -470,7 +472,8 @@ impl LocalCatalog {
                     ),
                 ]
                 .spacing(STYLE.spacing)
-                .align_y(Alignment::Center),
+                .align_y(Alignment::Center)
+                .boxed(),
             );
         }
         rows = rows.push(
@@ -485,11 +488,15 @@ impl LocalCatalog {
                 ),
             ]
             .spacing(STYLE.spacing)
-            .align_y(Alignment::Center),
+            .align_y(Alignment::Center)
+            .boxed(),
         );
-        col = col
-            .push(row![body("Projects").width(style::label_width()), rows].spacing(STYLE.spacing));
-        col.into()
+        col = col.push(
+            row![body("Projects").width(style::label_width()), rows]
+                .spacing(STYLE.spacing)
+                .boxed(),
+        );
+        col.boxed()
     }
 
     /// The open editor's click-away state, for the window's root.
@@ -554,7 +561,7 @@ impl LocalCatalog {
                 ]
                 .spacing(STYLE.spacing),
             )
-            .into(),
+            .boxed(),
         )
     }
 
@@ -575,13 +582,13 @@ fn question<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let mut col = column![body(text)].spacing(STYLE.spacing);
     for line in details {
-        col = col.push(small(line));
+        col = col.push(small(line).boxed());
     }
     style::dialog(col.push(dialog_buttons([
         dialog_button("Cancel", Some(no)),
         dialog_button("Delete", Some(yes)).style(button::danger),
     ])))
-    .into()
+    .boxed()
 }
 
 /// Widget id of a project's delete icon, for tests.

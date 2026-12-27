@@ -1,5 +1,6 @@
 //! Settings window: general settings and accounts.
 
+use iced::widget::Widget as _;
 use iced::widget::{Row, button, checkbox, column, container, row, rule, scrollable};
 use iced::{Alignment, Element, Length};
 use tt_core::idle::{AtEvent, AwayAction, OnReturn, THRESHOLD_MINUTES, Trigger};
@@ -98,7 +99,8 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
             checkbox(view.settings.menu_bar_only)
                 .label("Menu bar only (no Dock icon while windows are closed)")
                 .on_toggle(Message::MenuBarOnlyToggled)
-                .text_size(STYLE.text_size),
+                .text_size(STYLE.text_size)
+                .boxed(),
         );
     }
     if view.breaks_supported {
@@ -106,7 +108,8 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
             checkbox(view.settings.use_breaks)
                 .label(USE_BREAKS)
                 .on_toggle(Message::UseBreaks)
-                .text_size(STYLE.text_size),
+                .text_size(STYLE.text_size)
+                .boxed(),
         );
     }
     if view.status_settings {
@@ -117,31 +120,23 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
                 .text_size(STYLE.text_size)
         };
         let s = view.settings;
-        col = col.push(toggle(SHOW_TIME, s.show_time, StatusSetting::ShowTime));
+        col = col.push(toggle(SHOW_TIME, s.show_time, StatusSetting::ShowTime).boxed());
         if s.show_time {
             col = col
-                .push(toggle(
-                    SHOW_SECONDS,
-                    s.show_seconds,
-                    StatusSetting::ShowSeconds,
-                ))
-                .push(toggle(
-                    SHOW_PROJECT,
-                    s.show_project,
-                    StatusSetting::ShowProject,
-                ));
+                .push(toggle(SHOW_SECONDS, s.show_seconds, StatusSetting::ShowSeconds).boxed())
+                .push(toggle(SHOW_PROJECT, s.show_project, StatusSetting::ShowProject).boxed());
         }
     }
     if let Some(hint) = &view.tray_hint {
-        col = col.push(small(hint.clone()));
+        col = col.push(small(hint.clone()).boxed());
     }
     if let Some(error) = view.save_error {
-        col = col.push(small(format!("Could not save settings: {error}")));
+        col = col.push(small(format!("Could not save settings: {error}")).boxed());
     }
     if let Some(error) = view.start_at_login_error {
-        col = col.push(small(format!("Could not update login items: {error}")));
+        col = col.push(small(format!("Could not update login items: {error}")).boxed());
     }
-    col.into()
+    col.boxed()
 }
 
 /// An entry of the account selector.
@@ -195,7 +190,7 @@ pub fn account_selector<'a, M: Clone + 'a>(
     core: &AppState,
     selected: Option<AccountChoice>,
     on_choose: impl Fn(AccountChoice) -> M + 'a,
-) -> Row<'a, M> {
+) -> Row<Element<'a, M>> {
     let mut choices = vec![AccountChoice::Local];
     choices.extend(core.accounts.iter().map(AccountChoice::of));
     if !core.providers.is_empty() {
@@ -223,9 +218,9 @@ pub fn remove_question(account: &AccountView) -> String {
 
 fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, Message> {
     let identity = &a.account.identity;
-    let mut col = column![].spacing(4);
+    let mut col: iced::widget::Column<Element<'a, Message>> = column![].spacing(4);
     for warning in &identity.warnings {
-        col = col.push(small(format!("⚠ {warning}")));
+        col = col.push(small(format!("⚠ {warning}")).boxed());
     }
     if let Some(reason) = &a.account.needs_attention {
         col = col.push(
@@ -234,7 +229,8 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
                 button(small("Enter new credentials")).on_press(Message::Reconnect(a.account.id)),
             ]
             .spacing(STYLE.spacing)
-            .align_y(Alignment::Center),
+            .align_y(Alignment::Center)
+            .boxed(),
         );
     }
     let modes = view
@@ -245,12 +241,15 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
         .map_or_default(|p| p.capabilities.sync_modes.clone());
     if modes.len() > 1 {
         let id = a.account.id;
-        col = col.push(labeled(
-            "Default sync mode",
-            drop_down(modes, Some(a.account.default_sync_mode), move |m| {
-                Message::DefaultSyncMode(id, m)
-            }),
-        ));
+        col = col.push(
+            labeled(
+                "Default sync mode",
+                drop_down(modes, Some(a.account.default_sync_mode), move |m| {
+                    Message::DefaultSyncMode(id, m)
+                }),
+            )
+            .boxed(),
+        );
     }
     if view.confirm_remove == Some(a.account.id) {
         col = col.push(
@@ -262,10 +261,11 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
                         .style(button::danger),
                 ]),
             ]
-            .spacing(STYLE.spacing),
+            .spacing(STYLE.spacing)
+            .boxed(),
         );
     }
-    col.into()
+    col.boxed()
 }
 
 /// The account selector with the current account's Remove button, then
@@ -280,15 +280,16 @@ fn accounts<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     .push(
         current
             .filter(|a| view.confirm_remove != Some(a.account.id))
-            .map(|a| button(body("Remove")).on_press(Message::AskRemove(Some(a.account.id)))),
+            .map(|a| button(body("Remove")).on_press(Message::AskRemove(Some(a.account.id))))
+            .boxed(),
     );
     let mut col = column![title("Accounts"), selector]
-        .push(current.map(|a| account_row(view, a)))
+        .push(current.map(|a| account_row(view, a)).boxed())
         .spacing(STYLE.spacing);
     if core.providers.is_empty() {
-        col = col.push(small("No online providers are available in this version."));
+        col = col.push(small("No online providers are available in this version.").boxed());
     }
-    col.into()
+    col.boxed()
 }
 
 /// "Add account" / re-enter credentials as a dialog: the provider drop-down
@@ -301,7 +302,7 @@ fn connect_dialog<'a>(flow: &'a Flow, core: &'a AppState) -> Element<'a, Message
             dialog_buttons([dialog_button("Cancel", Some(Message::CancelConnect))]),
         ]
         .spacing(STYLE.spacing)
-        .into()
+        .boxed()
     } else {
         connect::view(
             flow,
@@ -313,7 +314,7 @@ fn connect_dialog<'a>(flow: &'a Flow, core: &'a AppState) -> Element<'a, Message
     super::style::dialog(scrollable(
         iced::widget::container(steps).padding([0.0, STYLE.spacing]),
     ))
-    .into()
+    .boxed()
 }
 
 /// Threshold choices in minutes (range 1–120).
@@ -345,8 +346,8 @@ fn away_row<'a>(
     label: &'a str,
     trigger: Trigger,
     action: AwayAction,
-    more: Option<Row<'a, Message>>,
-) -> Row<'a, Message> {
+    more: Option<Row<Element<'a, Message>>>,
+) -> Row<Element<'a, Message>> {
     let send = move |action| Message::AwayAction(trigger, action);
     let on_return = drop_down(OnReturn::ALL, Some(action.on_return), move |on_return| {
         send(AwayAction {
@@ -355,7 +356,7 @@ fn away_row<'a>(
         })
     });
     let on_return = if action.stops() {
-        on_return.into()
+        on_return.boxed()
     } else {
         disabled(on_return.style(dimmed_drop_down))
     };
@@ -365,9 +366,9 @@ fn away_row<'a>(
             send(AwayAction { at_event, ..action })
         }),
     )
-    .push(body(ON_RETURN))
+    .push(body(ON_RETURN).boxed())
     .push(on_return)
-    .push(more)
+    .push(more.boxed())
 }
 
 fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
@@ -405,20 +406,27 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
             checkbox(settings.record_as_break)
                 .label(IDLE_AS_BREAK)
                 .on_toggle(Message::IdleAsBreak)
-                .text_size(STYLE.text_size),
+                .text_size(STYLE.text_size)
+                .boxed(),
         );
         if settings.record_as_break {
-            col = col.push(small(
-                "Idle time becomes a break instead of a gap. Unpaid breaks are not paid time.",
-            ));
+            col = col.push(
+                small(
+                    "Idle time becomes a break instead of a gap. Unpaid breaks are not paid time.",
+                )
+                .boxed(),
+            );
         }
     }
     if let Some(reason) = view.idle_unavailable {
-        col = col.push(small(format!(
-            "{IDLE_UNAVAILABLE}: {reason}. Sleep and screen lock still apply."
-        )));
+        col = col.push(
+            small(format!(
+                "{IDLE_UNAVAILABLE}: {reason}. Sleep and screen lock still apply."
+            ))
+            .boxed(),
+        );
     }
-    container(col).id(AWAY_ID).into()
+    container(col).id(AWAY_ID).boxed()
 }
 
 /// Widget id of the scrolled Settings content.
@@ -441,7 +449,7 @@ pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     .spacing(STYLE.spacing * 2.0);
     // Local items are offered while no account is current (Local).
     if current_choice(view.core) == AccountChoice::Local {
-        col = col.push(rule::horizontal(1)).push(
+        col = col.push(rule::horizontal(1).boxed()).push(
             view.local_catalog
                 .section(&view.core.catalog, Message::LocalCatalog),
         );

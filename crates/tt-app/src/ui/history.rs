@@ -4,6 +4,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use iced::widget::Widget as _;
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::{Column, button, column, container, lazy, row, scrollable, space};
 use iced::{Alignment, Element, Length};
@@ -358,11 +359,11 @@ fn times<'a, M: Clone + 'static>(
     .spacing(super::style::LINE_GAP)
     .align_y(Alignment::Center);
     if d.days > 0 {
-        line = line.push(small(format!("(+{})", d.days)));
+        line = line.push(small(format!("(+{})", d.days)).boxed());
     }
     column![line, small(d.duration.clone())]
         .width(Length::Fixed(150.0))
-        .into()
+        .boxed()
 }
 
 /// A row: the sync mark first, then the times, names and description (each
@@ -376,11 +377,11 @@ fn entry_row<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let inline = move |m| wrap(Msg::Inline(m));
     let mark: Element<'a, M> = match &d.mark {
-        SyncMark::None => space::horizontal().width(0).into(),
+        SyncMark::None => space::horizontal().width(0).boxed(),
         SyncMark::Synced => container(with_tooltip(icons::icon(Icon::Synced), "Synced"))
             .padding(4)
             .id(row_id("sync", d.id))
-            .into(),
+            .boxed(),
         SyncMark::NotSynced { .. } => icons::button(
             Icon::NotSynced,
             "Not synced (click for details)",
@@ -423,27 +424,20 @@ fn entry_row<'a, M: Clone + 'static>(
         .spacing(super::style::LINE_GAP);
     if let Some(e) = editing {
         let time = model.inputs.time;
-        col = col.push(inline_edit::notice(
-            d.id,
-            Some(e.edit),
-            e.core,
-            e.now,
-            time,
-            inline,
-        ));
+        col =
+            col.push(inline_edit::notice(d.id, Some(e.edit), e.core, e.now, time, inline).boxed());
     }
     if let (true, SyncMark::NotSynced { error }) = (d.selected, &d.mark) {
         col = col.push(match error {
             // A rejected change waits for the user: retry it.
-            Some(error) => Element::from(
-                row![
-                    small(error.clone()),
-                    button(small("Retry")).on_press(wrap(Msg::Retry(d.id))),
-                ]
-                .spacing(STYLE.spacing)
-                .align_y(Alignment::Center),
-            ),
-            None => small("Waiting to be sent.").into(),
+            Some(error) => row![
+                small(error.clone()),
+                button(small("Retry")).on_press(wrap(Msg::Retry(d.id))),
+            ]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center)
+            .boxed(),
+            None => small("Waiting to be sent.").boxed(),
         });
     }
     inline_edit::area(col, editing.map(|e| &e.edit.dismissal))
@@ -478,7 +472,7 @@ fn day<'a, M: Clone + 'static>(
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let day = &model.days[index];
-    let mut list: Column<'a, M> = column![
+    let mut list: Column<Element<'a, M>> = column![
         row![
             body(day.label.clone()),
             space::horizontal(),
@@ -492,7 +486,7 @@ fn day<'a, M: Clone + 'static>(
         let here = editing.filter(|e| e.edit.id == data.id);
         list = list.push(entry_row(data, model, here, wrap));
     }
-    list.into()
+    list.boxed()
 }
 
 pub fn view<'a, M: Clone + 'static>(
@@ -504,7 +498,8 @@ pub fn view<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let editing = editing.map(|edit| Editing { edit, core, now });
     // A lazy child does not report its size: the list fills the width.
-    let mut list: Column<'a, M> = column![].spacing(STYLE.spacing / 2.0).width(Length::Fill);
+    let mut list: Column<Element<'a, M>> =
+        column![].spacing(STYLE.spacing / 2.0).width(Length::Fill);
     if let Some(model) = &state.model {
         for (index, d) in model.days.iter().enumerate() {
             // Cached per day; the day with an open editor is built directly
@@ -515,16 +510,16 @@ pub fn view<'a, M: Clone + 'static>(
                 None => lazy(DayKey(state.version, index, model.clone()), move |k| {
                     day(&k.2, k.1, None, wrap)
                 })
-                .into(),
+                .boxed(),
             });
         }
     }
     list = list.push(match state.list_end(core) {
-        ListEnd::Loading => Element::from(small("Loading…")),
-        ListEnd::NoOlder => small("No older entries").into(),
+        ListEnd::Loading => small("Loading…").boxed(),
+        ListEnd::NoOlder => small("No older entries").boxed(),
         ListEnd::More => button(small("Show older entries"))
             .on_press(wrap(Msg::More))
-            .into(),
+            .boxed(),
     });
     // Embedded: the rows are laid out beside the scrollbar, not under it;
     // the same side gap left of the rows and right of them (before the
@@ -533,14 +528,14 @@ pub fn view<'a, M: Clone + 'static>(
         .direction(Direction::Vertical(Scrollbar::new().spacing(0.0)))
         .on_scroll(move |v| {
             wrap(Msg::Scrolled {
-                offset: v.absolute_offset().y,
-                height: v.bounds().height,
-                content: v.content_bounds().height,
+                offset: v.viewport.absolute_offset().y,
+                height: v.viewport.bounds.height,
+                content: v.viewport.content.height,
             })
         })
         .width(Length::Fill)
         .height(Length::Fill)
-        .into()
+        .boxed()
 }
 
 #[cfg(test)]
@@ -1014,26 +1009,54 @@ mod tests {
         assert_eq!(state.version, version + 1);
     }
 
+    // Needs `iced_vello_cpu::layer` to be public: `RUSTFLAGS="--cfg iced_layer_public"`.
+    #[cfg(iced_layer_public)]
     /// Pixels of `renderer`'s layers drawn into `pixels`, repainting only
-    /// `damage` (as the window does when it keeps its last frame).
+    /// `damage` (as the window does when it keeps its last frame; see
+    /// `draw_to_buffer` in `iced_vello_cpu`).
     fn paint(
         renderer: &mut iced::Renderer,
         pixels: &mut [u8],
         size: iced::Size<u32>,
-        damage: &[iced::Rectangle],
+        damage: impl IntoIterator<Item = iced::Rectangle>,
     ) {
-        let mut pixmap = tiny_skia::PixmapMut::from_bytes(pixels, size.width, size.height).unwrap();
-        let mut mask = tiny_skia::Mask::new(size.width, size.height).unwrap();
-        let viewport = iced_graphics::Viewport::with_physical_size(size, 1.0);
-        renderer.draw(
-            &mut pixmap,
-            &mut mask,
-            &viewport,
-            damage,
-            iced::Color::BLACK,
+        use vello_cpu::kurbo::{BezPath, Rect, Shape as _};
+        let (width, height) = (
+            u16::try_from(size.width).unwrap(),
+            u16::try_from(size.height).unwrap(),
+        );
+        let scale = iced::advanced::renderer::Scale {
+            window: 1.0,
+            application: 1.0,
+        };
+        let viewport = iced_graphics::Viewport::with_physical_size(size, scale);
+        let mut clip = BezPath::new();
+        for r in iced_graphics::damage::physical(damage, &viewport) {
+            let (x, y) = (f64::from(r.x), f64::from(r.y));
+            clip.extend(
+                Rect::new(x, y, x + f64::from(r.width), y + f64::from(r.height)).to_path(0.1),
+            );
+        }
+        if clip.is_empty() {
+            return;
+        }
+        let mut vello = vello_cpu::RenderContext::new(width, height);
+        vello.push_clip_path(&clip);
+        renderer.draw(&mut vello, &viewport, iced::Color::BLACK);
+        vello.pop_clip();
+        vello.flush();
+        vello.render_with(
+            vello_cpu::PixmapMut::new(width, height, pixels).unwrap(),
+            &mut vello_cpu::Resources::new(),
+            vello_cpu::RasterizerSettings {
+                target_init: vello_cpu::TargetInit::SrcOver,
+                ..Default::default()
+            },
         );
     }
 
+    // Needs `iced_vello_cpu::layer` to be public: `RUSTFLAGS="--cfg iced_layer_public"`.
+    #[cfg(iced_layer_public)]
     /// Pixels (RGBA) where `a` and `b` differ by more than 16 in some
     /// channel. On Linux the default font's anti-aliased glyph edges may
     /// reach a pixel past the text's bounds, which iced does not repaint.
@@ -1048,6 +1071,8 @@ mod tests {
             .count()
     }
 
+    // Needs `iced_vello_cpu::layer` to be public: `RUSTFLAGS="--cfg iced_layer_public"`.
+    #[cfg(iced_layer_public)]
     /// Windows and X11 keep the last frame and the software renderer
     /// repaints only what changed: while scrolling, that must look the same
     /// as painting everything (day headers were left cut off).
@@ -1057,7 +1082,6 @@ mod tests {
         use iced::mouse::{Cursor, Event::WheelScrolled, ScrollDelta};
         use iced_graphics::damage;
         use iced_runtime::user_interface::{Cache, UserInterface};
-        use iced_tiny_skia::Layer;
 
         // Days with the same rows, as in a regular week.
         let mut entries = Vec::new();
@@ -1078,8 +1102,10 @@ mod tests {
         let size = iced::Size::new(480, 400);
         let bounds = iced::Size::new(480.0, 400.0);
         let whole = iced::Rectangle::with_size(bounds);
-        let mut renderer =
-            iced::Renderer::new(iced::Font::default(), iced::Pixels(STYLE.text_size));
+        let mut renderer = iced::Renderer::new(iced::advanced::renderer::Settings {
+            text_size: iced::Pixels(STYLE.text_size),
+            ..Default::default()
+        });
         let style = Style {
             text_color: iced::Color::WHITE,
         };
@@ -1089,7 +1115,7 @@ mod tests {
         });
         let mut cache = Cache::new();
         let mut shown_pixels = vec![0; (size.width * size.height * 4) as usize];
-        let mut last: Option<Vec<Layer>> = None;
+        let mut last = None;
         for step in 0..12 {
             let mut ui = UserInterface::build(
                 view(&state, &core, None, now(), |m| m),
@@ -1098,24 +1124,31 @@ mod tests {
                 &mut renderer,
             );
             let _ = ui.update(
+                &iced::window::Headless,
+                &iced::advanced::shell::Waker::noop(),
                 std::slice::from_ref(&scroll),
                 cursor,
                 &mut renderer,
-                &mut iced::advanced::clipboard::Null,
-                &mut Vec::new(),
+                &mut iced::advanced::shell::Bus::new(),
             );
             ui.draw(&mut renderer, &iced::Theme::Dark, &style, cursor);
             cache = ui.into_cache();
             let layers = renderer.layers().to_vec();
-            let damage = last.as_ref().map_or(vec![whole], |last| {
+            let damage = last.as_ref().map_or(vec![whole], |last: &Vec<_>| {
                 damage::group(
-                    damage::diff(last, &layers, |l| vec![l.bounds], Layer::damage),
+                    damage::diff(
+                        last,
+                        &layers,
+                        |l| vec![l.bounds],
+                        iced_vello_cpu::layer::Layer::damage,
+                    ),
                     whole,
                 )
+                .collect()
             });
-            paint(&mut renderer, &mut shown_pixels, size, &damage);
+            paint(&mut renderer, &mut shown_pixels, size, damage);
             let mut full = vec![0; shown_pixels.len()];
-            paint(&mut renderer, &mut full, size, &[whole]);
+            paint(&mut renderer, &mut full, size, [whole]);
             let visible = visibly_different(&shown_pixels, &full);
             assert!(
                 visible == 0,

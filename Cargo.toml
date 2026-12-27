@@ -26,13 +26,13 @@ dark-light = "3"
 directories = "6"
 fastrand = "2"
 futures = "0.3"
-iced = { version = "0.14", default-features = false, features = ["tokio", "lazy", "canvas", "advanced", "tiny-skia", "crisp", "x11", "wayland"] }
-iced_test = "0.14"
+iced = { git = "https://github.com/soylent-io/iced", branch = "mobile", default-features = false, features = ["tokio", "canvas", "advanced", "vello-cpu", "crisp", "x11", "wayland"] }
+iced_test = { git = "https://github.com/soylent-io/iced", branch = "mobile" }
 # Repaint test of the software renderer (same versions as iced uses).
-iced_tiny_skia = "0.14"
-iced_graphics = "0.14"
-iced_runtime = "0.14"
-tiny-skia = "0.11"
+iced_vello_cpu = { git = "https://github.com/soylent-io/iced", branch = "mobile" }
+iced_graphics = { git = "https://github.com/soylent-io/iced", branch = "mobile" }
+iced_runtime = { git = "https://github.com/soylent-io/iced", branch = "mobile" }
+vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_pipeline"] }
 if-watch = { version = "3", features = ["tokio"] }
 interprocess = "2"
 keyring-core = "1"
@@ -53,6 +53,7 @@ uuid = { version = "1", features = ["v4", "v5", "serde"] }
 wiremock = "0.6"
 
 [workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(iced_layer_public)"] }
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

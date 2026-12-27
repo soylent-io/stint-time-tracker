@@ -1,5 +1,6 @@
 //! First-run welcome dialog: connect a provider or continue without an account.
 
+use iced::widget::Widget as _;
 use iced::widget::{column, container, scrollable};
 use iced::{Element, Length};
 use tt_core::worker::AppState;
@@ -25,13 +26,13 @@ pub fn window<'a>(flow: &'a Flow, adding: bool, core: &'a AppState) -> Element<'
                 Message::ChooseAccount(Owner::Welcome, c)
             }),
         ]
-        .push(adding.then(|| connect::picker(providers, wrap)))
+        .push(adding.then(|| connect::picker(providers, wrap)).boxed())
         .spacing(STYLE.spacing)
-        .into()
+        .boxed()
     } else {
         connect::view(flow, providers, None, wrap)
     };
     container(scrollable(container(content).padding(STYLE.padding)))
         .width(Length::Fill)
-        .into()
+        .boxed()
 }

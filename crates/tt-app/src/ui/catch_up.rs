@@ -1,6 +1,7 @@
 //! "Sync N entries to <provider>?" question with a Details view.
 
 use iced::Element;
+use iced::widget::Widget as _;
 use iced::widget::{checkbox, column, text};
 use tt_core::worker::CatchUpOffer;
 
@@ -30,7 +31,8 @@ pub fn dialog(
                 plan.outdated.len(),
                 plan.pending_delete.len()
             ))
-            .size(small),
+            .size(small)
+            .boxed(),
         );
         if !plan.unmatched.is_empty() {
             col = col.push(
@@ -39,7 +41,8 @@ pub fn dialog(
                     plan.unmatched.len(),
                     offer.provider
                 ))
-                .size(small),
+                .size(small)
+                .boxed(),
             );
             for u in plan.unmatched.iter().take(20) {
                 col = col.push(
@@ -48,18 +51,23 @@ pub fn dialog(
                         time.date_time(u.start),
                         u.names.join(", ")
                     ))
-                    .size(small),
+                    .size(small)
+                    .boxed(),
                 );
             }
             if plan.unmatched.len() > 20 {
-                col =
-                    col.push(text(format!("… and {} more", plan.unmatched.len() - 20)).size(small));
+                col = col.push(
+                    text(format!("… and {} more", plan.unmatched.len() - 20))
+                        .size(small)
+                        .boxed(),
+                );
             }
             col = col.push(
                 checkbox(include_unmatched)
                     .label("Include entries with unmatched names (sent without those fields)")
                     .on_toggle(Message::IncludeUnmatched)
-                    .text_size(small),
+                    .text_size(small)
+                    .boxed(),
             );
         }
     }
@@ -68,7 +76,7 @@ pub fn dialog(
         (!details).then(|| dialog_button("Details", Some(Message::CatchUpDetails))),
         Some(dialog_button("Sync", Some(Message::CatchUp))),
     ];
-    super::style::dialog(col.push(dialog_buttons(buttons.into_iter().flatten()))).into()
+    super::style::dialog(col.push(dialog_buttons(buttons.into_iter().flatten()))).boxed()
 }
 
 #[cfg(test)]

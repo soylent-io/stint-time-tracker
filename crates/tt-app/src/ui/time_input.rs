@@ -2,6 +2,7 @@
 //! time zone, minute precision. Parsing and formatting are pure so they are
 //! tested without a UI.
 
+use iced::widget::Widget as _;
 use iced::widget::{Row, row, text_input};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
@@ -90,7 +91,7 @@ pub fn view<'a, M: Clone + 'a>(
     ]
     .spacing(STYLE.spacing)
     .align_y(Alignment::Center)
-    .into()
+    .boxed()
 }
 
 /// The date and time fields at text `size`; `ids` make them focusable,
@@ -101,7 +102,7 @@ pub fn fields<'a, M: Clone + 'a>(
     size: f32,
     wrap: impl Fn(Msg) -> M + Copy + 'a,
     submit: Option<M>,
-) -> Row<'a, M> {
+) -> Row<Element<'a, M>> {
     let scale = size / STYLE.text_size;
     let mut date = text_input("YYYY-MM-DD", &input.date)
         .size(size)

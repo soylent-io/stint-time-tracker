@@ -7,6 +7,7 @@
 use std::fmt;
 
 use iced::Element;
+use iced::widget::Widget as _;
 use iced::widget::{button, column, text_input};
 use tt_core::model::{
     AccountId, Identity, ORGANIZATION_KEY, OrganizationChoice, ProviderKind, SyncMode,
@@ -316,7 +317,7 @@ pub fn picker<'a, M: Clone + 'a>(
         )
         .placeholder(CHOOSE_PROVIDER),
     )
-    .into()
+    .boxed()
 }
 
 fn failure_text(name: &str, failure: &VerifyFailure) -> String {
@@ -377,7 +378,7 @@ fn credential_input<'a, M: Clone + 'a>(
     }
     column![small(field.label.as_str()), input]
         .spacing(super::style::LINE_GAP)
-        .into()
+        .boxed()
 }
 
 /// The steps after "Choose" (the choice list is rendered by the caller);
@@ -389,11 +390,11 @@ pub fn view<'a, M: Clone + 'a>(
     wrap: impl Fn(Msg) -> M + Copy + 'a,
 ) -> Element<'a, M> {
     let kind = match &flow.step {
-        Step::Choose => return column![].into(),
+        Step::Choose => return iced::widget::space().boxed(),
         Step::Credentials { kind, .. } | Step::Verified { kind, .. } => kind,
     };
     let Some(p) = ProviderInfo::find(providers, kind) else {
-        return body("Unknown provider").into();
+        return body("Unknown provider").boxed();
     };
     let mut col =
         column![title(format!("Connect {}", p.setup.display_name))].spacing(STYLE.spacing);
@@ -403,28 +404,29 @@ pub fn view<'a, M: Clone + 'a>(
         .then(|| dialog_button("Back", Some(wrap(Msg::Back))));
     let next = match &flow.step {
         // Handled above.
-        Step::Choose => return col.into(),
+        Step::Choose => return col.boxed(),
         Step::Credentials {
             verifying, error, ..
         } => {
             for (i, step) in p.setup.steps.iter().enumerate() {
-                col = col.push(body(format!("{}. {step}", i + 1)));
+                col = col.push(body(format!("{}. {step}", i + 1)).boxed());
             }
             if let Some(url) = &p.setup.credentials_url {
                 col = col.push(
                     button(small(url.as_str()))
                         .style(button::text)
-                        .on_press(wrap(Msg::OpenLink(url.clone()))),
+                        .on_press(wrap(Msg::OpenLink(url.clone())))
+                        .boxed(),
                 );
             }
             for field in &p.setup.fields {
                 col = col.push(credential_input(flow, field, *verifying, wrap));
             }
             for warning in &flow.warnings {
-                col = col.push(body(format!("⚠ {warning}")));
+                col = col.push(body(format!("⚠ {warning}")).boxed());
             }
             if let Some(failure) = error {
-                col = col.push(body(failure_text(&p.setup.display_name, failure)));
+                col = col.push(body(failure_text(&p.setup.display_name, failure)).boxed());
             }
             let label = match (verifying, error) {
                 (true, _) => "Verifying…",
@@ -445,31 +447,37 @@ pub fn view<'a, M: Clone + 'a>(
             // Name and warnings follow the picked organization.
             let chosen = chosen_identity(identity, organization.as_ref());
             let shown = chosen.as_ref().unwrap_or(identity);
-            col = col.push(body(connected_as(shown)));
+            col = col.push(body(connected_as(shown)).boxed());
             if identity.organizations.len() > 1 {
-                col = col.push(labeled(
-                    "Organization",
-                    drop_down(
-                        identity.organizations.clone(),
-                        organization.clone(),
-                        move |o| wrap(Msg::Organization(o)),
+                col = col.push(
+                    labeled(
+                        "Organization",
+                        drop_down(
+                            identity.organizations.clone(),
+                            organization.clone(),
+                            move |o| wrap(Msg::Organization(o)),
+                        )
+                        .placeholder("Choose…"),
                     )
-                    .placeholder("Choose…"),
-                ));
+                    .boxed(),
+                );
             }
             if p.capabilities.sync_modes.len() > 1 {
-                col = col.push(labeled(
-                    "Default sync mode",
-                    drop_down(p.capabilities.sync_modes.clone(), Some(*mode), move |m| {
-                        wrap(Msg::Mode(m))
-                    }),
-                ));
+                col = col.push(
+                    labeled(
+                        "Default sync mode",
+                        drop_down(p.capabilities.sync_modes.clone(), Some(*mode), move |m| {
+                            wrap(Msg::Mode(m))
+                        }),
+                    )
+                    .boxed(),
+                );
             }
             for warning in &shown.warnings {
-                col = col.push(body(format!("⚠ {warning}")));
+                col = col.push(body(format!("⚠ {warning}")).boxed());
             }
             if let Some(e) = error {
-                col = col.push(body(format!("Could not save the account: {e}")));
+                col = col.push(body(format!("Could not save the account: {e}")).boxed());
             }
             dialog_button(
                 if *saving { "Saving…" } else { "Finish" },
@@ -481,7 +489,7 @@ pub fn view<'a, M: Clone + 'a>(
     col.push(dialog_buttons(
         [cancel, back, Some(next)].into_iter().flatten(),
     ))
-    .into()
+    .boxed()
 }
 
 #[cfg(test)]

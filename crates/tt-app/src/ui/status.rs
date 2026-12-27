@@ -2,6 +2,7 @@
 //! state (never color alone). Clicking it while Offline or on a provider error
 //! retries at once; rejected credentials open the account settings.
 
+use iced::widget::Widget as _;
 use iced::widget::container;
 use iced::{Element, Length};
 use jiff::Timestamp;
@@ -87,14 +88,14 @@ pub fn bar<'a>(state: &Connectivity, time: TimeFormat) -> Element<'a, Message> {
     let (icon, label) = label(state, |t| time.clock(t));
     let content = format!("{icon} {label}");
     let inner: Element<'a, Message> = match on_click(state) {
-        Some(click) => super::style::link(content, Some(click)).into(),
-        None => super::style::small(content).into(),
+        Some(click) => super::style::link(content, Some(click)).boxed(),
+        None => super::style::small(content).boxed(),
     };
     // Fills the rest of the footer, the status at its right edge.
     container(inner)
         .width(Length::Fill)
         .align_x(iced::alignment::Horizontal::Right)
-        .into()
+        .boxed()
 }
 
 #[cfg(test)]

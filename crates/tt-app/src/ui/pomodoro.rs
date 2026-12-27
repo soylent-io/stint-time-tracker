@@ -1,5 +1,6 @@
 //! Pomodoro: the row under the main window's toolbar and the settings section.
 
+use iced::widget::Widget as _;
 use iced::widget::{Column, button, checkbox, column, row, space};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
@@ -34,7 +35,7 @@ pub fn view<'a, M: Clone + 'a>(
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let Some(phase) = phase else {
-        return row![button(small(START)).on_press(wrap(Msg::Start))].into();
+        return row![button(small(START)).on_press(wrap(Msg::Start))].boxed();
     };
     let mut status = format!(
         "{} — {}",
@@ -52,7 +53,7 @@ pub fn view<'a, M: Clone + 'a>(
     ]
     .spacing(STYLE.spacing)
     .align_y(Alignment::Center)
-    .into()
+    .boxed()
 }
 
 const DURATIONS: [u32; 13] = [1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 90];
@@ -76,7 +77,7 @@ pub fn settings<'a, M: Clone + 'a>(
     breaks: bool,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let mut col: Column<'a, M> = column![
+    let mut col: Column<iced::Element<'a, M>> = column![
         title("Pomodoro"),
         checkbox(s.enabled)
             .label(ENABLE)
@@ -85,7 +86,7 @@ pub fn settings<'a, M: Clone + 'a>(
     ]
     .spacing(STYLE.spacing);
     if !s.enabled {
-        return col.into();
+        return col.boxed();
     }
     for (label, kind) in [
         ("Work", PhaseKind::Work),
@@ -93,44 +94,56 @@ pub fn settings<'a, M: Clone + 'a>(
         ("Long break", PhaseKind::LongBreak),
     ] {
         let current = s.minutes(kind);
-        col = col.push(labeled(
-            label,
-            drop_down(
-                minute_choices(&DURATIONS, current),
-                Some(Minutes(current)),
-                move |m| wrap(Msg::Minutes(kind, m.0)),
-            ),
-        ));
+        col = col.push(
+            labeled(
+                label,
+                drop_down(
+                    minute_choices(&DURATIONS, current),
+                    Some(Minutes(current)),
+                    move |m| wrap(Msg::Minutes(kind, m.0)),
+                ),
+            )
+            .boxed(),
+        );
     }
     let every: Vec<Every> = tt_core::pomodoro::EVERY.map(Every).collect();
-    col = col.push(labeled(
-        "Long break interval",
-        drop_down(every, Some(Every(s.every())), move |e| {
-            wrap(Msg::Every(e.0))
-        }),
-    ));
+    col = col.push(
+        labeled(
+            "Long break interval",
+            drop_down(every, Some(Every(s.every())), move |e| {
+                wrap(Msg::Every(e.0))
+            }),
+        )
+        .boxed(),
+    );
     let behaviors: Vec<BreakBehavior> = BreakBehavior::ALL
         .into_iter()
         .filter(|b| breaks || *b != BreakBehavior::RecordAsBreak || *b == s.break_behavior)
         .collect();
-    col = col.push(labeled(
-        "During breaks",
-        drop_down(behaviors, Some(s.break_behavior), move |b| {
-            wrap(Msg::Behavior(b))
-        }),
-    ));
-    col = col.push(small(match s.break_behavior {
-        BreakBehavior::KeepTracking => "The running entry continues through breaks.",
-        BreakBehavior::PauseTracking => {
-            "The entry stops at each break and a copy starts after it. With Jibble, each \
+    col = col.push(
+        labeled(
+            "During breaks",
+            drop_down(behaviors, Some(s.break_behavior), move |b| {
+                wrap(Msg::Behavior(b))
+            }),
+        )
+        .boxed(),
+    );
+    col = col.push(
+        small(match s.break_behavior {
+            BreakBehavior::KeepTracking => "The running entry continues through breaks.",
+            BreakBehavior::PauseTracking => {
+                "The entry stops at each break and a copy starts after it. With Jibble, each \
              break is a clock-out and clock-in."
-        }
-        BreakBehavior::RecordAsBreak if breaks => "Breaks are recorded as provider breaks.",
-        BreakBehavior::RecordAsBreak => {
-            "Needs \"Use breaks\" and a provider with breaks; until then tracking continues."
-        }
-    }));
-    col.into()
+            }
+            BreakBehavior::RecordAsBreak if breaks => "Breaks are recorded as provider breaks.",
+            BreakBehavior::RecordAsBreak => {
+                "Needs \"Use breaks\" and a provider with breaks; until then tracking continues."
+            }
+        })
+        .boxed(),
+    );
+    col.boxed()
 }
 
 #[cfg(test)]

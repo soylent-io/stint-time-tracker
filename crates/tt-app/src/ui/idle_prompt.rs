@@ -1,6 +1,7 @@
 //! "You were away" prompt after idle detection ended an entry (On return:
 //! Ask to continue).
 
+use iced::widget::Widget as _;
 use iced::widget::{checkbox, column, container, text, text_input};
 use iced::{Element, Length, Size};
 use tt_core::idle::{Answer, Period};
@@ -166,13 +167,15 @@ pub fn window<'a>(
             .push(
                 text_input("Description", &prompt.description)
                     .size(STYLE.text_size)
-                    .on_input(move |d| wrap(Msg::Description(d))),
+                    .on_input(move |d| wrap(Msg::Description(d)))
+                    .boxed(),
             )
             .push(
                 checkbox(prompt.then_resume)
                     .label(THEN_RESUME)
                     .on_toggle(move |on| wrap(Msg::ThenResume(on)))
-                    .text_size(STYLE.text_size),
+                    .text_size(STYLE.text_size)
+                    .boxed(),
             )
             .push(dialog_buttons([dialog_button(
                 CONFIRM,
@@ -182,5 +185,5 @@ pub fn window<'a>(
     container(col)
         .padding(STYLE.padding)
         .width(Length::Fill)
-        .into()
+        .boxed()
 }

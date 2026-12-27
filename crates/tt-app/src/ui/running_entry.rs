@@ -2,6 +2,7 @@
 //! names and description (click to edit); Stop (now or at a chosen end
 //! time), and Take a break / End break.
 
+use iced::widget::Widget as _;
 use iced::widget::{Row, column, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
 use jiff::{SignedDuration, Timestamp};
@@ -114,17 +115,16 @@ fn break_control<'a, M: Clone + 'static>(
             "Take a break",
             Some(wrap(Msg::TakeBreak(only.name.clone()))),
         ),
-        several => pick_list(several.to_vec(), None::<BreakType>, move |t| {
-            wrap(Msg::TakeBreak(t.name))
-        })
-        .placeholder("Take a break…")
-        .text_size(STYLE.small_text_size)
-        .menu_height(super::style::menu_height(
-            several.len(),
-            STYLE.small_text_size,
-        ))
-        .width(ACTION_WIDTH)
-        .into(),
+        several => pick_list(None::<BreakType>, several.to_vec(), BreakType::to_string)
+            .on_select(move |t| wrap(Msg::TakeBreak(t.name)))
+            .placeholder("Take a break…")
+            .text_size(STYLE.small_text_size)
+            .menu_height(super::style::menu_height(
+                several.len(),
+                STYLE.small_text_size,
+            ))
+            .width(ACTION_WIDTH)
+            .boxed(),
     })
 }
 
@@ -147,13 +147,13 @@ pub fn elapsed<'a, M: Clone + 'a>(
 /// The middle of the top row: the start at the left, the names over the
 /// description filling the rest.
 pub fn layout<'a, M: 'a>(
-    start: impl Into<Element<'a, M>>,
-    names: impl Into<Element<'a, M>>,
-    description: impl Into<Element<'a, M>>,
-) -> Row<'a, M> {
+    start: impl iced::widget::Widget<M> + 'a,
+    names: impl iced::widget::Widget<M> + 'a,
+    description: impl iced::widget::Widget<M> + 'a,
+) -> Row<Element<'a, M>> {
     row![
-        start.into(),
-        column![names.into(), description.into()]
+        start.boxed(),
+        column![names.boxed(), description.boxed()]
             .spacing(super::style::LINE_GAP)
             .width(Length::Fill),
     ]
@@ -198,9 +198,7 @@ pub fn summary<'a, M: Clone + 'static>(
     );
     let content = style::blocked(content, edit_blocked);
     let col = column![content]
-        .push(inline_edit::notice(
-            entry.id, editing, core, now, time, inline,
-        ))
+        .push(inline_edit::notice(entry.id, editing, core, now, time, inline).boxed())
         .spacing(STYLE.spacing / 2.0);
     let summary = container(col).id(SUMMARY_ID).width(Length::Fill);
     inline_edit::area(
@@ -229,9 +227,9 @@ pub fn actions<'a, M: Clone + 'static>(
             action_button("Stop", Some(wrap(Msg::Stop))),
             action_button("Stop at…", Some(wrap(Msg::StopAt(true)))),
         ]
-        .push(break_control(entry, break_types, wrap))
+        .push(break_control(entry, break_types, wrap).boxed())
     };
-    col.spacing(STYLE.spacing / 2.0).into()
+    col.spacing(STYLE.spacing / 2.0).boxed()
 }
 
 /// The end time input and why it is not allowed, while "Stop at…" is open.
@@ -245,9 +243,9 @@ pub fn stop_at<'a, M: Clone + 'static>(
     let mut col = column![time_input::view(input, "End", move |m| wrap(Msg::Time(m)))]
         .spacing(STYLE.spacing / 2.0);
     if let Err(problem) = state.end(entry, now) {
-        col = col.push(small(problem));
+        col = col.push(small(problem).boxed());
     }
-    Some(col.into())
+    Some(col.boxed())
 }
 
 #[cfg(test)]
@@ -285,8 +283,8 @@ mod tests {
             summary(e, now, H24, None, None, None, core, |m| m),
             actions(state, e, now, types, |m| m)
         ]]
-        .push(stop_at(state, e, now, |m| m))
-        .into()
+        .push(stop_at(state, e, now, |m| m).boxed())
+        .boxed()
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use iced::widget::Widget as _;
 use iced::widget::{column, combo_box, row};
 use iced::{Element, Length};
 use tt_core::model::{Catalog, same_name};
@@ -223,7 +224,7 @@ impl Names {
                 move |p| wrap(Msg::Activity(p)),
             ));
         }
-        selectors.into()
+        selectors.boxed()
     }
 }
 
@@ -241,7 +242,7 @@ fn selector<'a, M: Clone + 'a>(
     ]
     .spacing(super::style::LINE_GAP)
     .width(Length::Fill)
-    .into()
+    .boxed()
 }
 
 #[cfg(test)]

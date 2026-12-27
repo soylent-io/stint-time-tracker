@@ -10,8 +10,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use iced::advanced::widget::{Id, Operation, Tree, Widget, tree};
-use iced::advanced::{Clipboard, Layout, Shell, layout, overlay, renderer};
+use iced::advanced::widget::{Meta, Operation, Tree, Widget, tree};
+use iced::advanced::{Layout, Shell, layout, overlay, renderer};
+use iced::widget::Widget as _;
 use iced::widget::{Column, button, column, combo_box, pick_list, row, space, text_input};
 use iced::{
     Alignment, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, keyboard, mouse,
@@ -591,12 +592,12 @@ fn open_for(editing: Option<&InlineEdit>, id: EntryId) -> Option<&InlineEdit> {
 
 /// A value that opens its editor on a click (`open`), or plain content.
 pub fn value<'a, M: Clone + 'a>(
-    content: impl Into<Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     open: Option<M>,
 ) -> Element<'a, M> {
     match open {
-        None => content.into(),
-        Some(msg) => style::field(content).on_press(msg).into(),
+        None => content.boxed(),
+        Some(msg) => style::field(content).on_press(msg).boxed(),
     }
 }
 
@@ -638,14 +639,12 @@ pub fn combo<'a, M: Clone + 'static>(
     close: M,
     pick: impl Fn(Choice) -> M + 'static,
 ) -> Element<'a, M> {
-    Element::new(Wrapper {
-        content: combo_box(state, placeholder, selection, pick)
-            .on_close(close)
-            .size(size)
-            .width(Length::Fill)
-            .into(),
-        role: Role::Focus(NAMES_ID),
-    })
+    combo_box(state, placeholder.to_owned(), selection, pick)
+        .id(NAMES_ID)
+        .on_close(close)
+        .size(size)
+        .width(Length::Fill)
+        .boxed()
 }
 
 /// The description: a click turns it into a text field (Enter saves).
@@ -663,14 +662,14 @@ pub fn description<'a, M: Clone + 'static>(
             .size(STYLE.small_text_size)
             .on_input(move |d| wrap(Msg::Description(d)))
             .on_submit(wrap(Msg::Accept))
-            .into();
+            .boxed();
     }
     let label: Element<'a, M> = if text.is_empty() {
         // Still a target to click: one empty line.
         space()
             .width(Length::Fill)
             .height(STYLE.small_text_size * 1.3)
-            .into()
+            .boxed()
     } else {
         one_line(text, None, STYLE.small_text_size)
     };
@@ -679,7 +678,7 @@ pub fn description<'a, M: Clone + 'static>(
         Some(id) => style::field(label)
             .width(Length::Fill)
             .on_press(wrap(Msg::Open(id, Target::Description)))
-            .into(),
+            .boxed(),
     }
 }
 
@@ -715,15 +714,17 @@ pub fn times_editor<'a, M: Clone + 'static>(
         col = col.push(
             row![
                 small("Sync as").width(LABEL_WIDTH),
-                pick_list(modes.to_vec(), t.mode, move |m| wrap(Msg::Mode(m)))
+                pick_list(t.mode, modes.to_vec(), SyncMode::to_string)
+                    .on_select(move |m| wrap(Msg::Mode(m)))
                     .text_size(STYLE.small_text_size)
                     .menu_height(style::menu_height(modes.len(), STYLE.small_text_size)),
             ]
             .spacing(STYLE.spacing)
-            .align_y(Alignment::Center),
+            .align_y(Alignment::Center)
+            .boxed(),
         );
     }
-    Some(col.into())
+    Some(col.boxed())
 }
 
 /// "Start  [date] [time]", the label of a fixed width so lines align.
@@ -746,7 +747,7 @@ fn time_line<'a, M: Clone + 'static>(
     ]
     .spacing(STYLE.spacing / 2.0)
     .align_y(Alignment::Center)
-    .into()
+    .boxed()
 }
 
 /// "Project A will end at 10:15 instead of 10:30."
@@ -771,7 +772,11 @@ pub fn linked_text(change: &LinkedChange, time: TimeFormat) -> Vec<String> {
     lines
 }
 
-fn overlap_warning<'a, M: 'a>(o: &Overlap, provider: &str, time: TimeFormat) -> Column<'a, M> {
+fn overlap_warning<'a, M: 'a>(
+    o: &Overlap,
+    provider: &str,
+    time: TimeFormat,
+) -> Column<Element<'a, M>> {
     let mut col = column![small(format!(
         "This overlaps {} ({} – {}).",
         o.label,
@@ -780,7 +785,7 @@ fn overlap_warning<'a, M: 'a>(o: &Overlap, provider: &str, time: TimeFormat) -> 
     ))]
     .spacing(STYLE.spacing / 2.0);
     if !o.allowed {
-        col = col.push(small(edit::overlap_refused(provider)));
+        col = col.push(small(edit::overlap_refused(provider)).boxed());
     }
     col
 }
@@ -798,22 +803,22 @@ pub fn notice<'a, M: Clone + 'static>(
 ) -> Option<Element<'a, M>> {
     let edit = open_for(editing, id)?;
     let Field::Times(t) = &edit.field else {
-        return edit.problem.as_ref().map(|p| small(p.clone()).into());
+        return edit.problem.as_ref().map(|p| small(p.clone()).boxed());
     };
-    let mut col: Column<'a, M> = column![].spacing(STYLE.spacing / 2.0);
+    let mut col: Column<Element<'a, M>> = column![].spacing(STYLE.spacing / 2.0);
     let mut save = Some(button(small("Save")));
     let mut buttons = row![].spacing(STYLE.spacing);
     match t.check(&edit.original, core, now) {
-        Err(problem) => col = col.push(small(problem)),
+        Err(problem) => col = col.push(small(problem).boxed()),
         Ok(edited) => match t.fresh_preview(&edited) {
-            None => col = col.push(small("Checking…")),
+            None => col = col.push(small("Checking…").boxed()),
             Some(preview) => {
                 for line in preview.linked.iter().flat_map(|c| linked_text(c, time)) {
-                    col = col.push(small(line));
+                    col = col.push(small(line).boxed());
                 }
                 match &preview.overlap {
                     Some(o) => {
-                        col = col.push(overlap_warning(o, &core.provider_name, time));
+                        col = col.push(overlap_warning(o, &core.provider_name, time).boxed());
                         buttons = buttons.push(button(small("Adjust")).on_press(wrap(Msg::Adjust)));
                         save = o
                             .allowed
@@ -825,25 +830,26 @@ pub fn notice<'a, M: Clone + 'static>(
         },
     }
     let buttons = buttons
-        .push(save)
+        .extend(save)
         .push(button(small("Cancel")).on_press(edit.cancel(wrap)));
-    Some(col.push(buttons).into())
+    Some(col.push(buttons.boxed()).boxed())
 }
 
 /// `content` (an open editor's entry or value, with its notice): presses
 /// inside it do not count as a click elsewhere for [`root`]. Plain content
 /// without `open`.
 pub fn area<'a, M: Clone + 'a>(
-    content: impl Into<Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     open: Option<&Dismissal>,
 ) -> Element<'a, M> {
-    let content = content.into();
+    let content = content.boxed();
     match open {
         None => content,
-        Some(d) => Element::new(Wrapper {
+        Some(d) => Wrapper {
             content,
             role: Role::Area(d.inside.clone()),
-        }),
+        }
+        .boxed(),
     }
 }
 
@@ -851,7 +857,7 @@ pub fn area<'a, M: Clone + 'a>(
 /// a press outside its [`area`], send `cancel` with its serial. Presses over
 /// a drop-down menu (an overlay) do not count.
 pub fn root<'a, M: Clone + 'a>(
-    content: impl Into<Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     open: Option<&Dismissal>,
     cancel: impl Fn(u64) -> M,
 ) -> Element<'a, M> {
@@ -861,22 +867,23 @@ pub fn root<'a, M: Clone + 'a>(
 /// [`root`] with separate messages for Escape (`escape`) and a press
 /// outside (`away`).
 pub fn root_with<'a, M: Clone + 'a>(
-    content: impl Into<Element<'a, M>>,
+    content: impl iced::widget::Widget<M> + 'a,
     open: Option<&Dismissal>,
     escape: impl Fn(u64) -> M,
     away: impl Fn(u64) -> M,
 ) -> Element<'a, M> {
-    let content = content.into();
+    let content = content.boxed();
     match open {
         None => content,
-        Some(d) => Element::new(Wrapper {
+        Some(d) => Wrapper {
             content,
             role: Role::Root {
                 inside: d.inside.clone(),
                 escape: escape(d.serial),
                 away: away(d.serial),
             },
-        }),
+        }
+        .boxed(),
     }
 }
 
@@ -895,13 +902,7 @@ enum Role<M> {
         escape: M,
         away: M,
     },
-    /// Makes a combo box's input focusable by this id: iced 0.14's
-    /// `ComboBox` does not take part in widget operations, so its input's
-    /// state (its first child) is passed to them.
-    Focus(&'static str),
 }
-
-type InputState = text_input::State<<Renderer as iced::advanced::text::Renderer>::Paragraph>;
 
 fn is_press(event: &Event) -> bool {
     matches!(
@@ -911,22 +912,15 @@ fn is_press(event: &Event) -> bool {
     )
 }
 
+impl<M> Meta for Wrapper<'_, M> {}
+
 impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
     fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
+        self.content.size()
     }
 
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        self.content.as_widget_mut().layout(tree, renderer, limits)
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
+        self.content.layout(tree, renderer, limits);
     }
 
     fn draw(
@@ -935,62 +929,45 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
         self.content
-            .as_widget()
             .draw(tree, renderer, theme, style, layout, cursor, viewport);
     }
 
     fn tag(&self) -> tree::Tag {
-        self.content.as_widget().tag()
+        self.content.tag()
     }
 
     fn state(&self) -> tree::State {
-        self.content.as_widget().state()
+        self.content.state()
     }
 
-    fn children(&self) -> Vec<Tree> {
-        self.content.as_widget().children()
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        self.content.as_widget().diff(tree);
+    fn diff(&mut self, tree: &mut Tree) {
+        self.content.diff(tree);
     }
 
     fn operate(
         &mut self,
         tree: &mut Tree,
-        layout: Layout<'_>,
+        layout: Layout,
+        viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let Role::Focus(id) = self.role else {
-            self.content
-                .as_widget_mut()
-                .operate(tree, layout, renderer, operation);
-            return;
-        };
-        if let Some(input) = tree
-            .children
-            .first_mut()
-            .filter(|t| t.tag == tree::Tag::of::<InputState>())
-        {
-            let state = input.state.downcast_mut::<InputState>();
-            operation.focusable(Some(&Id::new(id)), layout.bounds(), state);
-        }
+        self.content
+            .operate(tree, layout, viewport, renderer, operation);
     }
 
     fn update(
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
@@ -1011,11 +988,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                     shell.publish(escape.clone());
                 }
             }
-            Role::Focus(_) => {}
         }
-        self.content.as_widget_mut().update(
-            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
-        );
+        self.content
+            .update(tree, event, layout, cursor, renderer, shell, viewport);
         if let Role::Root { inside, away, .. } = &self.role
             && press
             && !inside.load(Ordering::Relaxed)
@@ -1027,32 +1002,32 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
     fn mouse_interaction(
         &self,
         tree: &Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
         self.content
-            .as_widget()
             .mouse_interaction(tree, layout, cursor, viewport, renderer)
     }
 
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'b>,
+        layout: Layout,
         renderer: &Renderer,
         viewport: &Rectangle,
         translation: Vector,
-    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        window: Size,
+    ) -> Vec<overlay::Element<'b, M, Theme, Renderer>> {
         self.content
-            .as_widget_mut()
-            .overlay(tree, layout, renderer, viewport, translation)
+            .overlay(tree, layout, renderer, viewport, translation, window)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use iced::advanced::widget::Id;
     use iced::keyboard::Key;
     use iced::keyboard::key::Named;
     use iced::widget::column;
@@ -1554,8 +1529,10 @@ mod tests {
         let (edit, _) = open(3, &e, Target::Names, &core);
         let mut renderer =
             iced_test::futures::futures::executor::block_on(<Renderer as Headless>::new(
-                iced::Font::with_name("Fira Sans"),
-                iced::Pixels(16.0),
+                iced::advanced::renderer::Settings {
+                    font: iced::Font::new("Fira Sans"),
+                    ..Default::default()
+                },
                 None,
             ))
             .unwrap();
@@ -1573,14 +1550,16 @@ mod tests {
                 None,
             ))
             .collect();
-        let mut messages = Vec::new();
+        let mut bus = iced::advanced::shell::Bus::new();
         ui.update(
+            &iced::window::Headless,
+            &iced::advanced::shell::Waker::noop(),
             &events,
             mouse::Cursor::Unavailable,
             &mut renderer,
-            &mut iced::advanced::clipboard::Null,
-            &mut messages,
+            &mut bus,
         );
+        let messages: Vec<_> = bus.into_iter().collect();
         assert!(
             messages.contains(&Probe::Inline(Msg::Pick(Choice::Project {
                 client: None,
