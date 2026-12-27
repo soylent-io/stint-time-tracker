@@ -88,7 +88,10 @@ impl Totals {
         tz: &TimeZone,
     ) -> Self {
         let from = running.start.max(start_of_day(today, tz));
-        self.add(running, now.duration_since(from).max(SignedDuration::ZERO));
+        // Whole seconds from its start, to step together with its elapsed time.
+        let elapsed = |at: Timestamp| at.duration_since(running.start).as_secs();
+        let secs = (elapsed(now) - elapsed(from)).max(0);
+        self.add(running, SignedDuration::from_secs(secs));
         self
     }
 }
@@ -188,8 +191,16 @@ pub fn pages_within_cap(rows_per_page: &[usize], cap: usize) -> usize {
         .max(1)
 }
 
+/// The oldest of `days` with time tracked, for [`end_reached`]. A header for
+/// `today` without entries (only the running one) does not count.
+pub fn oldest_day(days: &[Day<'_>], today: Date) -> Option<Date> {
+    days.last()
+        .filter(|d| d.date != today || !d.entries.is_empty())
+        .map(|d| d.date)
+}
+
 /// Whether the oldest [`EMPTY_PAGES_AT_END`] of the `pages` loaded pages
-/// are empty, given the oldest day with entries: nothing older to load.
+/// are empty, given the [`oldest_day`]: nothing older to load.
 pub fn end_reached(oldest: Option<Date>, pages: usize, today: Date) -> bool {
     oldest.map_or(pages >= EMPTY_PAGES_AT_END, |d| {
         page_of(d, today) + EMPTY_PAGES_AT_END < pages
@@ -372,6 +383,12 @@ mod tests {
         );
     }
 
+    /// The `running` entry's work time today, at `now`.
+    fn time_today(running: &TimeEntry, now: Timestamp, today: Date) -> String {
+        let totals = Totals::default().with_running(running, now, today, &TimeZone::UTC);
+        format_hms(totals.work)
+    }
+
     #[test]
     fn running_entry_counts_in_every_day_it_covers() {
         let tz = TimeZone::UTC;
@@ -387,14 +404,11 @@ mod tests {
             ],
             "today's header without its time, which grows"
         );
-        let time = |now| {
-            format_hms(
-                Totals::default()
-                    .with_running(&running, now, today, &tz)
-                    .work,
-            )
-        };
-        assert_eq!(time(t(3, 1, 15)), "01:15:00", "since midnight");
+        assert_eq!(
+            time_today(&running, t(3, 1, 15), today),
+            "01:15:00",
+            "since midnight"
+        );
     }
 
     #[test]
@@ -406,15 +420,39 @@ mod tests {
             summary(&days(&[], Some(&running), &tz, Date::MIN, today)),
             [(3, 0, s("00:00:00"), s("00:00:00"))]
         );
-        let time = |now| {
-            format_hms(
-                Totals::default()
-                    .with_running(&running, now, today, &tz)
-                    .work,
-            )
+        assert_eq!(time_today(&running, t(3, 10, 30), today), "01:30:00");
+        assert_eq!(
+            time_today(&running, t(3, 8, 0), today),
+            "00:00:00",
+            "clock set back"
+        );
+    }
+
+    #[test]
+    fn running_total_steps_once_per_tick() {
+        let tz = TimeZone::UTC;
+        let today = jiff::civil::date(2026, 11, 3);
+        let ms = SignedDuration::from_millis;
+        let finished = Totals {
+            work: ms(3_600_993),
+            ..Totals::default()
         };
-        assert_eq!(time(t(3, 10, 30)), "01:30:00");
-        assert_eq!(time(t(3, 8, 0)), "00:00:00", "clock set back");
+        // Ticks land a few ms late, by varying amounts.
+        let steps = |start: Timestamp, first: Timestamp| {
+            [(0, 5), (1, 9), (2, 6), (3, 5)].map(|(second, late)| {
+                let now = first + SignedDuration::from_secs(second) + ms(late);
+                finished
+                    .with_running(&TimeEntry::started(start), now, today, &tz)
+                    .work
+                    .as_secs()
+            })
+        };
+        let start = t(3, 9, 0);
+        assert_eq!(steps(start, start), [3600, 3601, 3602, 3603]);
+        // Since yesterday, at a fraction of a second.
+        let start = t(2, 22, 0) + ms(993);
+        let first = t(3, 1, 0) + ms(993);
+        assert_eq!(steps(start, first), [7201, 7202, 7203, 7204]);
     }
 
     #[test]

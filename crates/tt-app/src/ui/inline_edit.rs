@@ -1539,19 +1539,10 @@ mod tests {
 
     #[test]
     fn focus_reaches_the_drop_down_and_enter_picks_over_the_menu() {
-        use iced::advanced::renderer::Headless;
         let e = entry();
         let core = core();
         let (edit, _) = open(3, &e, Target::Names, &core);
-        let mut renderer =
-            iced_test::futures::futures::executor::block_on(<Renderer as Headless>::new(
-                iced::advanced::renderer::Settings {
-                    font: iced::Font::new("Fira Sans"),
-                    ..Default::default()
-                },
-                None,
-            ))
-            .unwrap();
+        let mut renderer = crate::ui::testing::headless_renderer();
         let mut ui = UserInterface::build(
             window(&edit),
             Size::new(400.0, 300.0),
@@ -1566,16 +1557,7 @@ mod tests {
                 None,
             ))
             .collect();
-        let mut bus = iced::advanced::shell::Bus::new();
-        ui.update(
-            &iced::window::Headless,
-            &iced::advanced::shell::Waker::noop(),
-            &events,
-            mouse::Cursor::Unavailable,
-            &mut renderer,
-            &mut bus,
-        );
-        let messages: Vec<_> = bus.into_iter().collect();
+        let messages = crate::ui::testing::send_events(&mut ui, &mut renderer, &events);
         assert!(
             messages.contains(&Probe::Inline(Msg::Pick(Choice::Project {
                 client: None,

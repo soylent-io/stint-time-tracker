@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use iced::widget::Widget as _;
 use iced::widget::scrollable::{Direction, Scrollbar};
-use iced::widget::{Column, button, column, container, lazy, row, scrollable, space};
+use iced::widget::{Column, button, column, container, keyed, lazy, row, scrollable, space};
 use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -55,7 +55,7 @@ struct Model {
     inputs: Inputs,
     days: Vec<DayRows>,
     rows_per_page: Vec<usize>,
-    /// The oldest day with entries.
+    /// See [`history::oldest_day`].
     oldest: Option<Date>,
     /// Why editing / deleting is not possible (the provider's limit).
     edit_blocked: Option<String>,
@@ -75,6 +75,7 @@ struct Inputs {
     activities: bool,
     selected: Option<EntryId>,
     today: Date,
+    tz: TimeZone,
     time: TimeFormat,
     /// What the provider allows, and its name for the reasons.
     edit: bool,
@@ -94,6 +95,7 @@ impl Inputs {
             && self.activities == other.activities
             && self.selected == other.selected
             && self.today == other.today
+            && self.tz == other.tz
             && self.time == other.time
             && (self.edit, self.delete) == (other.edit, other.delete)
             && self.provider == other.provider
@@ -149,7 +151,7 @@ pub enum ListEnd {
 
 impl HistoryView {
     /// Rebuilds the model when the entries, page count, provider, selection,
-    /// day or time format changed.
+    /// day, time zone or time format changed.
     pub fn refresh(&mut self, core: &AppState, now: Timestamp, time: TimeFormat) {
         // Core answered or time passed: a lost request may be sent again.
         self.requested = None;
@@ -163,6 +165,7 @@ impl HistoryView {
             activities: core.capabilities.activities,
             selected: self.selected,
             today: history::local_date(now, &tz),
+            tz,
             time,
             edit: core.capabilities.edit,
             delete: core.capabilities.delete,
@@ -174,7 +177,7 @@ impl HistoryView {
         let days = history::days(
             &inputs.history,
             core.running.as_ref(),
-            &tz,
+            &inputs.tz,
             history::first_day(inputs.pages, inputs.today),
             inputs.today,
         );
@@ -187,7 +190,7 @@ impl HistoryView {
             delete_blocked: timer::check_delete(caps, &inputs.provider)
                 .err()
                 .map(|e| e.to_string()),
-            oldest: days.last().map(|d| d.date),
+            oldest: history::oldest_day(&days, inputs.today),
             rows_per_page,
             days: days
                 .iter()
@@ -195,11 +198,7 @@ impl HistoryView {
                     date: day.date,
                     label: day_label(day.date, inputs.today),
                     totals: day.totals,
-                    rows: day
-                        .entries
-                        .iter()
-                        .map(|e| row_data(e, &inputs, &tz))
-                        .collect(),
+                    rows: day.entries.iter().map(|e| row_data(e, &inputs)).collect(),
                 })
                 .collect(),
             inputs,
@@ -296,15 +295,15 @@ pub fn time_range(entry: &TimeEntry, tz: &TimeZone, time: TimeFormat) -> (String
 /// "07:25:00", or "07:25:00 · break 00:35:00" when the day has breaks.
 fn day_total(totals: Totals) -> String {
     let work = format_hms(totals.work);
-    if totals.breaks.is_zero() {
+    if totals.breaks.as_secs() == 0 {
         work
     } else {
         format!("{work} · break {}", format_hms(totals.breaks))
     }
 }
 
-fn row_data(entry: &TimeEntry, inputs: &Inputs, tz: &TimeZone) -> RowData {
-    let (start, end, days) = time_range(entry, tz, inputs.time);
+fn row_data(entry: &TimeEntry, inputs: &Inputs) -> RowData {
+    let (start, end, days) = time_range(entry, &inputs.tz, inputs.time);
     RowData {
         id: entry.id,
         start,
@@ -477,14 +476,14 @@ impl Hash for DayKey {
 /// entry up to `now`.
 fn day_header<'a, M: 'a>(
     day: &DayRows,
-    today: Date,
+    inputs: &Inputs,
     core: &AppState,
     now: Timestamp,
 ) -> Element<'a, M> {
     let totals = match &core.running {
-        Some(entry) if day.date == today => {
+        Some(entry) if day.date == inputs.today => {
             day.totals
-                .with_running(entry, now, today, &TimeZone::system())
+                .with_running(entry, now, inputs.today, &inputs.tz)
         }
         _ => day.totals,
     };
@@ -504,10 +503,12 @@ fn day_rows<'a, M: Clone + 'static>(
     editing: Option<Editing<'a>>,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let mut list: Column<Element<'a, M>> = column![].spacing(LIST_GAP).width(Length::Fill);
+    // Keyed, so that a new row on top keeps the focus of an open editor.
+    let mut list: keyed::Column<EntryId, Element<'a, M>> =
+        keyed::Column::new().spacing(LIST_GAP).width(Length::Fill);
     for data in &model.days[index].rows {
         let here = editing.filter(|e| e.edit.id == data.id);
-        list = list.push(entry_row(data, model, here, wrap));
+        list = list.push(data.id, entry_row(data, model, here, wrap));
     }
     list.boxed()
 }
@@ -521,33 +522,39 @@ pub fn view<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let editing = editing.map(|edit| Editing { edit, core, now });
     // A lazy child does not report its size: the list fills the width.
-    let mut list: Column<Element<'a, M>> = column![].spacing(LIST_GAP).width(Length::Fill);
+    // Keyed by day (`None`: the list's end), so that a new day on top keeps
+    // the focus of an open editor.
+    let mut list: keyed::Column<Option<Date>, Element<'a, M>> =
+        keyed::Column::new().spacing(LIST_GAP).width(Length::Fill);
     if let Some(model) = &state.model {
         for (index, d) in model.days.iter().enumerate() {
             // Not cached: today's total changes on every tick.
-            list = list.push(day_header(d, model.inputs.today, core, now));
-            if d.rows.is_empty() {
-                continue;
+            let mut day: Column<Element<'a, M>> = column![day_header(d, &model.inputs, core, now)]
+                .spacing(LIST_GAP)
+                .width(Length::Fill);
+            if !d.rows.is_empty() {
+                // Cached per day; the day with an open editor is built directly
+                // (cached widgets cannot borrow its state).
+                let edited = editing.filter(|e| d.rows.iter().any(|r| r.id == e.edit.id));
+                day = day.push(match edited {
+                    Some(_) => day_rows(model, index, edited, wrap),
+                    None => lazy(DayKey(state.version, index, model.clone()), move |k| {
+                        day_rows(&k.2, k.1, None, wrap)
+                    })
+                    .boxed(),
+                });
             }
-            // Cached per day; the day with an open editor is built directly
-            // (cached widgets cannot borrow its state).
-            let edited = editing.filter(|e| d.rows.iter().any(|r| r.id == e.edit.id));
-            list = list.push(match edited {
-                Some(_) => day_rows(model, index, edited, wrap),
-                None => lazy(DayKey(state.version, index, model.clone()), move |k| {
-                    day_rows(&k.2, k.1, None, wrap)
-                })
-                .boxed(),
-            });
+            list = list.push(Some(d.date), day.boxed());
         }
     }
-    list = list.push(match state.list_end(core) {
+    let end = match state.list_end(core) {
         ListEnd::Loading => small("Loading…").boxed(),
         ListEnd::NoOlder => small("No older entries").boxed(),
         ListEnd::More => button(small("Show older entries"))
             .on_press(wrap(Msg::More))
             .boxed(),
-    });
+    };
+    list = list.push(None, end);
     // Embedded: the rows are laid out beside the scrollbar, not under it;
     // the same side gap left of the rows and right of them (before the
     // scrollbar, which sits at the edge, when it is shown).
@@ -571,6 +578,7 @@ mod tests {
     use tt_core::model::{SyncMode, SyncState, SyncTarget};
 
     use super::*;
+    use crate::ui::testing;
     use crate::ui::time_input::TimeInput;
 
     const H24: TimeFormat = TimeFormat { h24: true };
@@ -1006,6 +1014,81 @@ mod tests {
         assert_eq!(state.update(&Msg::More, &core, now(), H24), None);
         let mut ui = iced_test::simulator(view(&state, &core, None, now(), |m| m));
         assert!(ui.find("No older entries").is_ok());
+    }
+
+    #[test]
+    fn running_entry_alone_keeps_the_end_reached() {
+        let mut core = core(vec![]);
+        core.history_pages = 3;
+        assert_eq!(shown(&core).list_end(&core), ListEnd::NoOlder);
+        core.running = Some(TimeEntry::started(today_at(13, 0)));
+        assert_eq!(shown(&core).list_end(&core), ListEnd::NoOlder);
+        // Running since before the loaded days: they go on.
+        let start = now() - SignedDuration::from_hours(24 * 60);
+        core.running = Some(TimeEntry::started(start));
+        assert_eq!(shown(&core).list_end(&core), ListEnd::More);
+    }
+
+    #[test]
+    fn another_time_zone_is_another_model() {
+        let state = shown(&core(vec![]));
+        let inputs = &state.model.as_ref().unwrap().inputs;
+        let moved = Inputs {
+            tz: TimeZone::fixed(jiff::tz::offset(-11)),
+            ..inputs.clone()
+        };
+        assert!(inputs.same(&inputs.clone()));
+        assert!(!inputs.same(&moved));
+    }
+
+    /// Typing goes on in an editor of `e` through each of `states`.
+    fn assert_editor_keeps_focus(e: TimeEntry, states: &[AppState]) {
+        use iced_test::core::widget::operation::focusable;
+        use iced_test::runtime::user_interface::{Cache, UserInterface};
+
+        let edit = InlineEdit::open(1, e, Target::Description, &states[0]);
+        let mut renderer = testing::headless_renderer();
+        let mut state = HistoryView::default();
+        let mut cache = Cache::default();
+        for (step, core) in states.iter().enumerate() {
+            state.refresh(core, now(), H24);
+            let mut ui = UserInterface::build(
+                view(&state, core, Some(&edit), now(), |m| m),
+                iced::Size::new(600.0, 400.0),
+                cache,
+                &mut renderer,
+            );
+            if step == 0 {
+                let id = iced::widget::Id::new(edit.focus_id);
+                ui.operate(&renderer, &mut focusable::focus(id));
+            }
+            let events: Vec<_> = iced_test::simulator::typewrite("a").collect();
+            let messages = testing::send_events(&mut ui, &mut renderer, &events);
+            assert_eq!(messages.len(), 1, "typed at step {step}");
+            cache = ui.into_cache();
+        }
+    }
+
+    #[test]
+    fn open_editor_keeps_focus_while_an_entry_starts_and_stops() {
+        let yesterday = finished("x", today_at(9, 0) - SignedDuration::from_hours(24), 60);
+        let today = finished("x", today_at(9, 0), 60);
+        for e in [yesterday, today] {
+            let idle = core(vec![e.clone()]);
+            let mut running = idle.clone();
+            running.running = Some(TimeEntry::started(today_at(13, 0)));
+            let stopped = core(vec![e.clone(), finished("new", today_at(13, 0), 30)]);
+            assert_editor_keeps_focus(e, &[idle, running, stopped]);
+        }
+    }
+
+    #[test]
+    fn breaks_under_a_second_are_not_shown() {
+        let totals = Totals {
+            work: SignedDuration::from_mins(90),
+            breaks: SignedDuration::from_millis(600),
+        };
+        assert_eq!(day_total(totals), "01:30:00");
     }
 
     #[test]

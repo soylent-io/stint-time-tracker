@@ -1646,7 +1646,12 @@ fn reopening_the_window_on_another_day_moves_the_rows_to_yesterday() {
     let id = open(&mut app);
     let _first = yesterday_entries(&mut app, 1);
     // As left when the window closed the day before.
-    let before = app.now - jiff::SignedDuration::from_hours(24);
+    let before = app
+        .now
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .yesterday()
+        .unwrap()
+        .timestamp();
     let time = app.options.time_format;
     app.history.refresh(&app.core_state, before, time);
     assert!(!find(&app, id, "Yesterday"));

@@ -15,6 +15,8 @@ pub mod settings;
 pub mod start_form;
 pub mod status;
 pub mod style;
+#[cfg(test)]
+mod testing;
 pub mod time_input;
 pub mod welcome;
 

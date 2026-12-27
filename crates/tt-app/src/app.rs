@@ -681,10 +681,9 @@ impl App {
                 self.windows.set(kind, WindowState::Open(id));
                 if kind == WindowKind::Main {
                     self.now = jiff::Timestamp::now();
-                    // Another day than when it closed; core sends no state
-                    // when nothing else changed.
-                    self.history
-                        .refresh(&self.core_state, self.now, self.options.time_format);
+                    // The day may have changed while closed; core sends no
+                    // state for that.
+                    self.refresh_history();
                     self.send(Command::WindowOpened);
                 }
                 let mut effects = vec![Effect::SetWindowIcon(id)];
@@ -759,8 +758,7 @@ impl App {
                 if matches!(self.windows.main, WindowState::Open(_))
                     && self.core_state.running.is_some()
                 {
-                    self.history
-                        .refresh(&self.core_state, self.now, self.options.time_format);
+                    self.refresh_history();
                 }
                 self.refresh_status();
                 vec![]
@@ -961,8 +959,7 @@ impl App {
             Message::Tick => {
                 self.now = jiff::Timestamp::now();
                 // A new day changes the day labels.
-                self.history
-                    .refresh(&self.core_state, self.now, self.options.time_format);
+                self.refresh_history();
                 vec![]
             }
         }
@@ -1066,8 +1063,7 @@ impl App {
                 let mut effects = self.idle_on_snapshot();
                 effects.extend(self.check_overrun());
                 self.refresh_tray();
-                self.history
-                    .refresh(&self.core_state, self.now, self.options.time_format);
+                self.refresh_history();
                 if self.core_state.catch_up.is_none() {
                     self.catch_up_details = false;
                 }
@@ -1213,6 +1209,12 @@ impl App {
             }
         }
         self.refresh_status();
+    }
+
+    /// Rebuilds the history list if what it shows changed.
+    fn refresh_history(&mut self) {
+        self.history
+            .refresh(&self.core_state, self.now, self.options.time_format);
     }
 
     /// Gives the tray what changed in its status (the menu has no clock).
