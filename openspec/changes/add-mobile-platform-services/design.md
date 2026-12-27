@@ -21,7 +21,7 @@
 - **Android certificates:** `webpki-root-certs` through `tls_certs_only` in `tt_core::http::client()`, on Android only. The platform verifier would need Kotlin code and a class loader in an app that otherwise has none. The cost: a server with a private CA does not work, as with most Android apps, which ignore user-installed CAs by default.
 - **Plain `http://` servers** stay possible with the existing warning. iOS asks for local network access for servers at home: the app project gets a usage text.
 - **Links:** `UIApplication.open` on the main thread on iOS, an `ACTION_VIEW` intent on Android, both in `tt_platform::links`, which also wraps `open` on desktop.
-- **Theme:** on mobile `App::theme` returns `None` for `system`, and iced follows the phone; no detection code of our own.
+- **Theme:** on mobile `os_theme` comes from `iced::system::theme()` and `theme_changes()`; no detection code of our own. Returning `None` is not enough: iced then keeps the last forced mode.
 - **Clock format:** the `NSDateFormatter` template on iOS (shared with macOS), `DateFormat.is24HourFormat` on Android; read again on resume.
 - **Backup:** Android's backup rules exclude the encrypted preferences, whose key never leaves the device; iOS items are "this device only".
 - **Time zone:** `jiff` reads Android's `persist.sys.timezone` and time zone data; this is checked, not coded. On iOS it is checked on the simulator with a zone other than the Mac's.

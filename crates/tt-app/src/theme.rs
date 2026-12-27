@@ -17,6 +17,11 @@ fn theme_for(dark: bool) -> Theme {
     if dark { Theme::Dark } else { Theme::Light }
 }
 
+/// The theme for a phone's mode; light when it states none.
+pub fn from_mode(mode: iced::theme::Mode) -> Theme {
+    theme_for(mode == iced::theme::Mode::Dark)
+}
+
 /// Reads the OS appearance. Blocking (D-Bus on Linux): call off the UI thread.
 pub fn detect() -> Theme {
     tt_platform::appearance::prefers_dark().map_or_else(

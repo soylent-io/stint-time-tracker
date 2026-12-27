@@ -14,7 +14,7 @@
 ## 3. Links, theme, clock
 
 - [ ] 3.1 Add `tt_platform::links` for all systems and use it for `Effect::OpenUrl`; verify desktop links still open and a credentials link opens the browser on simulator and emulator
-- [ ] 3.2 Let iced follow the system theme on mobile; verify a unit test for a mobile `Os` and a dark-mode switch on simulator and emulator
+- [ ] 3.2 Follow the system theme on mobile (done with the iced `v26.12.0-rc1` update: `os_theme` from `iced::system`, unit test, simulator); verify a dark-mode switch while open on the emulator once the iced fork reports it
 - [ ] 3.3 Read the 12/24-hour setting on mobile at start and on resume; verify a unit test that a resume re-reads it and a changed setting on simulator and emulator
 - [ ] 3.4 Check the time zone on both systems with a zone that differs from the host's; verify the shown start time matches the phone's clock
 

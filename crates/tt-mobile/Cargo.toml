@@ -19,7 +19,6 @@ iced.workspace = true
 tracing.workspace = true
 tt-app = { path = "../tt-app" }
 tt-core.workspace = true
-tt-platform.workspace = true
 
 [lints]
 workspace = true

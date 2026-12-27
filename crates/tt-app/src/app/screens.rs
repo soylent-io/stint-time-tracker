@@ -1,8 +1,8 @@
 //! Mobile: one window. Settings, About and Welcome are screens over the main
-//! screen, and Back closes the topmost thing that is open.
+//! screen, and Android's Back closes the topmost thing that is open.
 
 use iced::Element;
-use iced::widget::{Widget as _, stack};
+use iced::widget::{Widget as _, back_handler, stack};
 
 use super::{App, Effect, Message, Owner, WindowKind};
 use crate::ui;
@@ -31,14 +31,6 @@ impl App {
             effects.extend(self.leave(kind));
         }
         effects
-    }
-
-    /// Android's Back: closes one layer, or leaves the app.
-    pub(super) fn back(&mut self) -> Vec<Effect> {
-        match self.close_topmost() {
-            Some(message) => self.handle(message),
-            None => vec![Effect::MoveToBack],
-        }
     }
 
     /// The message that closes the topmost dialog, editor, Start view or
@@ -89,7 +81,7 @@ impl App {
     /// The main screen with the open screens over it. All stay in the widget
     /// tree, so each keeps its scroll position; only the top one is drawn.
     pub(super) fn view_screens(&self) -> Element<'_, Message> {
-        use ui::inline_edit::{layer, on_back};
+        use ui::inline_edit::layer;
         let above = self.screens.len();
         let main = layer(self.view_kind(WindowKind::Main), above > 0);
         let mut layers = stack![main]
@@ -100,6 +92,9 @@ impl App {
             let screen = ui::screen(kind.name(), Message::CloseKind(kind), content);
             layers = layers.push(layer(screen, i + 1 < above));
         }
-        on_back(layers.boxed(), Message::Back)
+        // With nothing to close, Back leaves the app.
+        back_handler(layers)
+            .on_back_maybe(self.close_topmost())
+            .boxed()
     }
 }

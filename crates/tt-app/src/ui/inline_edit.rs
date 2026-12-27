@@ -10,7 +10,6 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use iced::advanced::shell::Bus;
 use iced::advanced::widget::{Meta, Operation, Tree, Widget, tree};
 use iced::advanced::{Layout, Shell, layout, overlay, renderer};
 use iced::widget::Widget as _;
@@ -888,16 +887,6 @@ pub fn root_with<'a, M: Clone + 'a>(
     }
 }
 
-/// `content` where Android's Back closes an open drop-down, else sends
-/// `back`.
-pub fn on_back<'a, M: Clone + 'a>(content: Element<'a, M>, back: M) -> Element<'a, M> {
-    Wrapper {
-        content,
-        role: Role::Back(back),
-    }
-    .boxed()
-}
-
 /// `content`, not drawn while an opaque layer covers it.
 pub fn layer<'a, M: Clone + 'a>(content: Element<'a, M>, covered: bool) -> Element<'a, M> {
     Wrapper {
@@ -922,8 +911,6 @@ enum Role<M> {
         escape: M,
         away: M,
     },
-    /// Sends the message on Android's Back.
-    Back(M),
     Layer {
         covered: bool,
     },
@@ -1017,37 +1004,6 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                 }
             }
             Role::Layer { .. } => {}
-            Role::Back(back) => {
-                if let Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(keyboard::key::Named::BrowserBack),
-                    repeat,
-                    ..
-                }) = event
-                {
-                    shell.capture_event();
-                    if *repeat {
-                        return;
-                    }
-                    // A drop-down captures the press that closes it. Others
-                    // may lose the focus; `back` closes them.
-                    let press = Event::Touch(touch::Event::FingerPressed {
-                        id: touch::Finger(u64::MAX),
-                        position: iced::Point::ORIGIN,
-                    });
-                    let mut bus = Bus::new();
-                    let mut local = shell.local(&mut bus);
-                    let nowhere = mouse::Cursor::Unavailable;
-                    self.content.update(
-                        tree, &press, layout, nowhere, renderer, &mut local, viewport,
-                    );
-                    if local.is_event_captured() {
-                        shell.merge(local, std::convert::identity);
-                    } else {
-                        shell.publish(back.clone());
-                    }
-                    return;
-                }
-            }
         }
         self.content
             .update(tree, event, layout, cursor, renderer, shell, viewport);

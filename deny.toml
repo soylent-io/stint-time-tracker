@@ -45,7 +45,7 @@ unknown-git = "deny"
 allow-git = [
   # iced fork (upstream master plus mobile support) and the git dependencies it pins.
   "https://github.com/soylent-io/iced",
-  "https://github.com/iced-rs/winit.git",
+  "https://github.com/soylent-io/winit.git",
   "https://github.com/iced-rs/cryoglyph.git",
   "https://github.com/hecrj/cosmic-text.git",
 ]

@@ -15,7 +15,7 @@ Settings, database and log are private to the app. The versions come from the wo
 
 The app has one window. Settings, About and Welcome open as screens over the main screen, with a back button at the top; the main screen offers Settings and About at the bottom.
 
-Android's Back closes the topmost of these: drop-down, dialog or question, editor, Start view, screen. In the welcome screen's connect steps it returns to the choice of account. On the main screen with nothing open it leaves the app, which keeps running. While the keyboard is shown, Android uses Back to close it first.
+Android's Back closes the topmost of these: drop-down, dialog or question, editor, Start view, screen. In the welcome screen's connect steps it returns to the choice of account. On the main screen with nothing open it leaves the app; a running entry goes on. While the keyboard is shown, Android uses Back to close it first.
 
 Not on mobile: tray and Quit, start at login, menu bar options, idle detection ("Away from the computer"), a second window.
 
@@ -78,6 +78,9 @@ On 2026-12-27:
 | Running entry survives Home and reopen | yes | yes |
 | Running entry survives a terminated process | yes | yes, also when swiped away |
 | Rotation | yes | yes |
+| Reopening after the system destroyed the activity | – | yes |
+| Light and dark mode at start | yes | yes |
+| Light/dark switch while open | yes | after reopening |
 | Settings, About, Welcome: open and leave with the back button | yes | yes |
 | Back: drop-down, editor, screen, then leaves the app; reopen | – | yes |
 
@@ -87,9 +90,7 @@ Known problems, with who fixes them:
 
 | Problem | Owner |
 |---|---|
-| Android: the app hangs when the system destroys its activity but keeps the process, for example after a late overlay change just after boot. Close it and start it again. | iced fork (winit ignores `Destroy`) |
-| Android: dark mode is not followed. | iced fork |
-| Android: the status bar icons are white on white. | iced fork |
-| iOS: the keyboard stays open after the form with the focused field closes. | iced fork |
+| Android: a light/dark switch while the app is on screen shows only after leaving and reopening it. | iced fork |
+| iOS: the keyboard stays open after the form with the focused field closes. Said to be fixed in iced `v26.12.0-rc1`; not checked yet. | iced fork |
 | iOS: winit logs a warning on every event-loop turn; the log filter hides winit's warnings. | iced fork |
 | Texts say "this computer". | change `add-mobile-touch-layout` |

@@ -82,8 +82,6 @@ pub enum Message {
     /// window's Close; single-instance `close-window` request for the main
     /// window).
     CloseKind(WindowKind),
-    /// Android's Back.
-    Back,
     WindowClosed(window::Id),
     WindowFocused,
     /// Windows: the window's DPI changed.
@@ -167,8 +165,6 @@ pub enum Effect {
     OpenWindow(WindowKind),
     FocusWindow(window::Id),
     CloseWindow(window::Id),
-    /// Android: show the previous app; this one keeps running.
-    MoveToBack,
     /// A window sized to its content whose content grew.
     ResizeWindow(window::Id, Size),
     /// Windows: give the window the exe's icon at its current DPI (once open, and
@@ -698,7 +694,6 @@ impl App {
                 effects
             }
             Message::CloseRequested(id) => self.close_window(id),
-            Message::Back => self.back(),
             Message::CloseKind(kind) => self.close_kind(kind),
             Message::WindowClosed(id) => self.forget_window(id, true),
             Message::WindowFocused => self.detect_theme(),
@@ -1507,14 +1502,10 @@ impl App {
                 Effect::SetWindowIcon(id) => set_window_icon(id),
                 Effect::FocusWindow(id) => window::gain_focus(id),
                 Effect::CloseWindow(id) => window::close(id),
-                Effect::MoveToBack => {
-                    #[cfg(target_os = "android")]
-                    if let Err(e) = tt_platform::android::move_to_back() {
-                        tracing::warn!(error = %e, "leaving the app failed");
-                    }
-                    Task::none()
-                }
                 Effect::ResizeWindow(id, size) => window::resize(id, size),
+                // iced knows the phone's theme.
+                Effect::DetectTheme if self.os.is_mobile() => iced::system::theme()
+                    .map(|mode| Message::OsThemeDetected(theme::from_mode(mode))),
                 Effect::DetectTheme => Task::perform(
                     async {
                         tokio::task::spawn_blocking(theme::detect)
@@ -1588,6 +1579,10 @@ impl App {
             (!self.os.is_mobile()).then(|| iced::keyboard::listen().filter_map(quit_shortcut));
         #[cfg(target_os = "macos")]
         let keys = None;
+        let phone_theme = self.os.is_mobile().then(|| {
+            iced::system::theme_changes()
+                .map(|mode| Message::OsThemeDetected(theme::from_mode(mode)))
+        });
         let main_open = matches!(self.windows.main, WindowState::Open(_));
         // One aligned status ticker while an entry runs or a phase counts
         // down; the window also ticks every minute for "now" and the day
@@ -1639,6 +1634,7 @@ impl App {
                 .into_iter()
                 .chain(windows)
                 .chain(keys)
+                .chain(phone_theme)
                 .chain(status_tick)
                 .chain(idle_poll)
                 .chain(break_due)

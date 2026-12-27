@@ -48,11 +48,12 @@ fn key(app: &App, id: window::Id, key: Named) -> Vec<Message> {
     ui.into_messages().collect()
 }
 
-/// Presses Android's Back.
-fn press_back(p: &mut Phone) -> Vec<Effect> {
-    let messages = key(&p.app, p.id, Named::BrowserBack);
-    assert!(matches!(messages[..], [Message::Back]), "{messages:?}");
-    p.app.update(Message::Back)
+/// Presses Android's Back. `None`: the app has no use for it, so it leaves
+/// the app.
+fn press_back(p: &mut Phone) -> Option<Vec<Effect>> {
+    let mut messages = key(&p.app, p.id, Named::BrowserBack);
+    assert!(messages.len() <= 1, "{messages:?}");
+    messages.pop().map(|m| p.app.update(m))
 }
 
 #[test]
@@ -117,10 +118,10 @@ fn leaving_welcome_finishes_onboarding() {
     let fake = ProviderKind::new("fake");
     p.app
         .update(Message::Connect(Owner::Welcome, connect::Msg::Choose(fake)));
-    assert_eq!(press_back(&mut p), []);
+    assert_eq!(press_back(&mut p), Some(vec![]));
     assert_eq!(p.app.welcome_flow.step, connect::Step::Choose);
     assert!(!p.app.settings().onboarding_done);
-    assert_eq!(press_back(&mut p), []);
+    assert_eq!(press_back(&mut p), Some(vec![]));
     assert_eq!(p.app.screens, []);
     assert!(p.app.settings().onboarding_done);
     assert_eq!(core_state(&mut p.app, state(vec![])), [], "asked once");
@@ -223,13 +224,13 @@ fn back_closes_the_topmost_layer() {
         }
         assert!(is_open(&p.app), "{name} open");
         let screens = p.app.screens.clone();
-        press_back(&mut p);
+        assert!(press_back(&mut p).is_some());
         assert!(!is_open(&p.app), "{name} closed");
         assert_eq!(p.app.screens, screens, "{name}: the screen stays");
     }
-    press_back(&mut p);
+    assert!(press_back(&mut p).is_some());
     assert_eq!(p.app.screens, [], "then the screen");
-    assert_eq!(press_back(&mut p), [Effect::MoveToBack], "then the app");
+    assert_eq!(press_back(&mut p), None, "then the app");
     assert!(p.app.core_state().running.is_some(), "still running");
     assert!(
         commands(&mut p.rx)
@@ -247,10 +248,10 @@ fn back_closes_nested_layers_one_by_one() {
     let project = start_form::Msg::Open(start_form::Field::Project);
     p.app.update(Message::StartForm(project));
     assert!(find_id(&p.app, p.id, inline_edit::NAMES_ID));
-    press_back(&mut p);
+    assert!(press_back(&mut p).is_some());
     assert!(!find_id(&p.app, p.id, inline_edit::NAMES_ID));
     assert!(p.app.start_open);
-    press_back(&mut p);
+    assert!(press_back(&mut p).is_some());
     assert!(!p.app.start_open);
 
     // The client's delete question, then its dialog.
@@ -258,9 +259,9 @@ fn back_closes_nested_layers_one_by_one() {
     for msg in [local_catalog::Msg::Manage, local_catalog::Msg::DeleteClient] {
         p.app.update(Message::LocalCatalog(msg));
     }
-    press_back(&mut p);
+    assert!(press_back(&mut p).is_some());
     assert!(p.app.local_catalog.close_topmost().is_some(), "the dialog");
-    press_back(&mut p);
+    assert!(press_back(&mut p).is_some());
     assert!(p.app.local_catalog.close_topmost().is_none());
     assert_eq!(p.app.screens, [WindowKind::Settings]);
 }
@@ -276,7 +277,7 @@ fn an_open_drop_down_takes_back() {
     ui.tap_key(Key::Named(Named::BrowserBack));
     let messages: Vec<_> = ui.into_messages().collect();
     assert!(
-        matches!(messages[..], [Message::Back]),
+        matches!(messages[..], [Message::CloseKind(WindowKind::Settings)]),
         "only the second: {messages:?}"
     );
 }
@@ -314,6 +315,23 @@ fn mobile_settings_hide_what_only_desktops_have() {
     let id = open_kind(&mut app, WindowKind::Settings);
     assert_eq!(shown(&app, id, &both), [true; 5]);
     assert_eq!(shown(&app, id, &desktop), [true; 4]);
+}
+
+/// iced keeps the last forced mode when `theme` returns `None` again.
+#[test]
+fn the_system_theme_returns_after_a_forced_one() {
+    let mut p = phone();
+    p.app.update(Message::OsThemeDetected(Theme::Light));
+    p.app.update(Message::ThemeChanged(ThemePreference::Dark));
+    assert_eq!(p.app.theme(), Some(Theme::Dark));
+    p.app.update(Message::ThemeChanged(ThemePreference::System));
+    assert_eq!(p.app.theme(), Some(Theme::Light));
+    // The phone switches while the app is open.
+    p.app
+        .update(Message::OsThemeDetected(crate::theme::from_mode(
+            iced::theme::Mode::Dark,
+        )));
+    assert_eq!(p.app.theme(), Some(Theme::Dark));
 }
 
 #[test]
