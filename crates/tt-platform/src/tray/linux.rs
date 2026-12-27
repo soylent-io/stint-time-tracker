@@ -52,7 +52,7 @@ impl ksni::Tray for Sni {
     }
 
     /// Primary click opens the window (see [`super::click_action`]).
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         (self.on_event)(TrayEvent::Activate);
     }
 
@@ -175,7 +175,7 @@ pub(super) fn create(
 /// anything else is a failure.
 fn map_error(e: &ksni::Error) -> Unavailable {
     match e {
-        ksni::Error::Watcher(_) | ksni::Error::WontShow => Unavailable::NoHost(e.to_string()),
+        ksni::Error::NoWatcher | ksni::Error::NoHost => Unavailable::NoHost(e.to_string()),
         _ => Unavailable::Failed(e.to_string()),
     }
 }
@@ -200,19 +200,19 @@ fn to_ksni(items: &[MenuItem]) -> Vec<ksni::MenuItem<Sni>> {
                     label: escape(&item.label),
                     enabled: item.enabled,
                     visible: item.visible,
-                    activate: Box::new(move |sni: &mut Sni| {
+                    activate: Box::new(move |sni: &mut Sni, _xdg_token| {
                         (sni.on_event)(TrayEvent::Menu(id.clone()));
                     }),
                     ..ksni::menu::StandardItem::default()
                 }
                 .into()
             }
-            ItemKind::Submenu(children) => ksni::menu::SubMenu {
+            ItemKind::Submenu(children) => ksni::menu::Submenu {
                 label: escape(&item.label),
                 enabled: item.enabled,
                 visible: item.visible,
                 submenu: to_ksni(children),
-                ..ksni::menu::SubMenu::default()
+                ..ksni::menu::Submenu::default()
             }
             .into(),
         })
@@ -271,7 +271,7 @@ mod tests {
             panic!("stop")
         };
         assert!(stop.enabled && stop.visible);
-        let ksni::MenuItem::SubMenu(start) = &items[2] else {
+        let ksni::MenuItem::Submenu(start) = &items[2] else {
             panic!("start")
         };
         assert_eq!(start.label, "Start");
@@ -284,8 +284,8 @@ mod tests {
         let ksni::MenuItem::Standard(recent) = &start.submenu[0] else {
             panic!("recent")
         };
-        (recent.activate)(&mut tray);
-        (stop.activate)(&mut tray);
+        (recent.activate)(&mut tray, None);
+        (stop.activate)(&mut tray, None);
         assert_eq!(
             *events.lock().unwrap(),
             [
@@ -299,16 +299,15 @@ mod tests {
     fn primary_click_activates() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let mut tray = sni(events.clone(), TrayMenu::default());
-        ksni::Tray::activate(&mut tray, 0, 0);
+        ksni::Tray::activate(&mut tray, 0, 0, None);
         assert_eq!(*events.lock().unwrap(), [TrayEvent::Activate]);
     }
 
     #[test]
     fn missing_host_means_no_host() {
-        assert!(matches!(
-            map_error(&ksni::Error::WontShow),
-            Unavailable::NoHost(_)
-        ));
+        for e in [ksni::Error::NoWatcher, ksni::Error::NoHost] {
+            assert!(matches!(map_error(&e), Unavailable::NoHost(_)));
+        }
     }
 
     #[test]

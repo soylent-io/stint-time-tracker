@@ -1,5 +1,6 @@
 //! OS integrations behind small, testable interfaces.
 
+pub mod appearance;
 pub mod autostart;
 pub mod clock_format;
 pub mod idle;

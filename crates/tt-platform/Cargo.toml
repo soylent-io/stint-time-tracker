@@ -19,7 +19,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # Same versions as winit 0.30, so nothing is built twice.
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
-objc2-foundation = { version = "0.2", features = ["NSThread", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
+objc2-foundation = { version = "0.2", features = ["NSThread", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString", "NSUserDefaults", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
 block2 = "0.5"
 
 # tray-icon's versions, for the menu bar item's font.
@@ -28,7 +28,8 @@ objc2-app-kit-03 = { package = "objc2-app-kit", version = "0.3.2", default-featu
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
-# Desktop notifications; Linux uses zbus directly (notify-rust would add zbus 6).
+# Desktop notifications; Linux calls the D-Bus service with zbus (src/notify.rs);
+# notify-rust now uses zbus 6 as well, so it could serve Linux too.
 notify-rust = { version = "4", default-features = false }
 # Re-exports muda as `tray_icon::menu`; no GTK (Linux uses ksni).
 tray-icon = { version = "0.28", default-features = false }
@@ -38,17 +39,20 @@ tray-icon = { version = "0.28", default-features = false }
 widestring = "1"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 windows-native-keyring-store = "1"
+# Same version as auto-launch.
+windows-registry = "0.6"
 
 [target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
 sys-locale = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Pure-Rust D-Bus client (no libdbus); async-io so blocking calls never nest a tokio runtime.
-zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
-# async-io, not tokio: zbus/tokio would switch every zbus user (keychain) to tokio.
-ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking", "ayatana"] }
-# Idle time and sleep/lock: logind, Mutter IdleMonitor, freedesktop ScreenSaver.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+# Pure-Rust D-Bus client (no libdbus); zbus's own runtime so blocking calls never nest a tokio runtime.
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
+# zruntime, not tokio: zbus/tokio would switch every zbus user (keychain) to tokio.
+ksni = { version = "0.4", default-features = false, features = ["zruntime", "blocking", "ayatana"] }
+# Idle time, sleep/lock, notifications and the light/dark setting. 6.9 fixes RUSTSEC-2026-0724.
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
+futures.workspace = true
 # Idle time on X11 (pure-Rust connection) and Wayland (ext-idle-notify-v1).
 x11rb = { version = "0.13", features = ["screensaver"] }
 wayland-client = "0.31"

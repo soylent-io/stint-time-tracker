@@ -24,7 +24,6 @@ const THIRD_PARTY: &[&str] = &[
     "serde — MIT OR Apache-2.0",
     "toml — MIT OR Apache-2.0",
     "directories — MIT OR Apache-2.0",
-    "dark-light — MIT OR Apache-2.0",
     "auto-launch — MIT",
     "interprocess — 0BSD OR Apache-2.0",
 ];

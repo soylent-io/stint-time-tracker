@@ -34,27 +34,30 @@ fn send(app_name: &str, title: &str, body: &str) -> Result<(), String> {
 fn send(app_name: &str, title: &str, body: &str) -> Result<(), String> {
     use std::collections::HashMap;
 
-    let connection = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
-    let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
-    connection
-        .call_method(
-            Some("org.freedesktop.Notifications"),
-            "/org/freedesktop/Notifications",
-            Some("org.freedesktop.Notifications"),
-            "Notify",
-            &(
-                app_name,
-                0u32,
-                "",
-                title,
-                body,
-                Vec::<&str>::new(),
-                hints,
-                -1i32,
-            ),
-        )
-        .map(drop)
-        .map_err(|e| e.to_string())
+    let hints: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
+    zbus::block_on(async {
+        zbus::Connection::session()
+            .await?
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &(
+                    app_name,
+                    0u32,
+                    "",
+                    title,
+                    body,
+                    Vec::<&str>::new(),
+                    hints,
+                    -1i32,
+                ),
+            )
+            .await
+    })
+    .map(drop)
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]

@@ -3,10 +3,12 @@
 //! the `XScreenSaver` extension, then the D-Bus ones (X11 sessions). Sleep
 //! and lock come from logind on the system bus.
 
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures::StreamExt as _;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_callback, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
@@ -135,13 +137,13 @@ enum Unit {
 }
 
 struct DbusIdle {
-    conn: zbus::blocking::Connection,
+    conn: zbus::Connection,
     spec: &'static DbusSpec,
 }
 
 impl DbusIdle {
     fn open(spec: &'static DbusSpec) -> Result<Self, String> {
-        let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+        let conn = zbus::block_on(zbus::Connection::session()).map_err(|e| e.to_string())?;
         let mut idle = Self { conn, spec };
         idle.idle_time()?;
         Ok(idle)
@@ -164,16 +166,14 @@ fn dbus_idle(unit: Unit, reply: &zbus::Message) -> Result<Duration, String> {
 impl IdleSource for DbusIdle {
     fn idle_time(&mut self) -> Result<Duration, String> {
         let spec = self.spec;
-        let reply = self
-            .conn
-            .call_method(
-                Some(spec.service),
-                spec.path,
-                Some(spec.service),
-                spec.method,
-                &(),
-            )
-            .map_err(|e| e.to_string())?;
+        let reply = zbus::block_on(self.conn.call_method(
+            Some(spec.service),
+            spec.path,
+            Some(spec.service),
+            spec.method,
+            &(),
+        ))
+        .map_err(|e| e.to_string())?;
         dbus_idle(spec.unit, &reply)
     }
 
@@ -335,7 +335,7 @@ fn event_for(message: &zbus::Message, session: Option<&str>) -> Option<SessionEv
         "PropertiesChanged" => {
             let (interface, changed, _): (
                 String,
-                std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+                std::collections::HashMap<String, zbus::OwnedVariant>,
                 Vec<String>,
             ) = body.deserialize().ok()?;
             if interface != SESSION_INTERFACE {
@@ -353,17 +353,16 @@ fn event_for(message: &zbus::Message, session: Option<&str>) -> Option<SessionEv
 }
 
 /// This process's logind session object, if it runs in one.
-fn own_session(conn: &zbus::blocking::Connection) -> Option<String> {
-    let reply = conn
-        .call_method(
-            Some(LOGIN1),
-            LOGIN1_PATH,
-            Some("org.freedesktop.login1.Manager"),
-            "GetSessionByPID",
-            &(std::process::id(),),
-        )
-        .ok()?;
-    let path: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().ok()?;
+fn own_session(conn: &zbus::Connection) -> Option<String> {
+    let reply = zbus::block_on(conn.call_method(
+        Some(LOGIN1),
+        LOGIN1_PATH,
+        Some("org.freedesktop.login1.Manager"),
+        "GetSessionByPID",
+        &(std::process::id(),),
+    ))
+    .ok()?;
+    let path: zbus::OwnedObjectPath = reply.body().deserialize().ok()?;
     Some(path.as_str().to_owned())
 }
 
@@ -371,7 +370,7 @@ fn own_session(conn: &zbus::blocking::Connection) -> Option<String> {
 pub(super) fn watch_session(
     on_event: impl Fn(SessionEvent) + Send + Sync + 'static,
 ) -> Result<Box<dyn std::any::Any>, String> {
-    let conn = zbus::blocking::Connection::system().map_err(|e| e.to_string())?;
+    let conn = zbus::block_on(zbus::Connection::system()).map_err(|e| e.to_string())?;
     let session = own_session(&conn);
     if session.is_none() {
         tracing::warn!("logind session not found; lock events of any session count");
@@ -379,15 +378,19 @@ pub(super) fn watch_session(
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(LOGIN1)
-        .map_err(|e| e.to_string())?
-        .build();
-    let messages = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(64))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let queue = NonZeroUsize::new(64);
+    let mut messages = zbus::block_on(zbus::MessageStream::for_match_rule(rule, &conn, queue))
         .map_err(|e| e.to_string())?;
     std::thread::Builder::new()
         .name("logind-events".into())
         .spawn(move || {
-            for message in messages.flatten() {
-                if let Some(event) = event_for(&message, session.as_deref()) {
+            // `on_event` runs outside `block_on`, so it may use D-Bus itself.
+            while let Some(message) = zbus::block_on(messages.next()) {
+                if let Ok(message) = message
+                    && let Some(event) = event_for(&message, session.as_deref())
+                {
                     on_event(event);
                 }
             }
@@ -400,34 +403,30 @@ pub(super) fn watch_session(
 mod tests {
     use std::collections::HashMap;
 
-    use zbus::zvariant::Value;
+    use zbus::{Message, Variant};
 
     use super::*;
 
     const OURS: &str = "/org/freedesktop/login1/session/_32";
     const OTHER: &str = "/org/freedesktop/login1/session/c1";
 
-    fn signal(
-        path: &'static str,
-        interface: &'static str,
-        member: &'static str,
-    ) -> zbus::message::Builder<'static> {
-        zbus::Message::signal(path, interface, member).unwrap()
-    }
-
     #[test]
     fn logind_signals_map_to_events() {
         let manager = "org.freedesktop.login1.Manager";
         let ours = Some(OURS);
         let sleep = |on: bool| {
-            signal(LOGIN1_PATH, manager, "PrepareForSleep")
+            Message::signal(LOGIN1_PATH, manager, "PrepareForSleep")
                 .build(&(on,))
                 .unwrap()
         };
         assert_eq!(event_for(&sleep(true), ours), Some(SessionEvent::Sleep));
         assert_eq!(event_for(&sleep(false), ours), Some(SessionEvent::Wake));
-        let lock = |path| signal(path, SESSION_INTERFACE, "Lock").build(&()).unwrap();
-        let unlock = signal(OURS, SESSION_INTERFACE, "Unlock")
+        let lock = |path| {
+            Message::signal(path, SESSION_INTERFACE, "Lock")
+                .build(&())
+                .unwrap()
+        };
+        let unlock = Message::signal(OURS, SESSION_INTERFACE, "Unlock")
             .build(&())
             .unwrap();
         assert_eq!(event_for(&lock(OURS), ours), Some(SessionEvent::Lock));
@@ -443,15 +442,15 @@ mod tests {
             "own session unknown"
         );
         let hint = |locked: bool| {
-            let changed: HashMap<&str, Value<'_>> =
-                HashMap::from([("LockedHint", Value::from(locked))]);
-            signal(OURS, "org.freedesktop.DBus.Properties", "PropertiesChanged")
+            let changed: HashMap<&str, Variant<'_>> =
+                HashMap::from([("LockedHint", Variant::from(locked))]);
+            Message::signal(OURS, "org.freedesktop.DBus.Properties", "PropertiesChanged")
                 .build(&(SESSION_INTERFACE, changed, Vec::<&str>::new()))
                 .unwrap()
         };
         assert_eq!(event_for(&hint(true), ours), Some(SessionEvent::Lock));
         assert_eq!(event_for(&hint(false), ours), Some(SessionEvent::Unlock));
-        let new = signal(LOGIN1_PATH, manager, "SessionNew")
+        let new = Message::signal(LOGIN1_PATH, manager, "SessionNew")
             .build(&("1", "/s/1"))
             .unwrap();
         assert_eq!(event_for(&new, ours), None);
@@ -504,15 +503,13 @@ mod tests {
 
     #[test]
     fn dbus_replies_in_their_units() {
-        let reply = |body: &dyn Fn(zbus::message::Builder<'_>) -> zbus::Message| {
-            body(zbus::Message::method_call("/p", "M").unwrap())
-        };
-        let millis = reply(&|b| b.build(&(1500u64,)).unwrap());
+        let reply = || Message::method_call("/p", "M");
+        let millis = reply().build(&(1500u64,)).unwrap();
         assert_eq!(
             dbus_idle(Unit::Millis, &millis),
             Ok(Duration::from_millis(1500))
         );
-        let secs = reply(&|b| b.build(&(42u32,)).unwrap());
+        let secs = reply().build(&(42u32,)).unwrap();
         assert_eq!(dbus_idle(Unit::Seconds, &secs), Ok(Duration::from_secs(42)));
         assert!(dbus_idle(Unit::Seconds, &millis).is_err());
     }
