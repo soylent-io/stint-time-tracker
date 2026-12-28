@@ -136,4 +136,3 @@ Known problems, with who fixes them:
 | Problem | Owner |
 |---|---|
 | iOS: winit logs a warning on every event-loop turn; the log filter hides winit's warnings. | iced fork |
-| Android: a long burst of text (`adb shell input text`, 60 characters) can lose characters on a slow or busy emulator while the on-screen keyboard is open. | iced fork |
