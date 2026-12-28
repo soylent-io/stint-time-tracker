@@ -110,7 +110,7 @@ On 2026-12-27 and 28:
 | Rotation, also on a tablet; typed text is kept | yes | yes, without a tablet |
 | Reopening after the system destroyed the activity | – | yes |
 | Light and dark mode at start | yes | yes |
-| Light/dark switch while open | yes | after reopening |
+| Light/dark switch while open | yes | yes |
 | Settings, About, Welcome: open and leave with the back button | yes | yes |
 | Account secret still there after a restart | yes, in the Keychain only | yes, with a test server |
 | HTTPS works; an untrusted certificate is refused | yes | yes |
@@ -135,6 +135,5 @@ Known problems, with who fixes them:
 
 | Problem | Owner |
 |---|---|
-| Android: a light/dark switch while the app is on screen shows only after leaving and reopening it. | iced fork |
 | iOS: winit logs a warning on every event-loop turn; the log filter hides winit's warnings. | iced fork |
-| Android: text that arrives in a fast burst (`adb shell input text`) loses characters. | iced fork |
+| Android: a long burst of text (`adb shell input text`, 60 characters) can lose characters on a slow or busy emulator while the on-screen keyboard is open. | iced fork |

@@ -802,7 +802,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.1"
-source = "git+https://github.com/soylent-io/winit.git?rev=de86c865fb61d5f96d237ecbe9e17eefb3fde564#de86c865fb61d5f96d237ecbe9e17eefb3fde564"
+source = "git+https://github.com/soylent-io/winit.git?rev=fc2373286fd609e6397fcb2d25512fd7ad91b8e7#fc2373286fd609e6397fcb2d25512fd7ad91b8e7"
 
 [[package]]
 name = "dpi"
@@ -1485,7 +1485,7 @@ dependencies = [
 [[package]]
 name = "iced"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "iced_core",
  "iced_debug",
@@ -1500,7 +1500,7 @@ dependencies = [
 [[package]]
 name = "iced_core"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "bitflags",
  "bytes",
@@ -1519,7 +1519,7 @@ dependencies = [
 [[package]]
 name = "iced_debug"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "iced_core",
  "iced_futures",
@@ -1529,7 +1529,7 @@ dependencies = [
 [[package]]
 name = "iced_futures"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "futures",
  "iced_core",
@@ -1543,7 +1543,7 @@ dependencies = [
 [[package]]
 name = "iced_graphics"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -1563,7 +1563,7 @@ dependencies = [
 [[package]]
 name = "iced_program"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "iced_graphics",
  "iced_runtime",
@@ -1572,7 +1572,7 @@ dependencies = [
 [[package]]
 name = "iced_renderer"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "iced_graphics",
  "iced_vello_cpu",
@@ -1584,7 +1584,7 @@ dependencies = [
 [[package]]
 name = "iced_runtime"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "bytes",
  "iced_core",
@@ -1595,7 +1595,7 @@ dependencies = [
 [[package]]
 name = "iced_selector"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "iced_core",
 ]
@@ -1603,7 +1603,7 @@ dependencies = [
 [[package]]
 name = "iced_test"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "iced_futures",
  "iced_program",
@@ -1619,7 +1619,7 @@ dependencies = [
 [[package]]
 name = "iced_vello_cpu"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "bytemuck",
  "iced_debug",
@@ -1633,7 +1633,7 @@ dependencies = [
 [[package]]
 name = "iced_wgpu"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -1651,7 +1651,7 @@ dependencies = [
 [[package]]
 name = "iced_widget"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "iced_renderer",
  "iced_runtime",
@@ -1665,7 +1665,7 @@ dependencies = [
 [[package]]
 name = "iced_winit"
 version = "0.15.0-dev"
-source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#83d927dd54993d0071eb437a0097209b029e34e6"
+source = "git+https://github.com/soylent-io/iced?tag=v26.12.0-rc1#3387962d13c82f35664d0d2074c38b5fbe49d15b"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -5657,7 +5657,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/soylent-io/winit.git?rev=de86c865fb61d5f96d237ecbe9e17eefb3fde564#de86c865fb61d5f96d237ecbe9e17eefb3fde564"
+source = "git+https://github.com/soylent-io/winit.git?rev=fc2373286fd609e6397fcb2d25512fd7ad91b8e7#fc2373286fd609e6397fcb2d25512fd7ad91b8e7"
 dependencies = [
  "ahash",
  "android-activity",
@@ -5673,6 +5673,7 @@ dependencies = [
  "cursor-icon",
  "dispatch2",
  "dpi 0.1.1",
+ "jni 0.22.4",
  "js-sys",
  "libc",
  "memmap2",
