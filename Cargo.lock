@@ -4620,7 +4620,6 @@ dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",
  "auto-launch",
- "block2 0.5.1",
  "block2 0.6.2",
  "futures",
  "interprocess",
