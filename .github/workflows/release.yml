@@ -1,7 +1,7 @@
 name: Release
 
-# Builds all installers for a v<version> tag and creates a draft GitHub Release
-# (marked pre-release for v<X.Y.Z>-rcN).
+# Builds all installers and the mobile apps for a v<version> tag, creates a draft GitHub
+# Release (marked pre-release for v<X.Y.Z>-rcN) and uploads the iOS app to TestFlight.
 # Procedure and secrets: docs/release.md.
 on:
   push:
@@ -91,7 +91,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.name }}
+          name: installer-${{ matrix.name }}
           # Installers only: other build output never becomes a release asset.
           path: |
             dist/*.msi
@@ -100,8 +100,51 @@ jobs:
             dist/*.rpm
           if-no-files-found: error
 
+  android:
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/android-tools
+      - name: Package (Android)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+        run: scripts/package-android.sh --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-android
+          path: dist/*.apk
+          if-no-files-found: error
+      # For Google Play; not a release asset.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-bundle
+          path: dist/*.aab
+          if-no-files-found: error
+
+  ios:
+    needs: verify-version
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ios-tools
+      - name: Package (iOS)
+        run: |
+          scripts/package-ios.sh
+          # Artifacts lose the executable bit.
+          tar czf ios-archive.tgz -C target/ios Stint.xcarchive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-archive
+          path: ios-archive.tgz
+          if-no-files-found: error
+      - if: vars.APPLE_TESTFLIGHT != '1'
+        run: echo "::notice::TestFlight upload skipped, APPLE_TESTFLIGHT is not 1 (docs/release.md)"
+
   publish:
-    needs: build
+    needs: [build, android, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -110,6 +153,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          pattern: installer-*
           merge-multiple: true
       - name: Checksums
         working-directory: dist
@@ -123,3 +167,25 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/*
           --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
           ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
+
+  # Last: a draft release can be deleted, but TestFlight takes each version only once.
+  testflight:
+    if: vars.APPLE_TESTFLIGHT == '1'
+    needs: publish
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/ios-tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-archive
+      - name: Upload to TestFlight
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          mkdir -p target/ios
+          tar xzf ios-archive.tgz -C target/ios
+          scripts/package-ios.sh --upload

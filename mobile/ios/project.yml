@@ -1,5 +1,5 @@
-# XcodeGen spec of the iOS app; see docs/mobile.md. mobile/ios/build.sh sets
-# STINT_VERSION from the workspace version.
+# XcodeGen spec of the iOS app; see docs/mobile.md. scripts/lib/package.sh sets
+# STINT_VERSION and STINT_BUILD from the workspace version.
 #
 # The app has no Swift or Objective-C: `build-rust.sh` builds the `stint`
 # binary with cargo and puts it in the bundle as its executable.
@@ -17,12 +17,13 @@ targets:
     platform: iOS
     sources:
       - Assets.xcassets
+      - PrivacyInfo.xcprivacy
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.soylent.stint
         PRODUCT_NAME: Stint
         MARKETING_VERSION: ${STINT_VERSION}
-        CURRENT_PROJECT_VERSION: 1
+        CURRENT_PROJECT_VERSION: ${STINT_BUILD}
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
     info:
@@ -31,6 +32,8 @@ targets:
         CFBundleDisplayName: Stint
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # HTTPS only; App Store Connect asks for each build otherwise.
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Stint connects to the time-tracking server that you enter if it is in your network.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:

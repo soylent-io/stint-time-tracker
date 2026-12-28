@@ -1,0 +1,13 @@
+name: Android build tools
+description: Installs the pinned toolchain with the Android targets, and cargo-ndk.
+runs:
+  using: composite
+  steps:
+    - name: Install toolchain
+      shell: bash
+      run: |
+        rustup toolchain install
+        rustup target add aarch64-linux-android x86_64-linux-android
+    - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      with:
+        tool: cargo-ndk@4.1.2

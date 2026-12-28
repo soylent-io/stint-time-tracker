@@ -1,6 +1,6 @@
 # Stint - Time Tracker
 
-A small, native time tracker for the menu bar on macOS, Windows and Linux, built with Rust and [iced](https://iced.rs) (no Electron or web view).
+A small, native time tracker for the menu bar on macOS, Windows and Linux, and for iOS and Android, built with Rust and [iced](https://iced.rs) (no Electron or web view).
 
 > **Status:** early development. The features below are planned; see [`openspec/references/execution-plan.md`](openspec/references/execution-plan.md) for progress.
 
@@ -33,7 +33,7 @@ More backends can be added behind a common provider interface.
 
 ## Install
 
-`.dmg` (macOS), `.msi` (Windows), `.deb` and `.rpm` (Linux) from the Releases page: see [`docs/install.md`](docs/install.md). Making a release: [`docs/release.md`](docs/release.md).
+`.dmg` (macOS), `.msi` (Windows), `.deb` and `.rpm` (Linux) and `.apk` (Android) from the Releases page, iOS through TestFlight: see [`docs/install.md`](docs/install.md). Making a release: [`docs/release.md`](docs/release.md).
 
 ## Development
 
@@ -81,7 +81,7 @@ Optional: [actionlint](https://github.com/rhysd/actionlint) and [ShellCheck](htt
 rustup target add x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin
 ```
 
-iOS and Android (in development; tools, builds and running on a simulator or emulator in `docs/mobile.md`):
+iOS and Android (tools, builds and running on a simulator or emulator in `docs/mobile.md`):
 
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-linux-android x86_64-linux-android

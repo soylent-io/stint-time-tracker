@@ -1,0 +1,25 @@
+name: iOS build tools
+description: Selects Xcode and installs the pinned toolchain with the iOS targets, and XcodeGen (runner macos-26).
+runs:
+  using: composite
+  steps:
+    # Pinned: mobile/ios/build.sh says why.
+    - name: Select Xcode
+      shell: bash
+      run: echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
+    - name: Install toolchain
+      shell: bash
+      run: |
+        rustup toolchain install
+        rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+    - name: Install XcodeGen
+      shell: bash
+      env:
+        VERSION: 2.49.1
+        SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+      run: |
+        zip="$RUNNER_TEMP/xcodegen.zip"
+        curl -fsSL -o "$zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+        echo "$SHA256  $zip" | shasum -a 256 -c
+        unzip -q "$zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"

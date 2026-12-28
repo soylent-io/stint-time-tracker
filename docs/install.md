@@ -1,6 +1,6 @@
 # Install
 
-Downloads are on the [Releases](https://github.com/soylent-io/stint-time-tracker/releases) page. File names follow `stint_<version>_<os>_<arch>[-unsigned].<ext>`. An `-unsigned` file was built without code-signing credentials: it works, but the OS warns before the first launch (see below).
+Downloads are on the [Releases](https://github.com/soylent-io/stint-time-tracker/releases) page. The iOS app comes through TestFlight. File names follow `stint_<version>_<os>_<arch>[-unsigned].<ext>`. An `-unsigned` file was built without code-signing credentials: it works, but the OS warns before the first launch (see below).
 
 To check a download, put it next to `SHA256SUMS` from the same release:
 
@@ -10,7 +10,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 On macOS use `shasum -a 256 -c SHA256SUMS --ignore-missing`. On Windows, compare the output of `Get-FileHash <file>` with the line in `SHA256SUMS`.
 
-Settings and logs live in your user data folders and are kept on uninstall (see `docs/troubleshooting.md`).
+Settings and logs live in your user data folders and are kept on uninstall, except on phones and tablets (see `docs/troubleshooting.md`).
 
 ## macOS (12 or later)
 
@@ -33,6 +33,29 @@ A newer `.msi` replaces the installed version; Installed apps keeps one entry.
 **Unsigned build (`-unsigned.msi`):** Microsoft Defender SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**.
 
 **Uninstall:** Settings → Apps → Installed apps → Stint - Time Tracker → Uninstall.
+
+## iPhone and iPad (iOS 15 or later)
+
+For invited testers:
+
+1. Install [TestFlight](https://apps.apple.com/app/testflight/id899247664) from the App Store.
+2. Open the invitation e-mail or link on the device and tap **Accept**, then **Install**.
+
+TestFlight installs newer versions and keeps your data. A TestFlight build runs for 90 days.
+
+**Uninstall:** hold the icon, **Remove App → Delete App**. This deletes settings and entries on the device.
+
+## Android (8.0 or later)
+
+1. Download `stint_<version>_android_universal.apk` on the phone and open it.
+2. The first time, Android asks to allow the browser or file app to install unknown apps: allow it and go back.
+3. Tap **Install**. Play Protect may offer to scan the app first.
+
+To update, open the newer APK; your data stays. Android refuses an older version than the installed one.
+
+A `-debug-signed.apk` is for tests only: a later release cannot update it.
+
+**Uninstall:** hold the icon, **App info → Uninstall**. This deletes settings and entries on the phone.
 
 ## Linux (x86_64)
 

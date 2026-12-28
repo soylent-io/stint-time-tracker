@@ -3,7 +3,9 @@
 #   packaging/icons/stint.icns                        macOS (needs iconutil, macOS only)
 #   packaging/icons/stint.ico                         Windows (16-256 px, PNG entries)
 #   packaging/icons/hicolor/<n>x<n>/apps/<app id>.png      Linux, n = 16..512
-#   mobile/ios and mobile/android                     app icons (1024 and 192 px)
+#   mobile/ios/Assets.xcassets/AppIcon.appiconset/icon.png     iOS, full square, opaque
+#   mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_*.png
+#                                                     Android's adaptive icon layers
 #
 #   scripts/render-icons
 #
@@ -20,7 +22,7 @@ command -v rsvg-convert >/dev/null || { echo "rsvg-convert not found (install li
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-for n in "${HICOLOR_SIZES[@]}" 192 1024; do # 1024: also @2x of the 512 icns entry
+for n in "${HICOLOR_SIZES[@]}" 1024; do # 1024: also @2x of the 512 icns entry
   rsvg-convert -w "$n" -h "$n" "$SVG" -o "$tmp/$n.png"
 done
 
@@ -31,9 +33,59 @@ for n in "${HICOLOR_SIZES[@]}"; do
   cp "$tmp/$n.png" "$ICONS/hicolor/${n}x${n}/apps/$APP_ID.png"
 done
 
-# iOS and Android.
-cp "$tmp/1024.png" "$ROOT/mobile/ios/Assets.xcassets/AppIcon.appiconset/icon.png"
-cp "$tmp/192.png" "$ROOT/mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+# iOS and Android cut the icon's shape themselves: the background fills the square.
+"$PYTHON" - "$SVG" "$tmp" <<'PY'
+import copy, sys
+import xml.etree.ElementTree as ET
+svg, tmp = sys.argv[1:]
+NS = "http://www.w3.org/2000/svg"
+ET.register_namespace("", NS)
+source = ET.parse(svg).getroot()
+
+ROOT = f"{{{NS}}}"
+
+def layer(view_box, *ids):
+    root = copy.deepcopy(source)
+    for e in list(root):
+        if e.tag != f"{ROOT}defs" and e.get("id") not in ids:
+            root.remove(e)
+    root.set("viewBox", " ".join(map(str, view_box)))
+    return root
+
+def write(name, root):
+    ET.ElementTree(root).write(f"{tmp}/{name}.svg")
+
+square = next(e for e in source if e.get("id") == "background")
+del square.attrib["rx"]
+box = [square.get(k) for k in ("x", "y", "width", "height")]
+write("ios", layer(box, "background", "watch"))
+write("background", layer(box, "background"))
+
+# Of the 108 dp a launcher shows 66 dp for sure. The watch, at most 335 units
+# from its middle (512, 503), stays well inside.
+SIZE = 1240
+box = [512 - SIZE // 2, 503 - SIZE // 2, SIZE, SIZE]
+write("foreground", layer(box, "watch"))
+
+mono = layer(box, "watch")
+watch = next(e for e in mono if e.get("id") == "watch")
+marks = next(e for e in watch if e.get("id") == "marks")
+for shapes, color in ((watch, "#FFF"), (marks, "#000")):
+    for shape in shapes.iter():
+        for key in ("fill", "stroke"):
+            if shape.get(key, "none") != "none":
+                shape.set(key, color)
+mono.remove(watch)
+ET.SubElement(mono, f"{ROOT}mask", id="mask").append(watch)
+ET.SubElement(mono, f"{ROOT}rect", width="1024", height="1024", fill="#FFF", mask="url(#mask)")
+write("monochrome", mono)
+PY
+RES="$ROOT/mobile/android/app/src/main/res/mipmap-xxxhdpi"
+for layer in background foreground monochrome; do
+  rsvg-convert -w 432 -h 432 "$tmp/$layer.svg" -o "$RES/ic_launcher_$layer.png"
+done
+# Opaque, so rsvg-convert writes no alpha channel, which the App Store refuses.
+rsvg-convert -w 1024 -h 1024 "$tmp/ios.svg" -o "$ROOT/mobile/ios/Assets.xcassets/AppIcon.appiconset/icon.png"
 
 # Windows .ico with PNG-compressed entries (supported since Vista).
 "$PYTHON" - "$ICONS/stint.ico" "$tmp" <<'PY'

@@ -11,14 +11,14 @@
 | `test (x86_64-pc-windows-msvc)` | `windows-latest` | same |
 | `test (x86_64-unknown-linux-gnu)` | `ubuntu-latest` | same |
 | `test (x86_64-apple-darwin)` | `macos-latest` | nextest (under Rosetta 2) and release build for x86_64; no clippy (the arm64 job lints macOS code) |
-| `ios` | `macos-latest` | clippy for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`; unsigned debug app for the simulator |
+| `ios` | `macos-26`, pinned Xcode | clippy for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`; unsigned debug app for the simulator |
 | `android` | `ubuntu-latest` | clippy for `aarch64-linux-android` and `x86_64-linux-android` through `cargo-ndk`; debug APK, uploaded as `stint-android-debug` |
 
 The other jobs start after `lint` passes; the `test` jobs don't cancel each other when one fails. Each `test` job uploads its JUnit report (`junit-<target>`).
 
 No job uses an Intel runner (GitHub retires them in August 2027). The x86_64 macOS job sets `CARGO_BUILD_TARGET` on Apple Silicon and installs Rosetta 2 if the image lacks it. Each `test` job caches under its own key (the target), since both macOS jobs share runner OS and architecture.
 
-Linux system packages come from the composite action `.github/actions/linux-deps`, which other workflows reuse. Actions are pinned to commit SHAs; Dependabot (`.github/dependabot.yml`) updates them and Cargo dependencies weekly. cargo-deny, cargo-nextest, cargo-ndk and XcodeGen versions are pinned in `ci.yml` and bumped by hand.
+Tools come from composite actions, which `release.yml` reuses: `.github/actions/linux-deps` (system packages), `ios-tools` (Xcode, Rust targets, XcodeGen) and `android-tools` (Rust targets, cargo-ndk). Actions are pinned to commit SHAs; Dependabot (`.github/dependabot.yml`) updates them and Cargo dependencies weekly. cargo-deny, cargo-nextest, cargo-ndk, XcodeGen and Xcode versions are pinned in `ci.yml` and these actions and bumped by hand.
 
 ## Run locally
 

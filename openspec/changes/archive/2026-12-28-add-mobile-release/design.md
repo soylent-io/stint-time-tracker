@@ -16,10 +16,12 @@
 ## Decisions
 
 - **Build number** from the version: `YYMMPPCC`, where `CC` is the candidate number or 99 for a final release (26.12.0-rc6 is 26120006, 26.12.0 is 26120099). It needs no counter and stays below Android's limit. Patch and candidate numbers are limited to 99 and 98, checked in the version script.
-- **iOS:** `xcodebuild archive` and export with the App Store Connect API key and automatic signing; the key is the one used for notarization, if its role allows uploads.
-- **Android:** Gradle signs with an upload key from CI secrets. The APK has arm64 and x86_64 code; the app bundle is a workflow artifact until Google Play is set up.
-- **Icons** are rendered by `scripts/render-icons` and committed, like the desktop ones. The iOS icon has no transparency.
-- **Privacy:** a privacy manifest that declares no tracking and no collected data, and the standard-encryption declaration, so uploads need no manual answers.
+- **iOS:** `xcodebuild archive` without a signature, then an export with automatic signing and the App Store Connect API key, which signs with a certificate managed by Apple. Signing the archive would create a development certificate on each CI machine. The key is the one used for notarization, if it has the Admin role.
+- **Upload switch:** `APPLE_TESTFLIGHT=1`. The other Apple settings already exist for the macOS packages, and an upload without an app record would fail the release.
+- **Order:** the upload is the last job, after the draft release: a draft can be deleted, but TestFlight takes a version only once.
+- **Android:** `versionName` is `X.Y.Z`, as on iOS. Libraries are aligned to 16 KB pages, by cargo-ndk or an NDK from r28. Gradle signs with an upload key from CI secrets. The APK has arm64 and x86_64 code; the app bundle is a workflow artifact until Google Play is set up.
+- **Icons** are rendered by `scripts/render-icons` and committed, like the desktop ones. The iOS icon has no transparency; Android gets the three layers of an adaptive icon.
+- **Privacy:** a privacy manifest that declares no tracking and no collected data, and the standard-encryption declaration, so uploads need no manual answers. It gives reasons for `mach_absolute_time`, `stat` and SQLite's `fstatfs`.
 - **Release size:** the Rust release profile already strips and uses LTO; nothing is measured in CI, as on desktop.
 
 ## Risks / Trade-offs

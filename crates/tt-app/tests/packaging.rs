@@ -120,11 +120,17 @@ fn mobile_projects_use_identity() {
         ),
         (
             "mobile/ios/build.sh",
-            vec!["STINT_VERSION=\"$APP_NUMERIC_VERSION\" xcodegen".to_owned()],
+            vec![
+                "STINT_VERSION=\"$APP_NUMERIC_VERSION\" STINT_BUILD=\"$APP_BUILD_NUMBER\""
+                    .to_owned(),
+            ],
         ),
         (
             "mobile/android/build.sh",
-            vec!["-PstintVersion=\"$APP_VERSION\"".to_owned()],
+            vec![
+                "-PstintVersion=\"$APP_NUMERIC_VERSION\" -PstintBuild=\"$APP_BUILD_NUMBER\""
+                    .to_owned(),
+            ],
         ),
         (
             "mobile/android/app/build.gradle.kts",
@@ -218,4 +224,71 @@ fn package_assets_exist() {
         };
         assert!(exists(&crate_dir.join(path)), "missing {source}");
     }
+}
+
+/// Width, height and whether the color type has an alpha channel.
+fn png_header(path: &str) -> (u32, u32, bool) {
+    let png = std::fs::read(repo_path(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert_eq!(&png[12..16], b"IHDR", "{path}");
+    let size = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    (size(16), size(20), png[25] & 4 != 0)
+}
+
+#[test]
+fn mobile_icons_have_the_expected_forms() {
+    let icon = "mobile/ios/Assets.xcassets/AppIcon.appiconset/icon.png";
+    // The App Store refuses an icon with transparency.
+    assert_eq!(png_header(icon), (1024, 1024, false));
+    let res = "mobile/android/app/src/main/res";
+    let adaptive = repo_file(&format!("{res}/mipmap-anydpi/ic_launcher.xml"));
+    for layer in ["background", "foreground", "monochrome"] {
+        let name = format!("ic_launcher_{layer}");
+        assert!(adaptive.contains(&format!("<{layer} android:drawable=\"@mipmap/{name}\" />")));
+        // 108 dp at 4 px per dp.
+        let (width, height, alpha) = png_header(&format!("{res}/mipmap-xxxhdpi/{name}.png"));
+        assert_eq!((width, height), (432, 432), "{layer}");
+        assert_eq!(alpha, layer != "background", "{layer}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn build_numbers_rise_with_the_version() {
+    let build_number = |version: &str| {
+        let out = std::process::Command::new("bash")
+            .args(["-c", ". \"$0\" && build_number \"$1\""])
+            .arg(repo_path("scripts/lib/version.sh"))
+            .arg(version)
+            .output()
+            .unwrap();
+        out.status
+            .success()
+            .then(|| String::from_utf8(out.stdout).unwrap().trim().to_owned())
+    };
+    for (version, number) in [
+        ("26.8.9-rc0", "26080900"),
+        ("26.8.9-rc08", "26080908"),
+        ("26.8.9", "26080999"),
+        ("26.12.0-rc6", "26120006"),
+        ("26.12.0-rc98", "26120098"),
+        ("26.12.0", "26120099"),
+        ("26.12.1-rc0", "26120100"),
+        ("27.1.0", "27010099"),
+        ("99.99.99", "99999999"),
+    ] {
+        assert_eq!(build_number(version).as_deref(), Some(number), "{version}");
+    }
+    for version in [
+        "26.12.0-rc99",
+        "26.12.0-rc100",
+        "26.12.100",
+        "26.100.0",
+        "100.1.0",
+        "26.12",
+        "26.12.0-beta1",
+        "",
+    ] {
+        assert_eq!(build_number(version), None, "{version}");
+    }
+    assert!(build_number(env!("CARGO_PKG_VERSION")).is_some());
 }

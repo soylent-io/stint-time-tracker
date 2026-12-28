@@ -1,6 +1,6 @@
 # iOS and Android
 
-In development: signed builds are missing.
+Installing: [Install](install.md). Versions, signing and release builds: [Release](release.md).
 
 | | iOS | Android |
 |---|---|---|
@@ -9,7 +9,7 @@ In development: signed builds are missing.
 | Rust code | the `stint` binary | the library `crates/tt-mobile` |
 | Files | `Library/Application Support/io.soylent.stint` in the app's container | `files/stint` in the app's internal storage |
 
-Settings, database and log are private to the app. The versions come from the workspace version.
+Settings, database and log are private to the app. Updates keep them.
 
 ## Navigation
 
@@ -125,6 +125,7 @@ On 2026-12-27 and 28:
 | Stop, then at once Home: the stop reaches a test server | yes | yes |
 | End of a Pomodoro phase: notification in the background; a tap opens the app in the right phase | yes | yes |
 | The same after the process was ended, and on Android after leaving with Back | yes; the tap was not checked | yes; the tap was not checked |
+| Update from a build with a lower number: running entry and account stay | yes | yes, with the release build |
 | Notification with the screen locked | not checked | yes |
 | Notifications refused: stated in Settings | yes | yes |
 

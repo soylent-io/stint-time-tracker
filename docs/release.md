@@ -1,10 +1,10 @@
 # Release
 
-`.github/workflows/release.yml` builds every installer for a `v<version>` tag and creates a **draft** GitHub Release. Nothing is public until a maintainer publishes the draft.
+`.github/workflows/release.yml` builds every installer and the mobile apps for a `v<version>` tag, creates a **draft** GitHub Release and uploads the iOS app to TestFlight. Nothing is public until a maintainer publishes the draft (TestFlight builds go to the testers you add in App Store Connect).
 
 ## Procedure
 
-1. Set the version in the root `Cargo.toml` (`[workspace.package] version`), run `cargo check` so `Cargo.lock` follows, and merge that to `main`. A version is `X.Y.Z` or, for a release candidate, `X.Y.Z-rcN` (e.g. `26.11.0-rc0`).
+1. Set the version in the root `Cargo.toml` (`[workspace.package] version`), run `cargo check` so `Cargo.lock` follows, and merge that to `main`. A version is `X.Y.Z` or, for a release candidate, `X.Y.Z-rcN` (e.g. `26.11.0-rc0`), with limits from [Mobile versions](#mobile-versions).
 2. Tag the merge commit and push the tag (needs push rights):
    ```bash
    git tag v<version> && git push origin v<version>
@@ -12,17 +12,20 @@
 3. The workflow runs:
    - `verify-version`: the tag must equal `v` + the app version (`scripts/check-version-tag.sh`), otherwise nothing is built.
    - `build`: GitHub-hosted runners build `stint_<version>_macos_arm64.dmg`, `…_macos_x86_64.dmg`, `…_windows_x86_64.msi`, `…_linux_x86_64.deb` and `…_linux_x86_64.rpm` (`-unsigned` added where signing credentials are missing). Both `.dmg` files are built on Apple Silicon (`macos-latest`), x86_64 cross-compiled; `package-macos.sh` checks the binary's architecture.
+   - `android`: builds `stint_<version>_android_universal.apk` (`-debug-signed` added without credentials). The app bundle for Google Play (`.aab`) is the workflow artifact `android-bundle`, not a release asset.
+   - `ios`: builds the app, not yet signed.
    - `publish`: writes `SHA256SUMS`, checks it, and creates the draft release with generated notes. It runs only when every build succeeded.
+   - `testflight`: signs and uploads the iOS app. Without `APPLE_TESTFLIGHT` it does not run, and the `ios` job says "TestFlight upload skipped".
    - Release candidates: the draft is marked **pre-release**. The macOS bundle and the MSI carry `X.Y.Z` (they accept only numbers), so the final `X.Y.Z` MSI installs over the candidate (and, the other way round, a candidate MSI also installs over the final without a downgrade warning); `.deb` and `.rpm` use `X.Y.Z~rcN`, which sorts before `X.Y.Z`. File names keep `X.Y.Z-rcN`.
 4. Open the draft under Releases, check the assets and notes, and click **Publish**.
 
-A failed run leaves no release. Fix the cause, delete the tag (`git push --delete origin v<version>`, `git tag -d v<version>`) and tag again.
+A run that fails before `testflight` leaves no release. Fix the cause, delete the tag (`git push --delete origin v<version>`, `git tag -d v<version>`) and tag again. If only `testflight` failed, re-run that job. TestFlight takes each version only once: after an upload, a change of the code needs a new version.
 
 Push the tag with git; don't create the release on GitHub's Releases page. A tag made there also starts the workflow, whose last step then fails because the release already exists.
 
 ## Signing settings
 
-Signing is optional. Without credentials the workflow still succeeds and produces `-unsigned` artifacts.
+Signing is optional. Without credentials the workflow still succeeds and produces `-unsigned` installers and a `-debug-signed` APK.
 
 Secrets are GitHub Actions secrets; identifiers (*italic*) are repository variables, since they are useless without the secrets. All names come from `dot.env`.
 
@@ -31,6 +34,8 @@ Secrets are GitHub Actions secrets; identifiers (*italic*) are repository variab
 | macOS | `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD` (empty if the `.p12` has no password), `APPLE_API_KEY_P8`, *`APPLE_TEAM_ID`*, *`APPLE_API_KEY_ID`*, *`APPLE_API_ISSUER`* | Developer ID signature with hardened runtime, notarization, stapled `.dmg` |
 | Windows, preferred | `AZURE_CLIENT_SECRET`, *`AZURE_TENANT_ID`*, *`AZURE_CLIENT_ID`*, *`AZURE_TRUSTED_SIGNING_ENDPOINT`*, *`AZURE_TRUSTED_SIGNING_ACCOUNT`*, *`AZURE_CERTIFICATE_PROFILE`* | `stint.exe` and `.msi` signed with Azure Artifact Signing (formerly Trusted Signing) |
 | Windows, fallback | `WINDOWS_PFX_BASE64`, `WINDOWS_PFX_PASSWORD` | Same, with a `.pfx` code-signing certificate |
+| iOS | `APPLE_API_KEY_P8`, *`APPLE_TEAM_ID`*, *`APPLE_API_KEY_ID`*, *`APPLE_API_ISSUER`*, *`APPLE_TESTFLIGHT`* (`1`) | Signature with a certificate managed by Apple, upload to TestFlight |
+| Android | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, *`ANDROID_KEY_ALIAS`* | APK and app bundle signed with your key |
 
 Fill them in the main clone's `.env` (`cp dot.env .env`) and upload with:
 
@@ -39,6 +44,35 @@ scripts/push-ci-settings.sh
 ```
 
 Linux packages are not signed.
+
+### TestFlight
+
+Once, before setting `APPLE_TESTFLIGHT=1`:
+
+1. [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list) → register the App ID `io.soylent.stint` (explicit; no extra capabilities).
+2. [App Store Connect](https://appstoreconnect.apple.com/apps) → **+** → New App: iOS, bundle ID `io.soylent.stint`, a name that is free in the App Store.
+3. Users and Access → Integrations → App Store Connect API: use a key with the **Admin** role, so that it may sign with Apple's managed certificate. A key's role cannot be changed; if the one used for notarization has a lower role, create a new key and use it for both.
+4. In the app's TestFlight tab, add an internal testing group with automatic distribution.
+
+After a release, Apple processes the build for some minutes; then the group's testers get it in the TestFlight app. Builds for external testers may need Apple's beta review.
+
+### Android key
+
+Create the key once, on your own computer; `keytool` asks for a password:
+
+```bash
+keytool -genkeypair -keystore stint.p12 -storetype PKCS12 -alias stint -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Stint"
+```
+
+Put `openssl base64 -A -in stint.p12`, the password and the alias `stint` into `.env`, and keep `stint.p12` with its password in two safe places outside this repository (a password manager, an offline copy). Phones install an update only if it has the same key: when the key is lost, every user has to uninstall Stint, with its data, to get a newer version.
+
+For Google Play, Google makes its own key for a new app, and then the Play version and the APK cannot update each other. Before the first release to open testing or production, use **Manage Play app signing → Change key** in the Play Console to give it this key. Google Play also has to accept the permission `USE_EXACT_ALARM`, which it allows only for apps such as timers and calendars.
+
+A `-debug-signed` APK has a key made on the build machine. It cannot be updated by another build, so don't give it to users.
+
+## Mobile versions
+
+The apps show `X.Y.Z`, also for a candidate. The build number is `YYMMPPCC`, made from the version, with `CC` the candidate number or 99 for the final release: 26.12.0-rc6 is 26120006, 26.12.0 is 26120099. X, Y and Z go up to 99 and N up to 98. So each later release is an update for the ones before it (`scripts/lib/version.sh`).
 
 ## Building installers locally
 
@@ -50,6 +84,8 @@ The packaging scripts read the same variables from the environment, or else from
 |---|---|---|
 | macOS | `scripts/package-macos.sh --target aarch64-apple-darwin` (or `x86_64-apple-darwin`) | Xcode command-line tools; `rustup target add` for the other architecture |
 | Windows (Git Bash) | `scripts/package-windows.sh --install-wix` (installs the pinned WiX once) | .NET SDK; Windows SDK `signtool` for signing |
+| Android | `scripts/package-android.sh` | the tools in `docs/mobile.md` |
+| iOS | `scripts/package-ios.sh` (unsigned archive), then `scripts/package-ios.sh --upload` to send it to TestFlight | the tools in `docs/mobile.md` |
 | Linux | `scripts/package-linux.sh` | `cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1` (versions as in `release.yml`), `dpkg-dev` |
 
-Icons are generated from `packaging/icons/stint.svg` and committed; after changing the SVG, run `scripts/render-icons` on macOS (needs `rsvg-convert`).
+Icons, also those of the mobile apps, are generated from `packaging/icons/stint.svg` and committed; after changing the SVG, run `scripts/render-icons` on macOS (needs `rsvg-convert`).
