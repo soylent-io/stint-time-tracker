@@ -32,8 +32,8 @@ mod ios {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use block2_06::RcBlock;
-    use objc2_06::MainThreadMarker;
+    use block2::RcBlock;
+    use objc2::MainThreadMarker;
     use objc2_ui_kit::{UIApplication, UIBackgroundTaskInvalid};
 
     pub fn begin() -> Arc<AtomicUsize> {

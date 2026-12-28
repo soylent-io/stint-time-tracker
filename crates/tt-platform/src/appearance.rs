@@ -8,18 +8,13 @@ pub fn prefers_dark() -> Result<bool, String> {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    #![allow(unsafe_code)]
-
     use objc2_foundation::{NSString, NSUserDefaults};
 
     // Fallible on the other platforms.
     #[allow(clippy::unnecessary_wraps)]
     pub fn prefers_dark() -> Result<bool, String> {
-        // SAFETY: plain getters with valid arguments; `NSUserDefaults` is thread-safe.
-        let style = unsafe {
-            NSUserDefaults::standardUserDefaults()
-                .stringForKey(&NSString::from_str("AppleInterfaceStyle"))
-        };
+        let style = NSUserDefaults::standardUserDefaults()
+            .stringForKey(&NSString::from_str("AppleInterfaceStyle"));
         // Absent when light.
         Ok(style.is_some_and(|s| s.to_string() == "Dark"))
     }

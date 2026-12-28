@@ -3,11 +3,11 @@
 
 use std::sync::{Once, mpsc};
 
-use block2_06::{DynBlock, RcBlock};
-use objc2_06::rc::Retained;
-use objc2_06::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2_06::{AnyThread, define_class, msg_send};
-use objc2_foundation_03::{NSError, NSString};
+use block2::{DynBlock, RcBlock};
+use objc2::rc::Retained;
+use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{AnyThread, define_class, msg_send};
+use objc2_foundation::{NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationSettings,

@@ -28,7 +28,7 @@ pub fn locale_is_24_hour(locale: &str) -> bool {
 
 #[cfg(target_vendor = "apple")]
 mod imp {
-    use objc2_foundation_03::{NSDateFormatter, NSLocale, NSString};
+    use objc2_foundation::{NSDateFormatter, NSLocale, NSString};
 
     pub fn uses_24_hour_clock() -> bool {
         // "j" asks for the preferred hour format, honoring the user's 24-hour

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::NSObject;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_app_kit::{
     NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
@@ -66,7 +66,7 @@ pub(super) fn event_for(name: &str) -> Option<SessionEvent> {
     })
 }
 
-type Token = Retained<NSObject>;
+type Token = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 
 /// Observers, removed from their centers on drop.
 struct Observers {

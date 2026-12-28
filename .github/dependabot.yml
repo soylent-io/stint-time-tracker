@@ -5,9 +5,9 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      # objc2 crates must match the versions winit 0.30 (via iced 0.14) uses;
-      # lift this when iced/winit move to newer objc2.
-      - dependency-name: "objc2*"
+      # Our fork, pinned by tag; Dependabot would switch to the crates.io release.
+      - dependency-name: "iced"
+      - dependency-name: "iced_test"
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]

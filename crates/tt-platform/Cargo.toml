@@ -19,28 +19,19 @@ open = "5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
-# Same versions as winit 0.30, so nothing is built twice.
-objc2 = "0.5"
-objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
-objc2-foundation = { version = "0.2", features = ["NSThread", "NSString", "NSUserDefaults", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
-block2 = "0.5"
-
-# tray-icon's versions, for the menu bar item's font.
-objc2-06 = { package = "objc2", version = "0.6" }
-objc2-app-kit-03 = { package = "objc2-app-kit", version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSFont", "NSFontDescriptor", "NSResponder", "NSStatusBarButton", "NSStatusItem", "NSView"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "objc2-core-foundation", "NSApplication", "NSButton", "NSControl", "NSFont", "NSFontDescriptor", "NSResponder", "NSRunningApplication", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-# Same versions as objc2-ui-kit and tray-icon.
-objc2-foundation-03 = { package = "objc2-foundation", version = "0.3.2", default-features = false, features = ["std", "NSDateFormatter", "NSDictionary", "NSFormatter", "NSLocale", "NSString", "NSURL"] }
+# Same versions as winit and tray-icon, so nothing is built twice.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSDateFormatter", "NSDictionary", "NSDistributedNotificationCenter", "NSFormatter", "NSLocale", "NSNotification", "NSOperation", "NSString", "NSURL", "NSUserDefaults"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["protected"] }
-# Same versions as winit.
-objc2-06 = { package = "objc2", version = "0.6" }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIApplication", "UIResponder", "block2"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter", "bitflags", "block2"] }
-block2-06 = { package = "block2", version = "0.6" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "2"

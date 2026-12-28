@@ -5,20 +5,19 @@
 //! terminate callbacks, so the methods are added to its delegate class at runtime.
 #![allow(unsafe_code)]
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use objc2::MainThreadMarker;
 use objc2::encode::Encode;
 use objc2::ffi;
-use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::sel;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
     NSRunningApplication, NSWorkspace,
 };
-use objc2_foundation::MainThreadMarker;
 
 /// Events forwarded from the application delegate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +31,7 @@ pub enum AppEvent {
 
 /// `NSTerminateLater`
 const TERMINATE_LATER: usize = 2;
-const WINIT_DELEGATE_CLASS: &str = "WinitApplicationDelegate";
+const WINIT_DELEGATE_CLASS: &CStr = c"WinitApplicationDelegate";
 
 type Handler = Box<dyn Fn(AppEvent) + Send + Sync>;
 static HANDLER: OnceLock<Handler> = OnceLock::new();
@@ -43,12 +42,12 @@ fn emit(event: AppEvent) {
     }
 }
 
-extern "C" fn should_handle_reopen(_: &AnyObject, _: Sel, _: &AnyObject, _: Bool) -> Bool {
+extern "C-unwind" fn should_handle_reopen(_: &AnyObject, _: Sel, _: &AnyObject, _: Bool) -> Bool {
     emit(AppEvent::Reopen);
     Bool::YES
 }
 
-extern "C" fn should_terminate(_: &AnyObject, _: Sel, _: &AnyObject) -> usize {
+extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &AnyObject) -> usize {
     emit(AppEvent::TerminateRequested);
     TERMINATE_LATER
 }
@@ -56,20 +55,20 @@ extern "C" fn should_terminate(_: &AnyObject, _: Sel, _: &AnyObject) -> usize {
 /// Adds `imp` for `sel` to `class`. `types` is the Objective-C type encoding.
 ///
 /// # Safety
-/// `imp` must be an `extern "C"` function whose signature matches `types`.
-unsafe fn add_method(class: &AnyClass, sel: Sel, imp: ffi::IMP, types: &str) {
+/// `imp` must be an `extern "C-unwind"` function whose signature matches `types`.
+unsafe fn add_method(class: &AnyClass, sel: Sel, imp: Imp, types: &str) {
     let types = CString::new(types).expect("encoding has no NUL");
     // SAFETY: valid class, selector and NUL-terminated encoding; the caller
     // guarantees the IMP matches the encoding.
     let added = unsafe {
         ffi::class_addMethod(
-            std::ptr::from_ref(class).cast_mut().cast(),
-            sel.as_ptr().cast(),
+            std::ptr::from_ref(class).cast_mut(),
+            sel,
             imp,
             types.as_ptr(),
         )
     };
-    if added == ffi::NO {
+    if !added.as_bool() {
         tracing::warn!(
             ?sel,
             "application delegate already implements method; hook skipped"
@@ -93,25 +92,24 @@ pub fn install_app_hooks(handler: impl Fn(AppEvent) + Send + Sync + 'static) {
         Bool::ENCODING,
         usize::ENCODING,
     );
-    // SAFETY: each IMP is transmuted from an `extern "C"` fn with exactly the
+    // SAFETY: each IMP is transmuted from an `extern "C-unwind"` fn with exactly the
     // argument and return types named in its encoding.
     unsafe {
         add_method(
             class,
             sel!(applicationShouldHandleReopen:hasVisibleWindows:),
-            Some(std::mem::transmute::<
-                extern "C" fn(&AnyObject, Sel, &AnyObject, Bool) -> Bool,
-                unsafe extern "C" fn(),
-            >(should_handle_reopen)),
+            std::mem::transmute::<
+                extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, Bool) -> Bool,
+                Imp,
+            >(should_handle_reopen),
             &format!("{b}{obj}{sel_}{obj}{b}"),
         );
         add_method(
             class,
             sel!(applicationShouldTerminate:),
-            Some(std::mem::transmute::<
-                extern "C" fn(&AnyObject, Sel, &AnyObject) -> usize,
-                unsafe extern "C" fn(),
-            >(should_terminate)),
+            std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) -> usize, Imp>(
+                should_terminate,
+            ),
             &format!("{usize_}{obj}{sel_}{obj}"),
         );
     }
@@ -123,20 +121,16 @@ pub fn reply_to_terminate() {
         tracing::error!("reply_to_terminate called off the main thread");
         return;
     };
-    // SAFETY: documented NSApplication method, called on the main thread.
-    unsafe { NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(true) };
+    NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(true);
 }
 
 static PREVIOUS_APP: AtomicI32 = AtomicI32::new(0);
 
 /// Records the frontmost app, so [`restore_frontmost_app`] can hand focus back.
 pub fn remember_frontmost_app() {
-    // SAFETY: NSWorkspace queries are thread-safe.
-    let pid = unsafe {
-        NSWorkspace::sharedWorkspace()
-            .frontmostApplication()
-            .map_or(0, |app| app.processIdentifier())
-    };
+    let pid = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map_or(0, |app| app.processIdentifier());
     PREVIOUS_APP.store(pid, Ordering::Relaxed);
 }
 
@@ -146,13 +140,8 @@ pub fn restore_frontmost_app() {
     if pid == 0 || pid == std::process::id().cast_signed() {
         return;
     }
-    // SAFETY: documented NSRunningApplication methods.
-    unsafe {
-        let app: Option<Retained<NSRunningApplication>> =
-            NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
-        if let Some(app) = app {
-            app.activateWithOptions(NSApplicationActivationOptions::empty());
-        }
+    if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+        app.activateWithOptions(NSApplicationActivationOptions::empty());
     }
 }
 

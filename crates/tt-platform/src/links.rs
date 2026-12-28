@@ -21,8 +21,8 @@ mod imp {
 
     use std::io;
 
-    use objc2_06::MainThreadMarker;
-    use objc2_foundation_03::{NSDictionary, NSString, NSURL};
+    use objc2::MainThreadMarker;
+    use objc2_foundation::{NSDictionary, NSString, NSURL};
     use objc2_ui_kit::UIApplication;
 
     pub fn open(url: &str) -> io::Result<()> {

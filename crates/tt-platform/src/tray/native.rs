@@ -117,8 +117,8 @@ impl Tray for NativeTray {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use objc2_06::MainThreadMarker;
-    use objc2_app_kit_03::{NSFont, NSFontWeightRegular};
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSFont, NSFontWeightRegular};
 
     /// Fixed-width digits, so the ticking title keeps its width.
     pub(super) fn use_monospaced_digits(icon: &tray_icon::TrayIcon) {
