@@ -335,6 +335,21 @@ fn the_system_theme_returns_after_a_forced_one() {
 }
 
 #[test]
+fn returning_to_the_app_rereads_the_clock_format() {
+    for os in [Os::Ios, Os::Android] {
+        let mut p = phone_with(os, true);
+        yesterday_entries(&mut p.app, 1);
+        assert!(find(&p.app, p.id, "08:00"));
+        let effects = p.app.update(Message::WindowFocused);
+        assert_eq!(effects, [Effect::DetectTheme, Effect::DetectTimeFormat]);
+        let h12 = ui::TimeFormat { h24: false };
+        p.app.update(Message::TimeFormatDetected(h12));
+        assert_eq!(p.app.options.time_format, h12);
+        assert!(find(&p.app, p.id, "8:00 AM"));
+    }
+}
+
+#[test]
 fn the_main_screen_keeps_its_scroll_position() {
     let mut main = phone();
     yesterday_entries(&mut main.app, 60);

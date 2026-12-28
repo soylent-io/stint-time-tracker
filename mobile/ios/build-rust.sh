@@ -15,6 +15,14 @@ case "$CONFIGURATION" in
   *) PROFILE=dev; DIR=debug ;;
 esac
 
+# The simulator reads entitlements from the binary, not from the signature.
+LINK=()
+if [[ "$PLATFORM_NAME" == iphonesimulator ]]; then
+  XCENT="$TARGET_TEMP_DIR/$FULL_PRODUCT_NAME-Simulated.xcent"
+  LINK=(-C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$XCENT"
+    -C "link-arg=-Wl,-sectcreate,__TEXT,__ents_der,$XCENT.der")
+fi
+
 BINARIES=()
 for arch in $ARCHS; do
   case "$PLATFORM_NAME-$arch" in
@@ -23,7 +31,7 @@ for arch in $ARCHS; do
     iphonesimulator-x86_64) triple=x86_64-apple-ios ;;
     *) echo "error: unsupported target $PLATFORM_NAME-$arch" >&2; exit 1 ;;
   esac
-  cargo build -p tt-app --bin stint --locked --target "$triple" --profile "$PROFILE"
+  cargo rustc -p tt-app --bin stint --locked --target "$triple" --profile "$PROFILE" -- ${LINK[@]+"${LINK[@]}"}
   BINARIES+=("$CARGO_TARGET_DIR/$triple/$DIR/stint")
 done
 

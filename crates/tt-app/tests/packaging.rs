@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use tt_app::ui::{APP_NAME, SHORT_NAME};
 use tt_core::dirs::APP_ID;
+use tt_platform::keychain::ANDROID_FILE;
 
 static METADATA: LazyLock<toml::Value> = LazyLock::new(|| {
     let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
@@ -111,6 +112,8 @@ fn mobile_projects_use_identity() {
                 format!("PRODUCT_BUNDLE_IDENTIFIER: {APP_ID}"),
                 format!("CFBundleDisplayName: {short_name}"),
                 "MARKETING_VERSION: ${STINT_VERSION}".to_owned(),
+                format!("- $(AppIdentifierPrefix){APP_ID}"),
+                "NSLocalNetworkUsageDescription: ".to_owned(),
                 "iOS: \"15.0\"".to_owned(),
             ],
         ),
@@ -135,6 +138,9 @@ fn mobile_projects_use_identity() {
             vec![
                 format!("android:label=\"{short_name}\""),
                 "android:value=\"tt_mobile\"".to_owned(),
+                "android.permission.INTERNET".to_owned(),
+                "android:fullBackupContent=\"@xml/backup_rules\"".to_owned(),
+                "android:dataExtractionRules=\"@xml/data_extraction_rules\"".to_owned(),
             ],
         ),
     ] {
@@ -142,6 +148,20 @@ fn mobile_projects_use_identity() {
         for needle in needles {
             assert!(file.contains(&needle), "{path} lacks {needle}");
         }
+    }
+}
+
+#[test]
+fn android_backups_leave_out_account_secrets() {
+    let exclude = format!("<exclude domain=\"sharedpref\" path=\"{ANDROID_FILE}.xml\" />");
+    let xml = "mobile/android/app/src/main/res/xml";
+    let old = repo_file(&format!("{xml}/backup_rules.xml"));
+    assert_eq!(old.matches(&exclude).count(), 1);
+    let new = repo_file(&format!("{xml}/data_extraction_rules.xml"));
+    for section in ["cloud-backup", "device-transfer"] {
+        let rules = new.split(&format!("<{section}>")).nth(1).unwrap();
+        let rules = rules.split(&format!("</{section}>")).next().unwrap();
+        assert!(rules.contains(&exclude), "{section}");
     }
 }
 

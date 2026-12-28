@@ -1,6 +1,6 @@
 # iOS and Android
 
-In development: the app starts and keeps its data, but there is no phone layout and accounts cannot be connected yet.
+In development: there is no phone layout yet.
 
 | | iOS | Android |
 |---|---|---|
@@ -18,6 +18,14 @@ The app has one window. Settings, About and Welcome open as screens over the mai
 Android's Back closes the topmost of these: drop-down, dialog or question, editor, Start view, screen. In the welcome screen's connect steps it returns to the choice of account. On the main screen with nothing open it leaves the app; a running entry goes on. While the keyboard is shown, Android uses Back to close it first.
 
 Not on mobile: tray and Quit, start at login, menu bar options, idle detection ("Away from the computer"), a second window.
+
+## Accounts, connections and backup
+
+- **Secrets** are in the iOS Keychain (readable after the first unlock, on this device only) or, on Android, in a file encrypted with a key held by the Android Keystore.
+- **HTTPS**: iOS checks certificates with the system. On Android the app trusts Mozilla's root certificates, shipped with it (`webpki-root-certs`); certificate authorities installed on the phone and private ones do not work.
+- **Plain `http://` servers** work, with a warning. iOS asks once for access to the local network.
+- **Backup**: phone backups contain settings, entries and the log, not the secrets. After a restore on another phone, accounts need their credentials again; on Android the app replaces a file whose key is missing.
+- **From the phone**: light/dark mode while the app is open; 12/24-hour clock at start and on return to the app.
 
 ## iOS
 
@@ -45,6 +53,8 @@ The first start on a freshly booted simulator can take a minute with a black scr
 
 On an iPhone: run `mobile/ios/build.sh` once to generate `mobile/ios/Stint.xcodeproj`, open it in Xcode, choose a signing team and run.
 
+The simulator app is signed ad hoc; `build-rust.sh` puts the entitlements into the binary, where the simulator reads them. Without them the Keychain fails with "A required entitlement isn't present".
+
 ## Android
 
 Needs JDK 17 or later, Gradle 9, `cargo install --locked cargo-ndk`, the Android targets from the README, `ANDROID_HOME` with build-tools and platform 35, and `ANDROID_NDK_HOME` with NDK r27 or later. An emulator also needs the SDK packages `emulator` and `system-images;android-35;google_apis;x86_64`.
@@ -69,7 +79,7 @@ adb shell "run-as io.soylent.stint sh -c 'cat files/stint/logs/*.log'"
 
 ## Checked runs
 
-On 2026-12-27:
+On 2026-12-27 and 28:
 
 | Check | iOS 26.5 simulator (iPhone 17) | Android 15 emulator (Pixel 6, x86_64) |
 |---|---|---|
@@ -82,6 +92,13 @@ On 2026-12-27:
 | Light and dark mode at start | yes | yes |
 | Light/dark switch while open | yes | after reopening |
 | Settings, About, Welcome: open and leave with the back button | yes | yes |
+| Account secret still there after a restart | yes, in the Keychain only | yes, with a test server |
+| HTTPS works; an untrusted certificate is refused | yes | yes |
+| Plain `http://` server on the local network | yes, connection only | yes, with the warning |
+| Provider link opens the browser; the form is kept on return | yes; the form was not checked | yes |
+| Clock format changed in the settings shows on return | yes | yes |
+| Start time in a time zone other than the computer's | yes | yes |
+| Restore: entries are back, the account needs attention | – | yes (local backup transport) |
 | Back: drop-down, editor, screen, then leaves the app; reopen | – | yes |
 
 No check has run on a phone or tablet.
@@ -94,3 +111,6 @@ Known problems, with who fixes them:
 | iOS: the keyboard stays open after the form with the focused field closes. Said to be fixed in iced `v26.12.0-rc1`; not checked yet. | iced fork |
 | iOS: winit logs a warning on every event-loop turn; the log filter hides winit's warnings. | iced fork |
 | Texts say "this computer". | change `add-mobile-touch-layout` |
+| Android: the ⚠ icon is missing (no font has it). | change `add-mobile-touch-layout` |
+| Portrait: **Remove** and **Enter new credentials** in Settings are cut off. | change `add-mobile-touch-layout` |
+| Android: text that arrives in a fast burst (`adb shell input text`) loses characters. | iced fork |

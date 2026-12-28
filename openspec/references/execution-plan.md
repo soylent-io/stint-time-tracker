@@ -54,7 +54,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 35 | ✅ | [add-mobile-targets](../changes/archive/2026-12-27-add-mobile-targets/proposal.md) | Workspace compiles for iOS and Android: `wgpu` on mobile, desktop-only parts stubbed, CI lint for five targets | 1 |  |
 | 36 | ✅ | [add-mobile-app-projects](../changes/archive/2026-12-27-add-mobile-app-projects/proposal.md) | Xcode and Gradle projects, mobile start-up, data in app storage, first run on simulator and emulator, CI debug builds | 35 |  |
 | 37 | ✅ | [add-mobile-navigation](../changes/archive/2026-12-27-add-mobile-navigation/proposal.md) | One window: Settings, About and Welcome as screens, Android Back, desktop-only settings hidden | 36 |  |
-| 38 | ⬜ | [add-mobile-platform-services](../changes/add-mobile-platform-services/proposal.md) | Keychain and Keystore secrets, HTTPS on Android, links, theme, clock format, backup | 36 |  |
+| 38 | ✅ | [add-mobile-platform-services](../changes/archive/2026-12-28-add-mobile-platform-services/proposal.md) | Keychain and Keystore secrets, HTTPS on Android, links, theme, clock format, backup | 36 |  |
 | 39 | ⬜ | [add-mobile-touch-layout](../changes/add-mobile-touch-layout/proposal.md) | Phone widths, touch-sized controls, editing without Escape or hover, insets and keyboard | 37 |  |
 | 40 | ⬜ | [add-mobile-background](../changes/add-mobile-background/proposal.md) | Suspend and resume, Pomodoro kept, scheduled notifications | 37, 38 |  |
 | 41 | ⬜ | [add-mobile-release](../changes/add-mobile-release/proposal.md) | Icons, versions, signing, TestFlight and APK in the release workflow | 39, 40 |  |

@@ -18,7 +18,8 @@ pub const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A client with Stint's defaults: rustls (ring), [`TIMEOUT`], a `stint/<version>`
 /// user agent and no redirects (a redirect means a wrong URL, and following
-/// it would turn writes into GETs).
+/// it would turn writes into GETs). Android trusts the certificates shipped
+/// with the app, other systems their own.
 pub fn client() -> reqwest::Client {
     // Process-wide rustls provider; a second install is a no-op error.
     // Deprecated for lacking post-quantum key exchange; kept because aws-lc-rs
@@ -26,7 +27,14 @@ pub fn client() -> reqwest::Client {
     #[expect(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let _ = provider.install_default();
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .filter_map(|der| reqwest::Certificate::from_der(der).ok()),
+    );
+    builder
         .timeout(TIMEOUT)
         .user_agent(concat!("stint/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())

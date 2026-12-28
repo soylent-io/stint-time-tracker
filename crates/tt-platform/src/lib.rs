@@ -1,5 +1,7 @@
 //! OS integrations behind small, testable interfaces.
 
+#[cfg(target_os = "android")]
+mod android;
 pub mod appearance;
 pub mod autostart;
 pub mod clock_format;

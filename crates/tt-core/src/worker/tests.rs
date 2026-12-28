@@ -855,6 +855,33 @@ async fn crash_with_pending_changes_resumes_after_restart() {
     let _ = entry.0;
 }
 
+/// For example after a restore on another phone.
+#[tokio::test(start_paused = true)]
+async fn account_without_its_secret_needs_attention() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeProvider::new();
+    let (id, dir) = {
+        let mut h = Harness::start(dir, fake.clone(), Arc::default()).await;
+        let id = h.add_account().await;
+        h.start_entry("kept");
+        h.idle(10).await;
+        (id, h.dir)
+    };
+    fake.clear_calls();
+    let mut h = Harness::start(dir, fake.clone(), Arc::default()).await;
+    let state = h
+        .wait(|s| matches!(s.connectivity, Connectivity::ProviderError { .. }))
+        .await;
+    assert_eq!(state.accounts[0].account.id, id);
+    let reason = state.accounts[0].account.needs_attention.as_deref();
+    assert!(
+        reason.is_some_and(|r| r.contains("credentials are missing")),
+        "{reason:?}"
+    );
+    assert_eq!(state.running.as_ref().unwrap().description, "kept");
+    assert_eq!(fake.methods(), Vec::<&str>::new());
+}
+
 #[tokio::test(start_paused = true)]
 async fn newer_store_is_reported_and_not_modified() {
     let dir = tempfile::tempdir().unwrap();

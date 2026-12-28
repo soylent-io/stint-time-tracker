@@ -36,9 +36,10 @@ Accounts → Account → Add new…** opens (**Cancel** closes it):
    finishing opens the main window with the Start dialog.
 
 Secrets (API keys, client secrets, tokens) are stored only in the operating
-system's credential store: macOS Keychain, Windows Credential Manager, or the
-Secret Service on Linux (GNOME Keyring, KWallet). They never appear in
-Stint's settings file, database or logs. On Linux without a Secret Service the
+system's credential store: Keychain on macOS and iOS, Windows Credential
+Manager, the Secret Service on Linux (GNOME Keyring, KWallet), or a file
+encrypted with a key of the Android Keystore. They never appear in Stint's
+settings file, database or logs, and phone backups leave them out. On Linux without a Secret Service the
 account cannot be added and Stint names the missing service.
 
 ## Settings → Accounts
@@ -54,8 +55,9 @@ account cannot be added and Stint names the missing service.
   queued changes. Your entries stay on this computer.
 - With an account selected:
   - **Default sync mode** — when the provider offers several.
-  - **⚠ Needs attention** — the provider rejected the credentials; syncing for
-    the account is paused. **Enter new credentials** repeats the connection
+  - **⚠ Needs attention** — the provider rejected the credentials, or they are
+    missing (e.g. after restoring a phone backup); syncing for the account is
+    paused. **Enter new credentials** repeats the connection
     steps for that account.
 
   The account's clients, projects and activities reload when it becomes

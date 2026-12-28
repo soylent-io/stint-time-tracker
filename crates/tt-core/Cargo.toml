@@ -11,7 +11,7 @@ license.workspace = true
 # Test doubles (fake provider, clock) for other crates' tests.
 test-support = []
 # HTTP helpers for provider crates (`tt_core::http`).
-http = ["dep:reqwest", "dep:rustls"]
+http = ["dep:reqwest", "dep:rustls", "dep:webpki-root-certs"]
 
 [dependencies]
 async-trait.workspace = true
@@ -31,6 +31,10 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Mozilla's root certificates; the platform verifier needs Kotlin code there.
+webpki-root-certs = { version = "1", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util", "rt-multi-thread"] }

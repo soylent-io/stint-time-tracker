@@ -84,6 +84,7 @@ pub enum Message {
     CloseKind(WindowKind),
     WindowClosed(window::Id),
     WindowFocused,
+    TimeFormatDetected(ui::TimeFormat),
     /// Windows: the window's DPI changed.
     WindowRescaled(window::Id),
     OsThemeDetected(Theme),
@@ -171,6 +172,8 @@ pub enum Effect {
     /// when its DPI changes).
     SetWindowIcon(window::Id),
     DetectTheme,
+    /// Read the clock setting; answered by `TimeFormatDetected`.
+    DetectTimeFormat,
     /// Background launch: give focus back to the previously active app.
     ReturnFocus,
     StartQuitTimer,
@@ -699,7 +702,18 @@ impl App {
             Message::CloseRequested(id) => self.close_window(id),
             Message::CloseKind(kind) => self.close_kind(kind),
             Message::WindowClosed(id) => self.forget_window(id, true),
-            Message::WindowFocused => self.detect_theme(),
+            Message::WindowFocused => {
+                let mut effects = self.detect_theme();
+                if self.os.is_mobile() {
+                    effects.push(Effect::DetectTimeFormat);
+                }
+                effects
+            }
+            Message::TimeFormatDetected(time_format) => {
+                self.options.time_format = time_format;
+                self.refresh_history();
+                vec![]
+            }
             Message::WindowRescaled(id) => vec![Effect::SetWindowIcon(id)],
             Message::OsThemeDetected(theme) => {
                 self.os_theme = Some(theme);
@@ -1520,6 +1534,9 @@ impl App {
                     },
                     Message::OsThemeDetected,
                 ),
+                Effect::DetectTimeFormat => {
+                    Task::done(Message::TimeFormatDetected(ui::TimeFormat::system()))
+                }
                 Effect::ReturnFocus => {
                     #[cfg(target_os = "macos")]
                     tt_platform::macos::restore_frontmost_app();
@@ -1574,6 +1591,8 @@ impl App {
             window::close_events().map(Message::WindowClosed),
             window::events().filter_map(|(id, event)| match event {
                 window::Event::Focused => Some(Message::WindowFocused),
+                // iOS reports no focus when the app returns.
+                window::Event::Resumed if cfg!(target_os = "ios") => Some(Message::WindowFocused),
                 window::Event::Rescaled(_) if cfg!(windows) => Some(Message::WindowRescaled(id)),
                 _ => None,
             }),

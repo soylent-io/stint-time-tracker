@@ -22,7 +22,7 @@ use tt_core::registry::ProviderRegistry;
 use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::SettingsStore;
 use tt_core::worker::CoreConfig;
-use tt_platform::autostart;
+use tt_platform::{autostart, keychain};
 
 use crate::app::{App, Deps, Message, Options};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -40,8 +40,8 @@ fn run_ui(
 ) -> ExitCode {
     let store = SettingsStore::new(dirs.settings_file());
     let settings = store.load();
-    let secrets = match tt_platform::keychain::platform_store() {
-        Ok(store) => KeyringSecrets::new(store),
+    let secrets = match keychain::platform_store() {
+        Ok(store) => KeyringSecrets::new(store).with_modifiers(keychain::ITEM_MODIFIERS),
         Err(e) => {
             tracing::warn!(error = %e, "OS credential store unavailable; accounts cannot be added");
             KeyringSecrets::unavailable()

@@ -22,13 +22,29 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # Same versions as winit 0.30, so nothing is built twice.
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
-objc2-foundation = { version = "0.2", features = ["NSThread", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString", "NSUserDefaults", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
+objc2-foundation = { version = "0.2", features = ["NSThread", "NSString", "NSUserDefaults", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
 block2 = "0.5"
 
 # tray-icon's versions, for the menu bar item's font.
 objc2-06 = { package = "objc2", version = "0.6" }
 objc2-app-kit-03 = { package = "objc2-app-kit", version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSFont", "NSFontDescriptor", "NSResponder", "NSStatusBarButton", "NSStatusItem", "NSView"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# Same versions as objc2-ui-kit and tray-icon.
+objc2-foundation-03 = { package = "objc2-foundation", version = "0.3.2", default-features = false, features = ["std", "NSDateFormatter", "NSDictionary", "NSFormatter", "NSLocale", "NSString", "NSURL"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["protected"] }
+# Same versions as winit.
+objc2-06 = { package = "objc2", version = "0.6" }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIApplication", "UIResponder", "block2"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"
+# Same versions as android-activity, which sets the context.
+jni = "0.22"
+ndk-context = "0.1"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # Desktop notifications; Linux calls the D-Bus service with zbus (src/notify.rs);
@@ -45,10 +61,8 @@ windows-native-keyring-store = "1"
 # Same version as auto-launch.
 windows-registry = "0.6"
 
-[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
-sys-locale = "0.3"
-
 [target.'cfg(target_os = "linux")'.dependencies]
+sys-locale = "0.3"
 # Pure-Rust D-Bus client (no libdbus); zbus's own runtime so blocking calls never nest a tokio runtime.
 zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 # zruntime, not tokio: zbus/tokio would switch every zbus user (keychain) to tokio.

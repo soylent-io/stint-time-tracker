@@ -19,7 +19,7 @@
 
 ## 4. Settings and setup
 
-- [ ] 4.1 Add the compact Settings, Welcome, account setup and About; verify tests at 320 px that nothing is cut off
+- [ ] 4.1 Add the compact Settings, Welcome, account setup and About, and show the ⚠ icon on Android; verify tests at 320 px that nothing is cut off, and the icon on the emulator
 - [ ] 4.2 Name the phone or tablet instead of "this computer" in mobile texts; verify a test of the welcome and remove texts for both kinds of system
 
 ## 5. On devices

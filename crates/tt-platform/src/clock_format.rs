@@ -1,7 +1,6 @@
 //! Whether the user's clock shows 24 hours or 12 with AM/PM.
 //!
-//! macOS and Windows report the user's own setting; elsewhere the locale's
-//! region decides.
+//! Linux has no such setting: the locale's region decides there.
 
 /// `true` for a 24-hour clock.
 pub fn uses_24_hour_clock() -> bool {
@@ -27,23 +26,18 @@ pub fn locale_is_24_hour(locale: &str) -> bool {
     !TWELVE_HOUR_REGIONS.contains(&region.to_ascii_uppercase().as_str())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 mod imp {
-    #![allow(unsafe_code)]
-
-    use objc2_foundation::{NSDateFormatter, NSLocale, NSString};
+    use objc2_foundation_03::{NSDateFormatter, NSLocale, NSString};
 
     pub fn uses_24_hour_clock() -> bool {
         // "j" asks for the preferred hour format, honoring the user's 24-hour
         // setting.
-        // SAFETY: class methods with valid arguments; no threading rules.
-        let pattern = unsafe {
-            NSDateFormatter::dateFormatFromTemplate_options_locale(
-                &NSString::from_str("j"),
-                0,
-                Some(&NSLocale::autoupdatingCurrentLocale()),
-            )
-        };
+        let pattern = NSDateFormatter::dateFormatFromTemplate_options_locale(
+            &NSString::from_str("j"),
+            0,
+            Some(&NSLocale::autoupdatingCurrentLocale()),
+        );
         pattern.is_none_or(|p| super::pattern_is_24_hour(&p.to_string()))
     }
 }
@@ -71,7 +65,28 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "android")]
+mod imp {
+    use jni::{jni_sig, jni_str};
+
+    pub fn uses_24_hour_clock() -> bool {
+        crate::android::with_context(|env, context| {
+            env.call_static_method(
+                jni_str!("android/text/format/DateFormat"),
+                jni_str!("is24HourFormat"),
+                jni_sig!("(Landroid/content/Context;)Z"),
+                &[context.into()],
+            )?
+            .z()
+        })
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "reading the clock format failed");
+            true
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
 mod imp {
     pub fn uses_24_hour_clock() -> bool {
         let locale = ["LC_ALL", "LC_TIME", "LANG"]

@@ -44,7 +44,7 @@ impl Default for TimeFormat {
 }
 
 impl TimeFormat {
-    /// The user's clock setting (read once at startup).
+    /// The user's clock setting (read at startup; on mobile also on return).
     pub fn system() -> Self {
         Self {
             h24: tt_platform::clock_format::uses_24_hour_clock(),

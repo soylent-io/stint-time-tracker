@@ -1,11 +1,12 @@
 //! Account secrets in the OS credential store (Keychain, Credential Manager,
-//! Secret Service) via `keyring-core`. The platform store is chosen by
+//! Secret Service, Android Keystore) via `keyring-core`. The platform store is chosen by
 //! `tt-platform`; tests use `keyring_core::mock`.
 //!
 //! One item per account: service `tt.<account-id>`, user `credentials`, value
 //! the JSON-encoded [`Credentials`]. Secrets never go to files, the database
 //! or logs.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -75,16 +76,30 @@ pub trait SecretStore: Send + Sync {
 /// [`SecretStore`] backed by a `keyring-core` credential store.
 pub struct KeyringSecrets {
     store: Option<Arc<CredentialStore>>,
+    modifiers: HashMap<&'static str, &'static str>,
 }
 
 impl KeyringSecrets {
     pub fn new(store: Arc<CredentialStore>) -> Self {
-        Self { store: Some(store) }
+        Self {
+            store: Some(store),
+            modifiers: HashMap::new(),
+        }
+    }
+
+    /// Options that `store` takes for each item.
+    #[must_use]
+    pub fn with_modifiers(mut self, modifiers: &[(&'static str, &'static str)]) -> Self {
+        self.modifiers = modifiers.iter().copied().collect();
+        self
     }
 
     /// No platform store could be created; every call fails with `Unavailable`.
     pub fn unavailable() -> Self {
-        Self { store: None }
+        Self {
+            store: None,
+            modifiers: HashMap::new(),
+        }
     }
 
     fn entry(&self, account: AccountId) -> Result<Entry, SecretError> {
@@ -92,7 +107,8 @@ impl KeyringSecrets {
             .store
             .as_ref()
             .ok_or_else(|| SecretError::Unavailable("no credential store found".into()))?;
-        Entry::new_in_store(store, &service(account), USER).map_err(map)
+        Entry::new_in_store_with_modifiers(store, &service(account), USER, &self.modifiers)
+            .map_err(map)
     }
 }
 

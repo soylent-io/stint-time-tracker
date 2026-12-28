@@ -3,11 +3,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:hasCode="false"
         android:icon="@mipmap/ic_launcher"
         android:label="Stint">
-        <!-- Every configuration change, so that none recreates the activity:
-             the app hangs when Android destroys it (docs/mobile.md). -->
+        <!-- Every configuration change, so that none recreates the activity. -->
         <activity
             android:name="android.app.NativeActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|keyboard|keyboardHidden|navigation|locale|layoutDirection|mcc|mnc|touchscreen|colorMode|fontWeightAdjustment|grammaticalGender"
