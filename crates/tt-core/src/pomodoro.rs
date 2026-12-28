@@ -102,7 +102,7 @@ impl PomodoroSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PhaseKind {
     Work,
     ShortBreak,
@@ -123,7 +123,7 @@ impl PhaseKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Phase {
     pub kind: PhaseKind,
     /// The work phase's number in the cycle (1..=every); a break keeps the
@@ -168,8 +168,9 @@ pub struct Change {
     pub track: Vec<Track>,
 }
 
-/// The Pomodoro cycle; `Off` while no phase runs. It ends with the app.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The Pomodoro cycle; `Off` while no phase runs. On desktop it ends with
+/// the app; on mobile it is kept in the [`crate::phone_state`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pomodoro {
     phase: Option<Phase>,
     /// The work entry "pause tracking" stopped, started again after the break.
@@ -177,6 +178,9 @@ pub struct Pomodoro {
     /// The start of the break "record as break" took, ended after the break.
     took_break: Option<Timestamp>,
 }
+
+/// How many phase ends are announced while the app does not run.
+pub const UPCOMING: usize = 8;
 
 impl Pomodoro {
     pub fn phase(&self) -> Option<&Phase> {
@@ -255,6 +259,19 @@ impl Pomodoro {
             ended,
             track,
         })
+    }
+
+    /// The next [`UPCOMING`] phase ends after `after` with their notices, for
+    /// a phone, which announces them while the app does not run.
+    pub fn upcoming(&self, after: Timestamp, s: &PomodoroSettings) -> Vec<(Timestamp, Notice)> {
+        let mut cycle = self.clone();
+        std::iter::from_fn(|| {
+            let due = cycle.due()?;
+            Some((due, notice(&cycle.advance(due, s)?, s)))
+        })
+        .skip_while(|(due, _)| *due <= after)
+        .take(UPCOMING)
+        .collect()
     }
 
     /// Idle since `since` during a work phase: the countdown stops there,

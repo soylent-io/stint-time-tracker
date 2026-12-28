@@ -17,6 +17,8 @@ use tt_core::registry::ProviderRegistry;
 use tt_core::secrets::KeyringSecrets;
 use tt_core::settings::{Settings, SettingsStore, ThemePreference};
 use tt_core::worker::{self, AppState, Change, Command, CoreConfig};
+use tt_platform::background::ExtraTime;
+use tt_platform::notify::{self, Permission};
 use tt_platform::single_instance::InstanceHandle;
 use tt_platform::tray::{Recorder, Status, StatusChange, Tray, TrayEvent, TrayMenu, Unavailable};
 
@@ -131,6 +133,12 @@ pub enum Message {
     Pomodoro(ui::pomodoro::Msg),
     /// The current Pomodoro phase may have ended.
     PomodoroDue,
+    /// Mobile: the app left the screen.
+    Suspended,
+    /// Mobile: the app is back on the screen.
+    Resumed,
+    /// Mobile: whether notifications are allowed.
+    Notifications(Permission),
     Tray(TrayEvent),
     StartAtLoginApplied(Result<(), String>),
     OpenSettings,
@@ -193,6 +201,17 @@ pub enum Effect {
         title: String,
         body: String,
     },
+    /// Mobile: these notices are to come; they replace the ones before.
+    ScheduleNotices(Vec<(jiff::Timestamp, tt_core::Notice)>),
+    /// Mobile: read whether notifications are allowed; `asked` before.
+    CheckNotifications {
+        asked: bool,
+    },
+    AskNotifications,
+    /// Mobile: write [`Deps::phone_state_file`].
+    SavePhoneState,
+    /// iOS: keep the app running after the user left it, or no longer.
+    ExtraTime(bool),
     /// Focus the input with this id (an in-place editor just opened).
     Focus(&'static str),
     /// macOS: show or hide the Dock icon; `activate` brings the app to front.
@@ -329,6 +348,8 @@ pub struct Deps {
     pub os: Os,
     /// Where the last idle reading is kept across restarts.
     pub idle_tick_file: Option<std::path::PathBuf>,
+    /// Mobile: what is kept while the system may end the app.
+    pub phone_state_file: Option<std::path::PathBuf>,
     /// Keeps sleep/lock events coming.
     pub session_watch: Option<tt_platform::idle::SessionWatch>,
 }
@@ -353,6 +374,7 @@ impl Deps {
             tray: Some(Box::new(|| Ok(Box::new(Recorder::default())))),
             os: Os::current(),
             idle_tick_file: None,
+            phone_state_file: None,
             session_watch: None,
         }
     }
@@ -428,12 +450,14 @@ pub struct App {
     _session_watch: Option<tt_platform::idle::SessionWatch>,
     /// One notice when a break runs past its planned duration.
     overrun: tt_core::breaks::Overrun,
-    /// Ends with the app.
+    /// Ends with the app, except on mobile (see [`background::Background`]).
     pomodoro: tt_core::pomodoro::Pomodoro,
+    background: background::Background,
 }
 
 impl App {
     pub fn new(deps: Deps) -> Self {
+        let background = background::Background::new(deps.phone_state_file);
         Self {
             windows: Windows {
                 main: WindowState::Closed,
@@ -489,7 +513,8 @@ impl App {
             idle_tick_file: deps.idle_tick_file,
             _session_watch: deps.session_watch,
             overrun: tt_core::breaks::Overrun::default(),
-            pomodoro: tt_core::pomodoro::Pomodoro::default(),
+            pomodoro: background.pomodoro(),
+            background,
         }
     }
 
@@ -504,6 +529,7 @@ impl App {
             effects.push(Effect::CreateTray);
         }
         effects.extend(app.open_idle_source());
+        effects.extend(app.on_phone_start());
         if !app.menu_bar_only() {
             effects.extend(app.show(WindowKind::Main));
         }
@@ -522,6 +548,14 @@ impl App {
         self.windows.main
     }
 
+    /// The main window opened or is back on the screen.
+    fn on_main_shown(&mut self) {
+        self.now = jiff::Timestamp::now();
+        // The day may have changed meanwhile; core sends no state for that.
+        self.refresh_history();
+        self.send(Command::WindowOpened);
+    }
+
     /// Break types to offer: none unless "Use breaks" is on.
     pub(crate) fn break_types(&self) -> Vec<BreakType> {
         if self.settings.use_breaks {
@@ -534,7 +568,7 @@ impl App {
     /// The notice for a break that reached its planned duration, once (only
     /// with "Use breaks" on).
     fn check_overrun(&mut self) -> Vec<Effect> {
-        if !self.settings.use_breaks {
+        if !self.settings.use_breaks || !self.may_act() {
             return vec![];
         }
         self.overrun
@@ -543,9 +577,22 @@ impl App {
                 &self.core_state.catalog.break_types,
                 jiff::Timestamp::now(),
             )
-            .map(Effect::from)
+            .filter(|(due, _)| !self.passed_away(*due))
+            .map(|(_, notice)| Effect::from(notice))
             .into_iter()
             .collect()
+    }
+
+    /// The same notice before it is due, and when that is.
+    fn break_notice(&self) -> Option<(jiff::Timestamp, tt_core::Notice)> {
+        let state = &self.core_state;
+        self.settings
+            .use_breaks
+            .then(|| {
+                self.overrun
+                    .upcoming(state.running.as_ref(), &state.catalog.break_types)
+            })
+            .flatten()
     }
 
     pub fn window_state(&self, kind: WindowKind) -> WindowState {
@@ -661,6 +708,7 @@ impl App {
         // The Dock icon goes first, so a window opened next can take focus.
         let mut all = self.dock_icon_effects();
         all.extend(effects);
+        all.extend(self.background_effects());
         all
     }
 
@@ -683,11 +731,7 @@ impl App {
             Message::WindowOpened(kind, id) => {
                 self.windows.set(kind, WindowState::Open(id));
                 if kind == WindowKind::Main {
-                    self.now = jiff::Timestamp::now();
-                    // The day may have changed while closed; core sends no
-                    // state for that.
-                    self.refresh_history();
-                    self.send(Command::WindowOpened);
+                    self.on_main_shown();
                 }
                 let mut effects = vec![Effect::SetWindowIcon(id)];
                 effects.extend(self.detect_theme());
@@ -706,8 +750,15 @@ impl App {
                 let mut effects = self.detect_theme();
                 if self.os.is_mobile() {
                     effects.push(Effect::DetectTimeFormat);
+                    effects.push(self.check_notifications());
                 }
                 effects
+            }
+            Message::Suspended => self.on_suspended(),
+            Message::Resumed => self.on_resumed(),
+            Message::Notifications(permission) => {
+                self.background.notifications = permission;
+                vec![]
             }
             Message::TimeFormatDetected(time_format) => {
                 self.options.time_format = time_format;
@@ -769,9 +820,7 @@ impl App {
             Message::StatusTick(now) => {
                 self.now = now;
                 // Without a running entry the minute `Tick` covers history.
-                if matches!(self.windows.main, WindowState::Open(_))
-                    && self.core_state.running.is_some()
-                {
+                if self.main_shown() && self.core_state.running.is_some() {
                     self.refresh_history();
                 }
                 self.refresh_status();
@@ -931,9 +980,10 @@ impl App {
                         self.send(command);
                         self.start_open = false;
                         if pomodoro {
-                            self.pomodoro_started_with_entry();
+                            self.start_pomodoro()
+                        } else {
+                            vec![]
                         }
-                        vec![]
                     }
                     ui::start_form::Outcome::Focus(id) => vec![Effect::Focus(id)],
                     ui::start_form::Outcome::Stay => vec![],
@@ -949,13 +999,15 @@ impl App {
             }
             Message::Running(msg) => {
                 self.now = jiff::Timestamp::now();
+                let mut effects = vec![];
                 if let Some(command) =
                     self.running_view
                         .update(msg, self.core_state.running.as_ref(), self.now)
                 {
+                    effects.extend(self.ask_for_break(&command));
                     self.send(command);
                 }
-                vec![]
+                effects
             }
             Message::History(ui::history::Msg::Delete(id)) => {
                 self.confirm_delete = self.entry(id).cloned();
@@ -1043,6 +1095,7 @@ impl App {
         effects
     }
 
+    #[allow(clippy::too_many_lines)] // one arm per event
     fn on_core_event(&mut self, event: worker::Event) -> Vec<Effect> {
         match event {
             worker::Event::Ready(tx) => {
@@ -1053,11 +1106,14 @@ impl App {
                 if self.lifecycle == Lifecycle::Quitting {
                     return self.stop_core();
                 }
-                if let WindowState::Open(_) = self.windows.main {
+                if self.main_shown() {
                     self.send(Command::WindowOpened);
+                } else if self.background.is_suspended() {
+                    self.send(Command::Suspended);
                 }
                 vec![]
             }
+            worker::Event::Flushed => vec![Effect::ExtraTime(false)],
             worker::Event::State(state) => {
                 // The saved edit was accepted.
                 self.saved = None;
@@ -1270,7 +1326,7 @@ impl App {
     /// `None` without either.
     fn status_tick(&self) -> Option<Duration> {
         self.tick_anchor()?;
-        if matches!(self.windows.main, WindowState::Open(_)) {
+        if self.main_shown() {
             Some(status::SECOND)
         } else if matches!(self.tray, TrayState::Present(_)) {
             Some(status::tick_period(&self.settings, self.tray_shows_title()))
@@ -1569,6 +1625,34 @@ impl App {
                 }
                 Effect::RecordTick(file, at) => Task::future(idle::record_tick(file, at)).discard(),
                 Effect::Notify { title, body } => Task::future(idle::notify(title, body)).discard(),
+                Effect::ScheduleNotices(notices) => {
+                    // At once, so that a later list cannot be overtaken.
+                    tt_platform::notify::schedule(&background::later(
+                        notices,
+                        jiff::Timestamp::now(),
+                    ));
+                    Task::none()
+                }
+                Effect::CheckNotifications { asked } => Task::perform(
+                    background::permission(move || notify::permission(asked)),
+                    Message::Notifications,
+                ),
+                Effect::AskNotifications => Task::perform(
+                    background::permission(|| {
+                        notify::request();
+                        notify::permission(true)
+                    }),
+                    Message::Notifications,
+                ),
+                Effect::SavePhoneState => {
+                    // At once: the system may end the app any time.
+                    self.background.save();
+                    Task::none()
+                }
+                Effect::ExtraTime(on) => {
+                    self.background.extra_time = on.then(ExtraTime::begin);
+                    Task::none()
+                }
                 Effect::SetDockIcon { visible, activate } => {
                     #[cfg(target_os = "macos")]
                     tt_platform::macos::set_dock_icon(visible, activate);
@@ -1596,8 +1680,8 @@ impl App {
             window::close_events().map(Message::WindowClosed),
             window::events().filter_map(|(id, event)| match event {
                 window::Event::Focused => Some(Message::WindowFocused),
-                // iOS reports no focus when the app returns.
-                window::Event::Resumed if cfg!(target_os = "ios") => Some(Message::WindowFocused),
+                window::Event::Suspended => Some(Message::Suspended),
+                window::Event::Resumed => Some(Message::Resumed),
                 window::Event::Rescaled(_) if cfg!(windows) => Some(Message::WindowRescaled(id)),
                 _ => None,
             }),
@@ -1613,7 +1697,7 @@ impl App {
             iced::system::theme_changes()
                 .map(|mode| Message::OsThemeDetected(theme::from_mode(mode)))
         });
-        let main_open = matches!(self.windows.main, WindowState::Open(_));
+        let main_shown = self.main_shown();
         // One aligned status ticker while an entry runs or a phase counts
         // down; the window also ticks every minute for "now" and the day
         // labels while no entry runs.
@@ -1635,23 +1719,17 @@ impl App {
                 })
             });
         let break_due = self
-            .settings
-            .use_breaks
-            .then(|| {
-                self.overrun.due(
-                    self.core_state.running.as_ref(),
-                    &self.core_state.catalog.break_types,
-                )
-            })
-            .flatten()
-            .map(|due| wake_at(due).map(|()| Message::BreakDue));
+            .break_notice()
+            .filter(|_| self.may_act())
+            .map(|(due, _)| wake_at(due).map(|()| Message::BreakDue));
         let pomodoro_due = self
             .pomodoro
             .due()
+            .filter(|_| self.may_act())
             .map(|due| wake_at(due).map(|()| Message::PomodoroDue));
         // While nothing runs (the status ticker covers a running entry);
         // each second while the Start view shows an elapsed time.
-        let tick = (main_open && self.core_state.running.is_none()).then(|| {
+        let tick = (main_shown && self.core_state.running.is_none()).then(|| {
             let every = if self.start_open {
                 status::SECOND
             } else {
@@ -1690,6 +1768,7 @@ impl App {
                 os: self.os,
                 status_settings: self.tray_shows_title(),
                 idle_unavailable: self.idle_unavailable(),
+                notifications_off: self.background.notifications == Permission::Denied,
                 breaks_supported: self.core_state.capabilities.breaks,
                 tray_hint: match &self.tray {
                     TrayState::Absent(reason) => Some(tray::no_tray_hint(reason)),
@@ -1871,6 +1950,7 @@ pub fn is_quit_shortcut(
             .is_some_and(|c| c.eq_ignore_ascii_case(&'q'))
 }
 
+mod background;
 mod idle;
 mod pomodoro;
 mod screens;

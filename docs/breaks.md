@@ -17,7 +17,7 @@ Breaks made in the provider's own apps (e.g. the Jibble mobile app) always show 
 - **End break**: ends the break and starts a new entry with the client, project, activity and description of the last entry that ended before the break.
 - **Stop** during a break ends the break; nothing runs afterwards.
 
-While on break, the tray shows the break icon and the break's time (`HH:MM:SS`), and the main window shows the break's name and time. When a break with a planned duration reaches it, one notification says the break is over; the break keeps running until you end it.
+While on break, the tray shows the break icon and the break's time (`HH:MM:SS`), and the main window shows the break's name and time. When a break with a planned duration reaches it, one notification says the break is over; the break keeps running until you end it. On a phone this needs the permission for notifications, asked for at the first such break ([iOS and Android](mobile.md#in-the-background)).
 
 ## Break types
 

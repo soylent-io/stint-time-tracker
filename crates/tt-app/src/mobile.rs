@@ -22,5 +22,8 @@ pub fn run_in(dirs: &AppDirs) -> ExitCode {
         eprintln!("file logging disabled: {e}");
     }
     tracing::info!(version = ui::about::VERSION, "starting");
-    run_ui(dirs, None, |_| {})
+    let phone_state = dirs.phone_state_file();
+    run_ui(dirs, None, move |deps| {
+        deps.phone_state_file = Some(phone_state.clone());
+    })
 }

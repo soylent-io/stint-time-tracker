@@ -1,6 +1,6 @@
 # iOS and Android
 
-In development: notices in the background and signed builds are missing.
+In development: signed builds are missing.
 
 | | iOS | Android |
 |---|---|---|
@@ -27,6 +27,17 @@ Not on mobile: tray and Quit, start at login, menu bar options, idle detection (
 - **Keyboard**: on a low screen (a phone with the keyboard open) only the part with the editor is shown, scrolled so that its buttons are visible too. Turning the device closes the keyboard; the typed text stays.
 - **Instead of tooltips**: a tap on a value or icon that cannot be used shows why at the top; a tap on the sync mark shows the sync state.
 - **Icons**: circular arrows fetch from the provider (Refresh); in a history row, the single round arrow starts the entry again and the bin deletes it, after a question; the mark before the times is a check mark for a synced entry and a crossed circle for one not synced.
+
+## In the background
+
+- **Tracking** goes on: an entry is stored with its start time, also when the system ends the app. Time away never leads to a question.
+- **Changes** not sent yet are sent when you leave the app, if there is a connection and the system leaves the time (iOS grants about 30 seconds); the rest is sent the next time the app is open. While the app is in the background it does not refresh; it does so on return.
+- **Pomodoro**: the phases follow the clock, also when the system ends the app. A break that begins in the background neither stops nor records the running entry.
+- **Notifications** announce the end of a Pomodoro phase and of a break with a planned length. On leaving, Stint schedules them with the system: the next eight phase ends at most, so after about two hours away with the default lengths there are no more until you open the app. A tap opens the app.
+- **Permission** is asked for at the first *Start Pomodoro* or break with a planned length. If refused, everything else works, and Settings → General says that notifications are off; allow them in the system's settings for Stint.
+- **Android**: a restart of the phone drops scheduled notifications, and so may battery savers of some vendors. On Android 12 the user can switch off *Alarms & reminders* for Stint; notifications may then come late.
+
+There is no timer on the lock screen and no widget.
 
 ## Accounts, connections and backup
 
@@ -111,6 +122,11 @@ On 2026-12-27 and 28:
 | Start time in a time zone other than the computer's | yes | yes |
 | Restore: entries are back, the account needs attention | – | yes (local backup transport) |
 | Back: drop-down, editor, screen, then leaves the app; reopen | – | yes |
+| Stop, then at once Home: the stop reaches a test server | yes | yes |
+| End of a Pomodoro phase: notification in the background; a tap opens the app in the right phase | yes | yes |
+| The same after the process was ended, and on Android after leaving with Back | yes; the tap was not checked | yes; the tap was not checked |
+| Notification with the screen locked | not checked | yes |
+| Notifications refused: stated in Settings | yes | yes |
 
 No check has run on a phone or tablet.
 

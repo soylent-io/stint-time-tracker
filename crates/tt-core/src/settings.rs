@@ -102,13 +102,8 @@ impl SettingsStore {
     /// Loads the settings. A missing or unreadable file yields defaults; a file that
     /// fails to parse is renamed to `settings.toml.corrupt-<unix seconds>` first.
     pub fn load(&self) -> Settings {
-        let bytes = match std::fs::read(&self.path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Settings::default(),
-            Err(e) => {
-                tracing::warn!(path = %self.path.display(), error = %e, "cannot read settings, using defaults");
-                return Settings::default();
-            }
+        let Some(bytes) = read_if_present(&self.path) else {
+            return Settings::default();
         };
         let parsed = std::str::from_utf8(&bytes)
             .map_err(|e| e.to_string())
@@ -128,20 +123,10 @@ impl SettingsStore {
         }
     }
 
-    /// Writes the settings atomically: a temp file in the same directory is
-    /// fully written and synced, then renamed over the settings file.
+    /// Writes the settings atomically.
     pub fn save(&self, settings: &Settings) -> io::Result<()> {
-        let dir = self
-            .path
-            .parent()
-            .ok_or_else(|| io::Error::other("settings path has no parent directory"))?;
-        std::fs::create_dir_all(dir)?;
         let text = toml::to_string_pretty(settings).map_err(io::Error::other)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        tmp.write_all(text.as_bytes())?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(&self.path).map_err(|e| e.error)?;
-        Ok(())
+        write_atomic(&self.path, text.as_bytes())
     }
 
     fn quarantine(&self) -> Option<PathBuf> {
@@ -154,6 +139,33 @@ impl SettingsStore {
         std::fs::rename(&self.path, &backup).ok()?;
         Some(backup)
     }
+}
+
+/// The file's bytes; `None` without the file, or, with a warning, when it
+/// cannot be read.
+pub(crate) fn read_if_present(path: &Path) -> Option<Vec<u8>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "cannot read the file, using defaults");
+            None
+        }
+    }
+}
+
+/// Writes a file so that it is always complete: a temp file in the same
+/// directory is fully written and synced, then renamed over `path`.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("the path has no parent directory"))?;
+    std::fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 #[cfg(test)]

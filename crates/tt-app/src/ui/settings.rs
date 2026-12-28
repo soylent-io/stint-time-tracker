@@ -50,6 +50,7 @@ pub fn min_width() -> f32 {
 pub fn width() -> f32 {
     min_width() + 20.0
 }
+pub const NOTIFICATIONS_OFF: &str = "Notifications are off for Stint: it does not tell when a Pomodoro phase or a break ends. Allow them in this device's settings.";
 pub const IDLE_AS_BREAK: &str =
     "Record idle time as break (Stop, then Ask to continue or Continue)";
 
@@ -62,6 +63,8 @@ pub struct SettingsView<'a> {
     pub status_settings: bool,
     /// Why input idle time cannot be read, if it cannot.
     pub idle_unavailable: Option<&'a str>,
+    /// The phone's user does not allow notifications.
+    pub notifications_off: bool,
     /// The current provider records breaks: offer "Use breaks".
     pub breaks_supported: bool,
     /// No tray icon: why, and how to get one.
@@ -139,6 +142,9 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
                     StatusSetting::ShowProject,
                 ));
         }
+    }
+    if view.notifications_off {
+        col = col.push(warning(NOTIFICATIONS_OFF, STYLE.small_text_size));
     }
     if let Some(hint) = &view.tray_hint {
         col = col.push(small(hint.clone()).boxed());

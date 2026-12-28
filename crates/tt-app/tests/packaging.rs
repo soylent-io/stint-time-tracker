@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use tt_app::ui::{APP_NAME, SHORT_NAME};
-use tt_core::dirs::APP_ID;
+use tt_core::dirs::{APP_ID, AppDirs};
+use tt_core::os::Os;
 use tt_platform::keychain::ANDROID_FILE;
 
 static METADATA: LazyLock<toml::Value> = LazyLock::new(|| {
@@ -141,6 +142,9 @@ fn mobile_projects_use_identity() {
                 "android.permission.INTERNET".to_owned(),
                 "android:fullBackupContent=\"@xml/backup_rules\"".to_owned(),
                 "android:dataExtractionRules=\"@xml/data_extraction_rules\"".to_owned(),
+                // A tap on a notification must not start a second activity.
+                "android:launchMode=\"singleTask\"".to_owned(),
+                "android:name=\".Notices\"".to_owned(),
             ],
         ),
     ] {
@@ -151,17 +155,46 @@ fn mobile_projects_use_identity() {
     }
 }
 
+/// Rust finds the receiver by name.
 #[test]
-fn android_backups_leave_out_account_secrets() {
-    let exclude = format!("<exclude domain=\"sharedpref\" path=\"{ANDROID_FILE}.xml\" />");
+fn android_receiver_has_the_name_rust_uses() {
+    let class = "io.soylent.stint.Notices";
+    let rust = repo_file("crates/tt-platform/src/notify/android.rs");
+    assert!(rust.contains(&format!("\"{class}\"")));
+    let (package, name) = class.rsplit_once('.').unwrap();
+    assert_eq!(package, APP_ID);
+    let java = format!(
+        "mobile/android/app/src/main/java/{}/{name}.java",
+        package.replace('.', "/")
+    );
+    assert!(repo_file(&java).contains(&format!("package {package};")));
+}
+
+#[test]
+fn android_backups_leave_out_secrets_and_phone_state() {
+    let excludes = [
+        format!("<exclude domain=\"sharedpref\" path=\"{ANDROID_FILE}.xml\" />"),
+        format!(
+            "<exclude domain=\"file\" path=\"{}\" />",
+            AppDirs::from_base(Os::Android, Path::new(""), Path::new(""))
+                .phone_state_file()
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ),
+    ];
     let xml = "mobile/android/app/src/main/res/xml";
     let old = repo_file(&format!("{xml}/backup_rules.xml"));
-    assert_eq!(old.matches(&exclude).count(), 1);
+    for exclude in &excludes {
+        assert_eq!(old.matches(exclude).count(), 1, "{exclude}");
+    }
     let new = repo_file(&format!("{xml}/data_extraction_rules.xml"));
     for section in ["cloud-backup", "device-transfer"] {
         let rules = new.split(&format!("<{section}>")).nth(1).unwrap();
         let rules = rules.split(&format!("</{section}>")).next().unwrap();
-        assert!(rules.contains(&exclude), "{section}");
+        for exclude in &excludes {
+            assert!(rules.contains(exclude), "{section}: {exclude}");
+        }
     }
 }
 

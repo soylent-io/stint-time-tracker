@@ -90,6 +90,9 @@ pub enum Command {
     WindowOpened,
     /// The main window closed: stop regular pulls.
     WindowClosed,
+    /// The phone's user left the app: send what is pending, answered with
+    /// [`Event::Flushed`], then pause until [`Command::WindowOpened`].
+    Suspended,
     /// The computer woke or was unlocked.
     SystemWoke,
     /// "Retry now": check the connection and push pending changes.
@@ -321,6 +324,8 @@ pub enum Event {
     EditPreview(EditPreview),
     /// The answer to [`Command::CountEntries`].
     EntryCount(EntryCount),
+    /// After [`Command::Suspended`]: nothing is being sent any more.
+    Flushed,
     /// The worker handled [`Command::Quit`]; no more events follow.
     Stopped,
 }
@@ -463,6 +468,17 @@ struct Jobs {
     pull_pending: Option<DateRange>,
 }
 
+/// The main window, as the app tells it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Window {
+    Open,
+    Closed,
+    /// [`Command::Suspended`]: [`Event::Flushed`] is owed.
+    Leaving,
+    /// Flushed: paused until the return.
+    Away,
+}
+
 struct Worker {
     config: CoreConfig,
     store: Arc<Mutex<Store>>,
@@ -482,7 +498,7 @@ struct Worker {
     history_pages: usize,
     /// Start of the time pulled without gaps up to now.
     pulled_from: Option<Timestamp>,
-    window_open: bool,
+    window: Window,
     catch_up: Option<CatchUpOffer>,
     /// See [`AppState::catch_up_waiting`].
     catch_up_waiting: usize,
@@ -560,7 +576,7 @@ impl Worker {
             tracker: Tracker::new(),
             history_pages: 1,
             pulled_from: None,
-            window_open: false,
+            window: Window::Closed,
             catch_up: None,
             catch_up_waiting: 0,
             offer_after_catalog: false,
@@ -617,7 +633,8 @@ impl Worker {
 
     /// Handles one command, job result, timer or network hint.
     async fn step(&mut self) {
-        let deadline = self.timers.next();
+        // Suspended: whatever is due waits for the return.
+        let deadline = self.timers.next().filter(|_| !self.suspended());
         let far = Instant::now() + Duration::from_hours(24 * 365);
         tokio::select! {
             command = self.commands.recv() => match command {
@@ -631,6 +648,14 @@ impl Worker {
         if !self.stopped {
             self.emit_state();
         }
+        if self.window == Window::Leaving && !self.jobs.push.running {
+            self.window = Window::Away;
+            self.out.push_back(Event::Flushed);
+        }
+    }
+
+    fn suspended(&self) -> bool {
+        matches!(self.window, Window::Leaving | Window::Away)
     }
 
     // ---- commands ----
@@ -661,7 +686,12 @@ impl Worker {
                 self.out.push_back(Event::Stopped);
             }
             Command::WindowOpened => {
-                self.window_open = true;
+                let back = self.suspended();
+                self.window = Window::Open;
+                if back {
+                    // What leaving could not send does not wait any longer.
+                    self.make_due_and_push();
+                }
                 if self.live.is_some() {
                     if self.tracker.is_stale(self.now()) {
                         self.tracker.begin_visible_check();
@@ -671,12 +701,18 @@ impl Worker {
                 }
             }
             Command::WindowClosed => {
-                self.window_open = false;
+                self.window = Window::Closed;
                 self.timers.pull = None;
+            }
+            Command::Suspended => {
+                self.window = Window::Leaving;
+                if !self.tracker.is_offline() {
+                    self.make_due_and_push();
+                }
             }
             Command::SystemWoke => {
                 self.spawn_check();
-                if self.window_open || self.runs_remotely() {
+                if self.window == Window::Open || self.runs_remotely() {
                     self.spawn_pull();
                 }
             }
@@ -1348,7 +1384,7 @@ impl Worker {
             self.jobs.pull_pending = None;
             return;
         };
-        if self.jobs.push.running || self.jobs.pull.running {
+        if self.suspended() || self.jobs.push.running || self.jobs.pull.running {
             return;
         }
         if let Some(end) = self.rate_limit_end() {
@@ -1604,7 +1640,7 @@ impl Worker {
         self.jobs.pull.running = false;
         // While a window is open, and while an entry runs at the provider (to
         // notice it being stopped or switched elsewhere).
-        if self.window_open || self.runs_remotely() {
+        if self.window == Window::Open || self.runs_remotely() {
             self.timers.pull = Some(Instant::now() + PULL_EVERY);
         }
         self.observe(result.as_ref().err(), false);
@@ -1716,6 +1752,10 @@ impl Worker {
 
     /// OS network change: check only when something may have changed.
     fn on_network_hint(&mut self) {
+        // The return checks.
+        if self.suspended() {
+            return;
+        }
         let Some(account) = self.live.as_ref().map(|l| l.account.id) else {
             return;
         };

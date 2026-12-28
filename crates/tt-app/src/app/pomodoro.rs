@@ -16,7 +16,9 @@ impl App {
         self.now = now;
         let s = &mut self.settings.pomodoro;
         match msg {
-            Msg::Start if self.core_state.running.is_some() => self.pomodoro.start(now, s),
+            Msg::Start if self.core_state.running.is_some() => {
+                return self.start_pomodoro();
+            }
             // Nothing runs: pick what to work on first.
             Msg::Start => return self.open_start(),
             Msg::Skip => {
@@ -44,26 +46,34 @@ impl App {
         vec![]
     }
 
-    /// The Start view's "Start Pomodoro" started an entry.
-    pub(super) fn pomodoro_started_with_entry(&mut self) {
+    /// Starts the cycle with the running entry, or the one just started.
+    pub(super) fn start_pomodoro(&mut self) -> Vec<Effect> {
         self.pomodoro.start(self.now, &self.settings.pomodoro);
         self.refresh_tray();
+        self.ask_notifications()
     }
 
     /// The phase timer fired, or the computer woke: move on, notify once,
     /// adjust tracking.
     pub(super) fn pomodoro_due(&mut self) -> Vec<Effect> {
+        if !self.may_act() {
+            return vec![];
+        }
         let now = Timestamp::now();
         self.now = now;
-        let late = self
-            .pomodoro
-            .due()
-            .is_some_and(|due| now.duration_since(due) > LATE);
+        let Some(due) = self.pomodoro.due() else {
+            return vec![];
+        };
+        let away = self.passed_away(due);
+        let late = away || now.duration_since(due) > LATE;
         let Some(change) = self.pomodoro.advance(now, &self.settings.pomodoro) else {
             return vec![];
         };
         self.pomodoro_track(&change, late);
         self.refresh_tray();
+        if away {
+            return vec![];
+        }
         vec![pomodoro::notice(&change, &self.settings.pomodoro).into()]
     }
 

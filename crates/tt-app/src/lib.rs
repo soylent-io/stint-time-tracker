@@ -69,6 +69,7 @@ fn run_ui(
                 tray: None,
                 os: Os::current(),
                 idle_tick_file: None,
+                phone_state_file: None,
                 session_watch: None,
             };
             platform(&mut deps);

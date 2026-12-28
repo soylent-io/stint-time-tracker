@@ -39,6 +39,8 @@ apple-native-keyring-store = { version = "1", features = ["protected"] }
 # Same versions as winit.
 objc2-06 = { package = "objc2", version = "0.6" }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIApplication", "UIResponder", "block2"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter", "bitflags", "block2"] }
+block2-06 = { package = "block2", version = "0.6" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "2"

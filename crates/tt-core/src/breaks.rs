@@ -63,7 +63,11 @@ pub fn planned(entry: &TimeEntry, types: &[BreakType]) -> Option<SignedDuration>
     if !entry.is_break() {
         return None;
     }
-    let name = name(entry);
+    planned_for(name(entry), types)
+}
+
+/// The planned duration of the break type with this name.
+pub fn planned_for(name: &str, types: &[BreakType]) -> Option<SignedDuration> {
     types
         .iter()
         .find(|t| crate::model::same_name(&t.name, name))
@@ -88,33 +92,40 @@ pub struct Overrun {
 }
 
 impl Overrun {
-    /// When the running break's notice is due; `None` when it has none or
-    /// it was shown.
-    pub fn due(&self, running: Option<&TimeEntry>, types: &[BreakType]) -> Option<Timestamp> {
+    /// The running break's notice and when it is due; `None` when it has none
+    /// or it was shown.
+    pub fn upcoming(
+        &self,
+        running: Option<&TimeEntry>,
+        types: &[BreakType],
+    ) -> Option<(Timestamp, Notice)> {
         let entry = running.filter(|e| Some(e.id) != self.notified)?;
-        Some(entry.start + planned(entry, types)?)
+        let planned = planned(entry, types)?;
+        Some((entry.start + planned, notice(entry, planned)))
     }
 
-    /// The notice, once, when the running break reached its planned end by `now`.
+    /// The same, once, when the running break reached its planned end by `now`.
     pub fn check(
         &mut self,
         running: Option<&TimeEntry>,
         types: &[BreakType],
         now: Timestamp,
-    ) -> Option<Notice> {
-        let entry = running.filter(|e| Some(e.id) != self.notified)?;
-        let planned = planned(entry, types)?;
-        if now < entry.start + planned {
-            return None;
-        }
-        self.notified = Some(entry.id);
-        Some(Notice {
-            title: format!("{} is over", name(entry)),
-            body: format!(
-                "{} min planned; the break runs until you end it.",
-                planned.as_mins()
-            ),
-        })
+    ) -> Option<(Timestamp, Notice)> {
+        let over = self
+            .upcoming(running, types)
+            .filter(|(due, _)| *due <= now)?;
+        self.notified = running.map(|e| e.id);
+        Some(over)
+    }
+}
+
+fn notice(entry: &TimeEntry, planned: SignedDuration) -> Notice {
+    Notice {
+        title: format!("{} is over", name(entry)),
+        body: format!(
+            "{} min planned; the break runs until you end it.",
+            planned.as_mins()
+        ),
     }
 }
 
@@ -157,15 +168,17 @@ mod tests {
         let types = [coffee()];
         let entry = entry("Coffee break", at(10, 0), at(10, 0));
         let mut watch = Overrun::default();
-        assert_eq!(watch.due(Some(&entry), &types), Some(at(10, 15)));
+        let upcoming = watch.upcoming(Some(&entry), &types).unwrap();
+        assert_eq!(upcoming.0, at(10, 15));
         assert_eq!(watch.check(Some(&entry), &types, at(10, 14)), None);
-        let notice = watch.check(Some(&entry), &types, at(10, 15)).unwrap();
+        let (due, notice) = watch.check(Some(&entry), &types, at(10, 15)).unwrap();
+        assert_eq!((due, &notice), (upcoming.0, &upcoming.1));
         assert_eq!(notice.title, "Coffee break is over");
         assert_eq!(watch.check(Some(&entry), &types, at(10, 16)), None);
-        assert_eq!(watch.due(Some(&entry), &types), None);
+        assert_eq!(watch.upcoming(Some(&entry), &types), None);
         // A new break gets its own notice.
         let next = super::entry("Coffee break", at(11, 0), at(11, 0));
-        assert_eq!(watch.due(Some(&next), &types), Some(at(11, 15)));
+        assert_eq!(watch.upcoming(Some(&next), &types).unwrap().0, at(11, 15));
     }
 
     #[test]

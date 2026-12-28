@@ -11,9 +11,16 @@ use tt_core::os::Os;
 fn android_main(app: AndroidApp) {
     // The home directory that `directories` finds is not writable.
     let files = app.internal_data_path();
-    iced::android::set_app(app);
+    let activity = app.activity_as_ptr();
+    iced::android::set_app(app.clone());
     if let Some(files) = files {
-        // Failures are in the app log.
-        let _ = tt_app::run_in(&AppDirs::from_base(Os::Android, &files, &files));
+        // SAFETY: `app` keeps the reference to the activity.
+        unsafe {
+            tt_platform::android::during_activity(activity, || {
+                // Failures are in the app log.
+                let _ = tt_app::run_in(&AppDirs::from_base(Os::Android, &files, &files));
+            });
+        }
     }
+    drop(app);
 }

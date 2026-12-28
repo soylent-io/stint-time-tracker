@@ -1,5 +1,6 @@
-// The app has no Java or Kotlin: NativeActivity loads the Rust library that
-// `../build.sh` puts into target/android/jniLibs.
+// NativeActivity loads the Rust library that `../build.sh` puts into
+// target/android/jniLibs. The only Java is the receiver for alarms, which must
+// be a class in the APK.
 plugins {
     id("com.android.application")
 }

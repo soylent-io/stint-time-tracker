@@ -11,14 +11,20 @@ pub(super) struct Phone {
     _dir: tempfile::TempDir,
 }
 
-pub(super) fn phone_with(os: Os, onboarding_done: bool) -> Phone {
+pub(super) fn phone_deps(dir: &tempfile::TempDir, os: Os) -> Deps {
     ui::testing::use_style(os);
-    let dir = tempfile::tempdir().unwrap();
     let mut deps = Deps {
         os,
         tray: None,
-        ..deps(&dir)
+        ..deps(dir)
     };
+    deps.settings.onboarding_done = true;
+    deps
+}
+
+pub(super) fn phone_with(os: Os, onboarding_done: bool) -> Phone {
+    let dir = tempfile::tempdir().unwrap();
+    let mut deps = phone_deps(&dir, os);
     deps.settings.onboarding_done = onboarding_done;
     let mut app = App::new(deps);
     let rx = with_core(&mut app);
@@ -342,7 +348,10 @@ fn returning_to_the_app_rereads_the_clock_format() {
         yesterday_entries(&mut p.app, 1);
         assert!(find(&p.app, p.id, "08:00"));
         let effects = p.app.update(Message::WindowFocused);
-        assert_eq!(effects, [Effect::DetectTheme, Effect::DetectTimeFormat]);
+        assert_eq!(
+            effects[..2],
+            [Effect::DetectTheme, Effect::DetectTimeFormat]
+        );
         let h12 = ui::TimeFormat { h24: false };
         p.app.update(Message::TimeFormatDetected(h12));
         assert_eq!(p.app.options.time_format, h12);

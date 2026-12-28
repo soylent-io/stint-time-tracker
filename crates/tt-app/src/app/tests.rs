@@ -101,7 +101,12 @@ fn mobile_boot_only_opens_the_window() {
             tray: None,
             ..deps(&dir)
         });
-        assert_eq!(effects, [Effect::OpenWindow(WindowKind::Main)], "{os:?}");
+        let expected = [
+            Effect::ScheduleNotices(vec![]),
+            Effect::CheckNotifications { asked: false },
+            Effect::OpenWindow(WindowKind::Main),
+        ];
+        assert_eq!(effects, expected, "{os:?}");
         assert_eq!(app.update(Message::IdleThreshold(10)), [], "{os:?}");
     }
 }
@@ -2184,6 +2189,7 @@ fn the_start_view_closes_the_inline_drop_down() {
     assert!(app.inline.is_none(), "closed by the Start view");
 }
 
+mod background;
 mod idle;
 mod local_catalog;
 mod pomodoro;

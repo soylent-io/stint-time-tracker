@@ -581,6 +581,60 @@ async fn window_open_with_stale_status_checks() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn leaving_sends_what_is_pending_then_pauses() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.send(Command::WindowOpened);
+    h.start_entry("a");
+    h.wait(|s| matches!(s.connectivity, Connectivity::Online) && s.running.is_some())
+        .await;
+    h.fake.clear_calls();
+    // Stop and leave at once: the stop is sent before the answer.
+    h.send(Command::Stop { end: None });
+    h.send(Command::Suspended);
+    assert!(matches!(h.event().await, Event::Flushed));
+    assert!(h.fake.methods().contains(&"stop"));
+    // Nothing is asked for while away.
+    h.fake.clear_calls();
+    h.idle(3600).await;
+    assert_eq!(h.fake.methods(), Vec::<&str>::new());
+    // The return checks the stale connection and pulls.
+    h.send(Command::WindowOpened);
+    h.idle(5).await;
+    let methods = h.fake.methods();
+    assert!(
+        methods.contains(&"ping") && methods.contains(&"list"),
+        "{methods:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_leaving_cannot_send_goes_out_on_return() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.send(Command::WindowOpened);
+    h.fake.set_offline(true);
+    h.start_entry("a");
+    h.wait(|s| matches!(s.connectivity, Connectivity::Offline { .. }))
+        .await;
+    h.send(Command::Suspended);
+    assert!(
+        matches!(h.event().await, Event::Flushed),
+        "gives up at once"
+    );
+    h.idle(60).await;
+    h.fake.set_offline(false);
+    h.fake.clear_calls();
+    h.send(Command::WindowOpened);
+    h.idle(1).await;
+    assert!(
+        h.fake.methods().contains(&"start"),
+        "{:?}",
+        h.fake.methods()
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn retry_now_checks_at_once() {
     let mut h = Harness::new().await;
     h.add_account().await;

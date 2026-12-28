@@ -2988,6 +2988,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
 ]
@@ -4608,6 +4610,7 @@ dependencies = [
  "tracing",
  "tt-app",
  "tt-core",
+ "tt-platform",
 ]
 
 [[package]]
@@ -4618,6 +4621,7 @@ dependencies = [
  "apple-native-keyring-store",
  "auto-launch",
  "block2 0.5.1",
+ "block2 0.6.2",
  "futures",
  "interprocess",
  "jni 0.22.4",
@@ -4633,6 +4637,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit",
+ "objc2-user-notifications",
  "open",
  "png",
  "sys-locale",

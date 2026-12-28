@@ -67,6 +67,11 @@ impl AppDirs {
         self.data_dir.join("stint.db")
     }
 
+    /// Mobile: what a phone app keeps while the system may end it.
+    pub fn phone_state_file(&self) -> PathBuf {
+        self.data_dir.join("phone.json")
+    }
+
     pub fn log_dir(&self) -> PathBuf {
         self.data_dir.join("logs")
     }

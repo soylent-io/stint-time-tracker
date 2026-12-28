@@ -340,3 +340,35 @@ fn a_shorter_interval_mid_cycle_takes_the_long_break_next() {
         [(PhaseKind::LongBreak, 4), (PhaseKind::Work, 1)]
     );
 }
+
+#[test]
+fn upcoming_lists_the_next_phase_ends_with_their_notices() {
+    let s = s();
+    let mut p = Pomodoro::default();
+    assert_eq!(p.upcoming(at(10, 0), &s), [], "off");
+    p.start(at(10, 0), &s);
+    let list = |p: &Pomodoro, after| -> Vec<(Timestamp, String)> {
+        p.upcoming(after, &s)
+            .into_iter()
+            .map(|(due, n)| (due, format!("{}: {}", n.title, n.body)))
+            .collect()
+    };
+    let all = [
+        (at(10, 25), "Break — 5 min: Work 1/4 done."),
+        (at(10, 30), "Work — 25 min: The break is over."),
+        (at(10, 55), "Break — 5 min: Work 2/4 done."),
+        (at(11, 0), "Work — 25 min: The break is over."),
+        (at(11, 25), "Break — 5 min: Work 3/4 done."),
+        (at(11, 30), "Work — 25 min: The break is over."),
+        (at(11, 55), "Long break — 15 min: Work 4/4 done."),
+        (at(12, 10), "Work — 25 min: The break is over."),
+    ]
+    .map(|(due, text)| (due, text.to_owned()));
+    assert_eq!(list(&p, at(10, 0)), all);
+    // From a break on; what is over is left out.
+    p.advance(at(10, 25), &s);
+    assert_eq!(list(&p, at(10, 26))[..7], all[1..]);
+    assert_eq!(list(&p, at(10, 26)).len(), UPCOMING);
+    assert_eq!(list(&p, at(11, 0))[0], all[4]);
+    assert_eq!(p.due(), Some(at(10, 30)), "the cycle itself stays");
+}

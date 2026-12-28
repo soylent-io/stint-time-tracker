@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older. Account secrets stay out: their key never leaves the device. -->
+<!-- Android 11 and older. Account secrets stay out: their key never leaves the device.
+     phone.json is about this phone. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="keyring-default.xml" />
+    <exclude domain="file" path="stint/phone.json" />
 </full-backup-content>

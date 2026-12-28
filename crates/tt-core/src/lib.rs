@@ -15,6 +15,7 @@ pub mod local_only;
 pub mod model;
 pub mod onboarding;
 pub mod os;
+pub mod phone_state;
 pub mod pomodoro;
 pub mod provider;
 pub mod registry;
