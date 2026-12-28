@@ -1,13 +1,15 @@
 //! Pomodoro: the row under the main window's toolbar and the settings section.
 
 use iced::widget::Widget as _;
-use iced::widget::{Column, button, checkbox, column, row, space};
+use iced::widget::{Column, column, row, space};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
 use tt_core::pomodoro::{BreakBehavior, Phase, PhaseKind, PomodoroSettings};
 
 use super::settings::{Minutes, minute_choices};
-use super::style::{STYLE, body, drop_down, labeled, small, title};
+use super::style::{
+    STYLE, body, check, drop_down, flow, is_touch, labeled, small, small_button, title,
+};
 use crate::status;
 
 pub const START: &str = "Start Pomodoro";
@@ -35,7 +37,7 @@ pub fn view<'a, M: Clone + 'a>(
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let Some(phase) = phase else {
-        return row![button(small(START)).on_press(wrap(Msg::Start))].boxed();
+        return row![small_button(START).on_press(wrap(Msg::Start))].boxed();
     };
     let mut status = format!(
         "{} — {}",
@@ -45,15 +47,14 @@ pub fn view<'a, M: Clone + 'a>(
     if phase.frozen.is_some() {
         status.push_str(" (paused while away)");
     }
-    row![
-        body(status),
-        space::horizontal(),
-        button(small(SKIP)).on_press(wrap(Msg::Skip)),
-        button(small(STOP)).on_press(wrap(Msg::Stop)),
-    ]
-    .spacing(STYLE.spacing)
-    .align_y(Alignment::Center)
-    .boxed()
+    let skip = small_button(SKIP).on_press(wrap(Msg::Skip));
+    let stop = small_button(STOP).on_press(wrap(Msg::Stop));
+    let gap = (!is_touch()).then(space::horizontal);
+    flow(
+        row![body(status), gap, skip, stop]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center),
+    )
 }
 
 const DURATIONS: [u32; 13] = [1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 90];
@@ -79,10 +80,9 @@ pub fn settings<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let mut col: Column<iced::Element<'a, M>> = column![
         title("Pomodoro"),
-        checkbox(s.enabled)
-            .label(ENABLE)
-            .on_toggle(move |on| wrap(Msg::Enabled(on)))
-            .text_size(STYLE.text_size),
+        check(s.enabled, ENABLE, STYLE.text_size, move |on| wrap(
+            Msg::Enabled(on)
+        )),
     ]
     .spacing(STYLE.spacing);
     if !s.enabled {
@@ -94,41 +94,32 @@ pub fn settings<'a, M: Clone + 'a>(
         ("Long break", PhaseKind::LongBreak),
     ] {
         let current = s.minutes(kind);
-        col = col.push(
-            labeled(
-                label,
-                drop_down(
-                    minute_choices(&DURATIONS, current),
-                    Some(Minutes(current)),
-                    move |m| wrap(Msg::Minutes(kind, m.0)),
-                ),
-            )
-            .boxed(),
-        );
+        col = col.push(labeled(
+            label,
+            drop_down(
+                minute_choices(&DURATIONS, current),
+                Some(Minutes(current)),
+                move |m| wrap(Msg::Minutes(kind, m.0)),
+            ),
+        ));
     }
     let every: Vec<Every> = tt_core::pomodoro::EVERY.map(Every).collect();
-    col = col.push(
-        labeled(
-            "Long break interval",
-            drop_down(every, Some(Every(s.every())), move |e| {
-                wrap(Msg::Every(e.0))
-            }),
-        )
-        .boxed(),
-    );
+    col = col.push(labeled(
+        "Long break interval",
+        drop_down(every, Some(Every(s.every())), move |e| {
+            wrap(Msg::Every(e.0))
+        }),
+    ));
     let behaviors: Vec<BreakBehavior> = BreakBehavior::ALL
         .into_iter()
         .filter(|b| breaks || *b != BreakBehavior::RecordAsBreak || *b == s.break_behavior)
         .collect();
-    col = col.push(
-        labeled(
-            "During breaks",
-            drop_down(behaviors, Some(s.break_behavior), move |b| {
-                wrap(Msg::Behavior(b))
-            }),
-        )
-        .boxed(),
-    );
+    col = col.push(labeled(
+        "During breaks",
+        drop_down(behaviors, Some(s.break_behavior), move |b| {
+            wrap(Msg::Behavior(b))
+        }),
+    ));
     col = col.push(
         small(match s.break_behavior {
             BreakBehavior::KeepTracking => "The running entry continues through breaks.",

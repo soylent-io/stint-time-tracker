@@ -16,12 +16,12 @@ pub mod start_form;
 pub mod status;
 pub mod style;
 #[cfg(test)]
-mod testing;
+pub mod testing;
 pub mod time_input;
 pub mod welcome;
 
 use iced::widget::Widget as _;
-use iced::widget::{button, column, container, opaque, row, rule, space, text};
+use iced::widget::{column, container, opaque, responsive, row, rule, scrollable, space};
 use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -117,6 +117,15 @@ pub struct MainView<'a> {
     pub time: TimeFormat,
 }
 
+impl MainView<'_> {
+    /// The open in-place editor is one of the running entry's.
+    fn edits_running(&self) -> bool {
+        let running = self.core.running.as_ref().map(|e| e.id);
+        self.inline
+            .is_some_and(|e| Some(e.original().id) == running)
+    }
+}
+
 /// "Delete this entry?" with its start, end and duration, Delete and Cancel.
 fn confirm_delete(entry: &TimeEntry, time: TimeFormat) -> Element<'_, Message> {
     let end = entry.end.unwrap_or(entry.start);
@@ -170,13 +179,16 @@ pub fn screen<'a>(
 
 /// A refused command or failure, with a Dismiss button.
 pub fn notice_row(notice: &str) -> Element<'_, Message> {
-    row![
-        style::small(notice),
-        space::horizontal(),
-        button(style::small("Dismiss")).on_press(Message::DismissNotice),
-    ]
-    .spacing(STYLE.spacing)
-    .boxed()
+    let dismiss = style::small_button("Dismiss").on_press(Message::DismissNotice);
+    if style::is_touch() {
+        return row![style::small(notice).width(Length::Fill), dismiss]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center)
+            .boxed();
+    }
+    row![style::small(notice), space::horizontal(), dismiss,]
+        .spacing(STYLE.spacing)
+        .boxed()
 }
 
 /// Top-row button that opens the Start view.
@@ -190,7 +202,11 @@ pub const FOOTER_DIVIDER_ID: &str = "footer-divider";
 /// Start view is open; else the running entry in the middle with Stop and
 /// Stop at… at the right, or Start… (off while the store is unreadable);
 /// and what goes under it (the Start view's notice, the Stop at… input).
-fn top_row<'a>(view: &MainView<'a>) -> (Element<'a, Message>, Option<Element<'a, Message>>) {
+/// `compact`: the buttons, with the icon after them, are a row of their own.
+fn top_row<'a>(
+    view: &MainView<'a>,
+    compact: bool,
+) -> (Element<'a, Message>, Option<Element<'a, Message>>) {
     let refresh = icons::button(
         icons::Icon::Refresh,
         "Refresh",
@@ -208,6 +224,7 @@ fn top_row<'a>(view: &MainView<'a>) -> (Element<'a, Message>, Option<Element<'a,
             matches!(view.pomodoro, Some((None, _))),
             !view.covered,
             Message::ShowStart(false),
+            compact,
             Message::StartForm,
         ),
         (None, Some(entry)) => (
@@ -219,6 +236,7 @@ fn top_row<'a>(view: &MainView<'a>) -> (Element<'a, Message>, Option<Element<'a,
                 view.history.edit_blocked(),
                 view.inline,
                 view.core,
+                compact,
                 Message::Running,
             ),
             running_entry::actions(
@@ -226,26 +244,38 @@ fn top_row<'a>(view: &MainView<'a>) -> (Element<'a, Message>, Option<Element<'a,
                 entry,
                 view.now,
                 &view.break_types,
+                compact,
                 Message::Running,
             ),
             running_entry::stop_at(view.running_view, entry, view.now, Message::Running),
         ),
         (None, None) => (
             space::horizontal().boxed(),
-            style::action_button(
-                START_BUTTON,
-                view.core
-                    .store_error
-                    .is_none()
-                    .then_some(Message::ShowStart(true)),
+            style::actions(
+                vec![style::action_button(
+                    START_BUTTON,
+                    view.core
+                        .store_error
+                        .is_none()
+                        .then_some(Message::ShowStart(true)),
+                )],
+                compact,
             ),
             None,
         ),
     };
-    let top = row![refresh, middle, actions]
-        .spacing(STYLE.spacing)
-        .align_y(Alignment::Center);
-    (top.boxed(), under)
+    let top = if compact {
+        let actions = row![container(actions).width(Length::Fill), refresh]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Start);
+        column![middle, actions].spacing(STYLE.spacing).boxed()
+    } else {
+        row![refresh, middle, actions]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center)
+            .boxed()
+    };
+    (top, under)
 }
 
 /// "N entries not in <provider>" after a dismissed catch-up question;
@@ -261,8 +291,8 @@ pub fn catch_up_waiting(core: &AppState) -> Option<String> {
 }
 
 /// Entries waiting for catch-up; the [`AppCommands`]; the connection status
-/// at the right.
-fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
+/// at the right, or above them when `compact`.
+fn footer<'a>(view: &MainView<'a>, compact: bool) -> Element<'a, Message> {
     let mut footer = row![
         catch_up_waiting(view.core).map(|label| style::link(label, Some(Message::SyncEntries))),
     ]
@@ -270,29 +300,79 @@ fn footer<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     .align_y(Alignment::Center);
     if view.app_commands != AppCommands::InTray {
         footer = footer.extend([
-            button(style::small("Settings"))
+            style::small_button("Settings")
                 .on_press(Message::OpenSettings)
                 .boxed(),
-            button(style::small("About"))
+            style::small_button("About")
                 .on_press(Message::OpenAbout)
                 .boxed(),
         ]);
     }
     if view.app_commands == AppCommands::WithQuit {
-        footer = footer.push(button(style::small("Quit")).on_press(Message::Quit).boxed());
+        footer = footer.push(style::small_button("Quit").on_press(Message::Quit).boxed());
     }
-    footer
-        .push(status::bar(&view.core.connectivity, view.time))
-        .boxed()
+    let status = status::bar(&view.core.connectivity, view.time);
+    if compact {
+        return column![status, style::flow(footer)].boxed();
+    }
+    footer.push(status).boxed()
 }
 
-pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
-    let (top, under_top) = top_row(view);
+/// The main screen; on a phone or tablet arranged for its size.
+pub fn main_window(view: MainView<'_>) -> Element<'_, Message> {
+    if !style::is_touch() {
+        return arrange(&view, false, Show::All);
+    }
+    responsive(move |size| {
+        let in_history = view.inline.is_some() && !view.edits_running();
+        let in_top = view.start_form.is_some()
+            || view.running_view.stop_at.is_some()
+            || view.edits_running();
+        let show = if in_history && size.height < style::HISTORY_ALONE_BELOW {
+            Show::History
+        } else if in_top && size.height < style::TOP_ALONE_BELOW {
+            Show::Top
+        } else {
+            Show::All
+        };
+        arrange(&view, size.width < style::COMPACT_BELOW, show)
+    })
+    .boxed()
+}
+
+/// What of the main screen is shown: over the keyboard there may be room
+/// only for the part with the open editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Show {
+    All,
+    Top,
+    History,
+}
+
+/// `content`, or nothing of it. Always in one container, so its widgets keep
+/// their state when the keyboard opens.
+fn part<'a>(content: impl iced::Widget<Message> + 'a, shown: bool) -> Element<'a, Message> {
+    let part = container(content).clip(true);
+    if shown {
+        part.boxed()
+    } else {
+        part.height(0.0).boxed()
+    }
+}
+
+/// The main screen; `compact` is its arrangement for a phone's width.
+fn arrange<'a>(view: &MainView<'a>, compact: bool, show: Show) -> Element<'a, Message> {
+    let (top, under_top) = top_row(view, compact);
     let mut head = column![top].push(under_top.boxed()).spacing(STYLE.spacing);
     if let Some(error) = &view.core.store_error {
-        head = head.push(text(format!("⚠ {error}")).size(STYLE.text_size).boxed());
+        head = head.push(style::warning(error, STYLE.text_size));
     }
-    if let Some(notice) = view.notice {
+    // Alone, the history has the notice over it.
+    let (over_history, notice) = match show {
+        Show::History => (view.notice, None),
+        _ => (None, view.notice),
+    };
+    if let Some(notice) = notice {
         head = head.push(notice_row(notice));
     }
     if let Some((phase, every)) = view.pomodoro {
@@ -300,23 +380,34 @@ pub fn main_window<'a>(view: &MainView<'a>) -> Element<'a, Message> {
     }
     // The history pads its own sides, so its scrollbar sits at the edge.
     let sides = |c| container(c).padding([0.0, STYLE.side]);
-    let content = column![
-        sides(head.push(rule::horizontal(1).boxed())),
-        history::view(
-            view.history,
-            view.core,
-            view.inline,
-            view.now,
-            Message::History,
-        ),
-        sides(
-            column![
-                container(rule::horizontal(1)).id(FOOTER_DIVIDER_ID),
-                footer(view)
-            ]
-            .spacing(STYLE.edge),
-        ),
-    ]
+    let head = sides(head.push(rule::horizontal(1).boxed()));
+    let history = history::view(
+        view.history,
+        view.core,
+        view.inline,
+        view.now,
+        compact,
+        Message::History,
+    );
+    let footer = sides(
+        column![
+            container(rule::horizontal(1)).id(FOOTER_DIVIDER_ID),
+            footer(view, compact)
+        ]
+        .spacing(STYLE.edge),
+    );
+    let content = if style::is_touch() {
+        let notice = over_history.map(|n| container(notice_row(n)).padding(STYLE.side));
+        let history = column![container(column![].extend(notice)), history];
+        // Higher than a phone's screen at worst, so the top scrolls.
+        column![
+            part(scrollable(head), show != Show::History),
+            part(history, show != Show::Top),
+            part(footer, show == Show::All),
+        ]
+    } else {
+        column![head.boxed(), history, footer.boxed()]
+    }
     .spacing(STYLE.spacing)
     .padding([STYLE.edge, 0.0]);
     // An open history editor has Escape and clicks elsewhere, else the Start

@@ -6,7 +6,7 @@
 //! entries, which core counts.
 
 use iced::widget::Widget as _;
-use iced::widget::{Column, button, column, container, row, text_input};
+use iced::widget::{Column, button, column, container, row};
 use iced::{Alignment, Element, Length};
 use tt_core::local_only::{LocalEdit, LocalItem};
 use tt_core::model::Catalog;
@@ -15,7 +15,7 @@ use tt_core::worker::{Command, EntryCount};
 use super::icons::{self, Icon};
 use super::inline_edit::{self, Dismissal};
 use super::style::{
-    self, STYLE, body, dialog_button, dialog_buttons, drop_down, labeled, small, title,
+    self, STYLE, body, body_button, dialog_button, dialog_buttons, drop_down, labeled, small, title,
 };
 
 /// Widget ids, for focus and tests.
@@ -429,7 +429,7 @@ impl LocalCatalog {
                         Msg::Choose(c)
                     ))
                     .placeholder("Choose…"),
-                    container(button(body("Manage")).on_press_maybe(manage)).id(MANAGE_ID),
+                    container(body_button("Manage").on_press_maybe(manage)).id(MANAGE_ID),
                 ]
                 .spacing(STYLE.spacing)
                 .align_y(Alignment::Center),
@@ -448,11 +448,17 @@ impl LocalCatalog {
         for (id, name) in list {
             let value: Element<'a, M> = match self.editing.as_ref().filter(|e| e.id == id) {
                 Some(e) => inline_edit::area(
-                    text_input("Project", &e.name)
-                        .id(PROJECT_ID)
-                        .size(STYLE.text_size)
-                        .on_input(move |n| wrap(Msg::ProjectName(n)))
-                        .on_submit(wrap(Msg::AcceptProject)),
+                    column![
+                        style::input("Project", &e.name, STYLE.text_size)
+                            .id(PROJECT_ID)
+                            .on_input(move |n| wrap(Msg::ProjectName(n)))
+                            .on_submit(wrap(Msg::AcceptProject)),
+                        inline_edit::touch_buttons(
+                            Some(wrap(Msg::AcceptProject)),
+                            wrap(Msg::CancelProject(e.dismissal.serial)),
+                        ),
+                    ]
+                    .spacing(STYLE.spacing / 2.0),
                     Some(&e.dismissal),
                 ),
                 None => style::field(body(name.to_owned()))
@@ -478,12 +484,11 @@ impl LocalCatalog {
         }
         rows = rows.push(
             row![
-                text_input("New project", &self.new_project)
+                style::input("New project", &self.new_project, STYLE.text_size)
                     .id(NEW_PROJECT_ID)
-                    .size(STYLE.text_size)
                     .on_input(move |n| wrap(Msg::NewProject(n)))
                     .on_submit(wrap(Msg::AddProject)),
-                button(body("Add project")).on_press_maybe(
+                body_button("Add project").on_press_maybe(
                     (!self.new_project.trim().is_empty()).then(|| wrap(Msg::AddProject))
                 ),
             ]
@@ -491,11 +496,15 @@ impl LocalCatalog {
             .align_y(Alignment::Center)
             .boxed(),
         );
-        col = col.push(
+        col = col.push(if style::is_touch() {
+            column![body("Projects"), rows]
+                .spacing(STYLE.spacing)
+                .boxed()
+        } else {
             row![body("Projects").width(style::label_width()), rows]
                 .spacing(STYLE.spacing)
-                .boxed(),
-        );
+                .boxed()
+        });
         col.boxed()
     }
 
@@ -567,9 +576,8 @@ impl LocalCatalog {
                     title(if new { "New client" } else { "Client" }),
                     labeled(
                         "Name",
-                        text_input("Name", &d.name)
+                        style::input("Name", &d.name, STYLE.text_size)
                             .id(NAME_ID)
-                            .size(STYLE.text_size)
                             .on_input(move |n| wrap(Msg::ClientName(n)))
                             .on_submit(wrap(Msg::SaveClient)),
                     ),

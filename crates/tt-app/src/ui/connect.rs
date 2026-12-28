@@ -7,8 +7,9 @@
 use std::fmt;
 
 use iced::Element;
+use iced::advanced::input_method::Purpose;
 use iced::widget::Widget as _;
-use iced::widget::{button, column, text_input};
+use iced::widget::{button, column};
 use tt_core::model::{
     AccountId, Identity, ORGANIZATION_KEY, OrganizationChoice, ProviderKind, SyncMode,
 };
@@ -16,7 +17,9 @@ use tt_core::provider::{CredentialField, Credentials};
 use tt_core::registry::ProviderInfo;
 use tt_core::worker::{Command, VerifyFailure};
 
-use super::style::{STYLE, body, dialog_button, dialog_buttons, drop_down, labeled, small, title};
+use super::style::{
+    self, STYLE, body, dialog_button, dialog_buttons, drop_down, labeled, small, title,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Step {
@@ -317,7 +320,6 @@ pub fn picker<'a, M: Clone + 'a>(
         )
         .placeholder(CHOOSE_PROVIDER),
     )
-    .boxed()
 }
 
 fn failure_text(name: &str, failure: &VerifyFailure) -> String {
@@ -369,15 +371,19 @@ fn credential_input<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let value = flow.values.get(&field.key).map_or("", String::as_str);
     let key = field.key.clone();
-    let mut input = text_input(&field.label, value)
+    let mut input = style::input(&field.label, value, STYLE.text_size)
         .secure(field.secret)
-        .size(STYLE.text_size)
+        .purpose(if field.url {
+            Purpose::Url
+        } else {
+            Purpose::Normal
+        })
         .on_input(move |v| wrap(Msg::Field(key.clone(), v)));
     if !verifying {
         input = input.on_submit(wrap(Msg::Verify));
     }
     column![small(field.label.as_str()), input]
-        .spacing(super::style::LINE_GAP)
+        .spacing(style::LINE_GAP)
         .boxed()
 }
 
@@ -413,7 +419,7 @@ pub fn view<'a, M: Clone + 'a>(
             }
             if let Some(url) = &p.setup.credentials_url {
                 col = col.push(
-                    button(small(url.as_str()))
+                    style::small_button(url.as_str())
                         .style(button::text)
                         .on_press(wrap(Msg::OpenLink(url.clone())))
                         .boxed(),
@@ -423,7 +429,7 @@ pub fn view<'a, M: Clone + 'a>(
                 col = col.push(credential_input(flow, field, *verifying, wrap));
             }
             for warning in &flow.warnings {
-                col = col.push(body(format!("⚠ {warning}")).boxed());
+                col = col.push(style::warning(warning, STYLE.text_size));
             }
             if let Some(failure) = error {
                 col = col.push(body(failure_text(&p.setup.display_name, failure)).boxed());
@@ -449,32 +455,26 @@ pub fn view<'a, M: Clone + 'a>(
             let shown = chosen.as_ref().unwrap_or(identity);
             col = col.push(body(connected_as(shown)).boxed());
             if identity.organizations.len() > 1 {
-                col = col.push(
-                    labeled(
-                        "Organization",
-                        drop_down(
-                            identity.organizations.clone(),
-                            organization.clone(),
-                            move |o| wrap(Msg::Organization(o)),
-                        )
-                        .placeholder("Choose…"),
+                col = col.push(labeled(
+                    "Organization",
+                    drop_down(
+                        identity.organizations.clone(),
+                        organization.clone(),
+                        move |o| wrap(Msg::Organization(o)),
                     )
-                    .boxed(),
-                );
+                    .placeholder("Choose…"),
+                ));
             }
             if p.capabilities.sync_modes.len() > 1 {
-                col = col.push(
-                    labeled(
-                        "Default sync mode",
-                        drop_down(p.capabilities.sync_modes.clone(), Some(*mode), move |m| {
-                            wrap(Msg::Mode(m))
-                        }),
-                    )
-                    .boxed(),
-                );
+                col = col.push(labeled(
+                    "Default sync mode",
+                    drop_down(p.capabilities.sync_modes.clone(), Some(*mode), move |m| {
+                        wrap(Msg::Mode(m))
+                    }),
+                ));
             }
             for warning in &shown.warnings {
-                col = col.push(body(format!("⚠ {warning}")).boxed());
+                col = col.push(style::warning(warning, STYLE.text_size));
             }
             if let Some(e) = error {
                 col = col.push(body(format!("Could not save the account: {e}")).boxed());
@@ -510,11 +510,13 @@ mod tests {
                         key: "id".into(),
                         label: "Client ID".into(),
                         secret: false,
+                        url: false,
                     },
                     CredentialField {
                         key: "secret".into(),
                         label: "Client secret".into(),
                         secret: true,
+                        url: false,
                     },
                 ],
             },

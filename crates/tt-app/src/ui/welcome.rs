@@ -7,7 +7,7 @@ use tt_core::worker::AppState;
 
 use super::connect::{self, Flow, Step};
 use super::settings::{AccountChoice, account_selector};
-use super::style::{STYLE, body, title};
+use super::style::{self, STYLE, body, this_device, title};
 use crate::app::{Message, Owner};
 
 fn wrap(msg: connect::Msg) -> Message {
@@ -21,10 +21,15 @@ pub fn window<'a>(flow: &'a Flow, adding: bool, core: &'a AppState) -> Element<'
     let content: Element<'a, Message> = if flow.step == Step::Choose {
         column![
             title("Welcome to Stint"),
-            body("Connect the service you track time with (Add new…), or keep your entries on this computer (Local). You can change this later in Settings."),
-            account_selector(core, adding.then_some(AccountChoice::AddNew), |c| {
-                Message::ChooseAccount(Owner::Welcome, c)
-            }),
+            body(format!(
+                "Connect the service you track time with (Add new…), or keep your entries on {} (Local). You can change this later in Settings.",
+                this_device()
+            )),
+            style::flow(account_selector(
+                core,
+                adding.then_some(AccountChoice::AddNew),
+                |c| Message::ChooseAccount(Owner::Welcome, c)
+            )),
         ]
         .push(adding.then(|| connect::picker(providers, wrap)).boxed())
         .spacing(STYLE.spacing)

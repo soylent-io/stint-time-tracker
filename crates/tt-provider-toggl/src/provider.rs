@@ -321,6 +321,7 @@ impl Provider for Toggl {
                 key: TOKEN.into(),
                 label: "API key".into(),
                 secret: true,
+                url: false,
             }],
         }
     }

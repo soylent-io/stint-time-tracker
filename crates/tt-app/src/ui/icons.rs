@@ -9,7 +9,7 @@ use iced::widget::canvas::{self, LineCap, LineJoin, Path, Stroke, path::Arc};
 use iced::widget::{self, Id, container};
 use iced::{Color, Element, Point, Rectangle, Renderer, Theme, Vector, mouse};
 
-use super::style::with_tooltip;
+use super::style::{STYLE, is_touch, with_tooltip};
 
 /// Icon edge in logical pixels; also the drawing grid.
 const SIZE: f32 = 16.0;
@@ -32,17 +32,20 @@ pub enum Icon {
     Delete,
     /// Thick chevron to the left.
     Back,
+    /// Thin triangle with an exclamation mark.
+    Warning,
 }
 
 impl Icon {
     #[cfg(test)]
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Refresh,
         Self::Synced,
         Self::NotSynced,
         Self::StartAgain,
         Self::Delete,
         Self::Back,
+        Self::Warning,
     ];
 }
 
@@ -107,6 +110,16 @@ fn path(icon: Icon, k: f32) -> Path {
             b.move_to(p(k, 10.5, 5.5));
             b.line_to(p(k, 5.5, 10.5));
         }
+        Icon::Warning => {
+            b.move_to(p(k, 8.0, 2.0));
+            b.line_to(p(k, 14.5, 13.5));
+            b.line_to(p(k, 1.5, 13.5));
+            b.close();
+            b.move_to(p(k, 8.0, 6.25));
+            b.line_to(p(k, 8.0, 9.5));
+            b.move_to(p(k, 8.0, 11.5));
+            b.line_to(p(k, 8.0, 11.6));
+        }
         Icon::Back => {
             b.move_to(p(k, 10.0, 3.0));
             b.line_to(p(k, 5.0, 8.0));
@@ -146,7 +159,7 @@ impl<M> canvas::Program<M> for Glyph {
         let (color, width) = match self.icon {
             Icon::Synced => (BLUE, THIN),
             Icon::NotSynced => (text.scale_alpha(0.55), THIN),
-            Icon::Delete => (text, THIN),
+            Icon::Delete | Icon::Warning => (text, THIN),
             Icon::Refresh | Icon::StartAgain | Icon::Back => (text, THICK),
         };
         let color = if self.dim {
@@ -200,21 +213,25 @@ pub fn icon<'a, M: 'a>(icon: Icon) -> Element<'a, M> {
 }
 
 /// An icon button named `label` (its tooltip) with widget `id` (for tests).
-/// `blocked` disables it with the reason as the tooltip instead.
+/// `blocked` disables it with the reason as the tooltip instead; on a touch
+/// screen a tap sends its message, which should show the reason.
 pub fn button<'a, M: Clone + 'a>(
     icon: Icon,
     label: &str,
     id: impl Into<Id>,
     msg: M,
-    blocked: Option<&str>,
+    blocked: Option<(&str, M)>,
 ) -> Element<'a, M> {
-    let b = widget::button(glyph(icon, blocked.is_some()))
-        .padding(4)
+    let dim = blocked.is_some();
+    let (tooltip, msg) = match blocked {
+        None => (label, Some(msg)),
+        Some((reason, explain)) => (reason, is_touch().then_some(explain)),
+    };
+    let b = widget::button(glyph(icon, dim))
+        .padding(((STYLE.touch - SIZE) / 2.0).max(4.0))
         .style(widget::button::text)
-        .on_press_maybe(blocked.is_none().then_some(msg));
-    container(with_tooltip(b, blocked.unwrap_or(label)))
-        .id(id)
-        .boxed()
+        .on_press_maybe(msg);
+    container(with_tooltip(b, tooltip)).id(id).boxed()
 }
 
 #[cfg(test)]
@@ -243,7 +260,7 @@ mod tests {
             "Delete",
             "delete",
             Msg::Go,
-            Some("Not allowed"),
+            Some(("Not allowed", Msg::Go)),
         ));
         ui.click(Id::new("delete")).unwrap();
         assert_eq!(ui.into_messages().count(), 0, "blocked: no message");

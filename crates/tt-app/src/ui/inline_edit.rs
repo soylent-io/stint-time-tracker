@@ -5,18 +5,20 @@
 //! the sync mode are checked with core's preview (linked changes, overlap)
 //! before saving; other values save at once.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use iced::advanced::widget::{Meta, Operation, Tree, Widget, tree};
+use iced::advanced::widget::operation::{Focusable, Scrollable, Text, TextInput};
+use iced::advanced::widget::{Id, Meta, Operation, Tree, Widget, tree};
 use iced::advanced::{Layout, Shell, layout, overlay, renderer};
 use iced::widget::Widget as _;
-use iced::widget::{Column, button, column, combo_box, pick_list, row, space, text_input};
+use iced::widget::{Column, column, combo_box, row, space, text_input};
 use iced::{
-    Alignment, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, keyboard, mouse,
-    touch,
+    Alignment, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, keyboard,
+    mouse, touch,
 };
 use jiff::Timestamp;
 use tt_core::edit::{self, EditPreview, LinkedChange, Overlap};
@@ -26,7 +28,7 @@ use tt_core::worker::{AppState, Change, Command};
 
 use super::TimeFormat;
 use super::names;
-use super::style::{self, STYLE, one_line, small};
+use super::style::{self, STYLE, one_line, small, small_button};
 use super::time_input::{self, TimeInput};
 
 /// Widget ids of the inputs, for focus.
@@ -172,13 +174,20 @@ enum Field {
     Times(Box<Times>),
 }
 
-/// Click-away state of an open editor (see [`area`] and [`root`]).
+/// A finger that moves further scrolls: iced's `touch::TAP_SLOP`, which
+/// `iced` does not export.
+const TAP_SLOP: f32 = 8.0;
+
+/// Click-away state of an open editor (see [`area`] and [`root`]). A finger
+/// counts when it is lifted, unless it moved: then it scrolled.
 #[derive(Debug, Clone, Default)]
 pub struct Dismissal {
     /// Grows with every opened editor; Cancel names the one it closes.
     pub serial: u64,
     /// Set by a press inside the editor's area.
     inside: Arc<AtomicBool>,
+    /// The finger that went down outside it, and where.
+    outside: Arc<Mutex<Option<(touch::Finger, Point)>>>,
 }
 
 impl Dismissal {
@@ -614,6 +623,7 @@ pub fn names<'a, M: Clone + 'static>(
     if let Some(edit) = id.and_then(|id| open_for(editing, id))
         && let Field::Names { state, picked } = &edit.field
     {
+        // On a touch screen Cancel is under it (see `notice`).
         return combo(
             state,
             label,
@@ -623,10 +633,11 @@ pub fn names<'a, M: Clone + 'static>(
             move |c| wrap(Msg::Pick(c)),
         );
     }
-    value(
-        one_line(label, color, size),
-        id.map(|id| wrap(Msg::Open(id, Target::Names))),
-    )
+    let open = id.map(|id| wrap(Msg::Open(id, Target::Names)));
+    if label.is_empty() && open.is_some() && style::is_touch() {
+        return value(placeholder(NO_PROJECT), open);
+    }
+    value(one_line(label, color, size), open)
 }
 
 /// A names drop-down that takes focus by [`NAMES_ID`]: typing filters,
@@ -643,8 +654,18 @@ pub fn combo<'a, M: Clone + 'static>(
         .id(NAMES_ID)
         .on_close(close)
         .size(size)
+        .padding(style::touch_padding(size, text_input::DEFAULT_PADDING))
         .width(Length::Fill)
         .boxed()
+}
+
+/// Shown on a touch screen in place of an empty value: no hover shows
+/// where to tap.
+pub const NO_DESCRIPTION: &str = "Add description";
+pub const NO_PROJECT: &str = "Add project";
+
+fn placeholder<'a, M: 'a>(text: &'static str) -> Element<'a, M> {
+    small(text).style(iced::widget::text::secondary).boxed()
 }
 
 /// The description: a click turns it into a text field (Enter saves).
@@ -657,14 +678,15 @@ pub fn description<'a, M: Clone + 'static>(
     if let Some(edit) = id.and_then(|id| open_for(editing, id))
         && let Field::Description(value) = &edit.field
     {
-        return text_input("Description", value)
+        return style::input("Description", value, STYLE.small_text_size)
             .id(DESCRIPTION_ID)
-            .size(STYLE.small_text_size)
             .on_input(move |d| wrap(Msg::Description(d)))
             .on_submit(wrap(Msg::Accept))
             .boxed();
     }
-    let label: Element<'a, M> = if text.is_empty() {
+    let label: Element<'a, M> = if text.is_empty() && id.is_some() && style::is_touch() {
+        placeholder(NO_DESCRIPTION)
+    } else if text.is_empty() {
         // Still a target to click: one empty line.
         space()
             .width(Length::Fill)
@@ -714,10 +736,12 @@ pub fn times_editor<'a, M: Clone + 'static>(
         col = col.push(
             row![
                 small("Sync as").width(LABEL_WIDTH),
-                pick_list(t.mode, modes.to_vec(), SyncMode::to_string)
-                    .on_select(move |m| wrap(Msg::Mode(m)))
-                    .text_size(STYLE.small_text_size)
-                    .menu_height(style::menu_height(modes.len(), STYLE.small_text_size)),
+                style::drop_down_sized(
+                    modes.to_vec(),
+                    t.mode,
+                    move |m| wrap(Msg::Mode(m)),
+                    STYLE.small_text_size,
+                ),
             ]
             .spacing(STYLE.spacing)
             .align_y(Alignment::Center)
@@ -790,9 +814,24 @@ fn overlap_warning<'a, M: 'a>(
     col
 }
 
+/// Save, if there is something to press it for, and Cancel under an editor
+/// on a touch screen, which has no Enter and Escape.
+pub fn touch_buttons<'a, M: Clone + 'a>(save: Option<M>, cancel: M) -> Option<Element<'a, M>> {
+    style::is_touch().then(|| {
+        row![
+            save.map(|m| small_button("Save").on_press(m)),
+            small_button("Cancel").on_press(cancel),
+        ]
+        .spacing(STYLE.spacing)
+        .boxed()
+    })
+}
+
 /// What the open editor of entry `id` has to say under it: why it cannot
 /// save, "Checking…", the provider's linked changes, an overlap; the times
 /// add Save and Cancel, or over an overlap Adjust, Save anyway and Cancel.
+/// On a touch screen, without Enter and Escape, the description has Save and
+/// Cancel too, and the names, where a pick saves, Cancel.
 pub fn notice<'a, M: Clone + 'static>(
     id: EntryId,
     editing: Option<&'a InlineEdit>,
@@ -803,10 +842,17 @@ pub fn notice<'a, M: Clone + 'static>(
 ) -> Option<Element<'a, M>> {
     let edit = open_for(editing, id)?;
     let Field::Times(t) = &edit.field else {
-        return edit.problem.as_ref().map(|p| small(p.clone()).boxed());
+        let problem = edit.problem.as_ref().map(|p| small(p.clone()));
+        let save = matches!(edit.field, Field::Description(_)).then(|| wrap(Msg::Accept));
+        let buttons = touch_buttons(save, edit.cancel(wrap));
+        return (problem.is_some() || buttons.is_some()).then(|| {
+            column![problem, buttons]
+                .spacing(STYLE.spacing / 2.0)
+                .boxed()
+        });
     };
     let mut col: Column<Element<'a, M>> = column![].spacing(STYLE.spacing / 2.0);
-    let mut save = Some(button(small("Save")));
+    let mut save = Some(small_button("Save"));
     let mut buttons = row![].spacing(STYLE.spacing);
     match t.check(&edit.original, core, now) {
         Err(problem) => col = col.push(small(problem).boxed()),
@@ -819,10 +865,10 @@ pub fn notice<'a, M: Clone + 'static>(
                 match &preview.overlap {
                     Some(o) => {
                         col = col.push(overlap_warning(o, &core.provider_name, time).boxed());
-                        buttons = buttons.push(button(small("Adjust")).on_press(wrap(Msg::Adjust)));
+                        buttons = buttons.push(small_button("Adjust").on_press(wrap(Msg::Adjust)));
                         save = o
                             .allowed
-                            .then(|| button(small("Save anyway")).on_press(wrap(Msg::SaveAnyway)));
+                            .then(|| small_button("Save anyway").on_press(wrap(Msg::SaveAnyway)));
                     }
                     None => save = save.map(|s| s.on_press(wrap(Msg::Accept))),
                 }
@@ -831,13 +877,14 @@ pub fn notice<'a, M: Clone + 'static>(
     }
     let buttons = buttons
         .extend(save)
-        .push(button(small("Cancel")).on_press(edit.cancel(wrap)));
+        .push(small_button("Cancel").on_press(edit.cancel(wrap)));
     Some(col.push(buttons.boxed()).boxed())
 }
 
 /// `content` (an open editor's entry or value, with its notice): presses
-/// inside it do not count as a click elsewhere for [`root`]. Plain content
-/// without `open`.
+/// inside it do not count as a click elsewhere for [`root`]. On a touch
+/// screen iced scrolls all of it, not only its field, above the keyboard.
+/// Plain content without `open`.
 pub fn area<'a, M: Clone + 'a>(
     content: impl iced::widget::Widget<M> + 'a,
     open: Option<&Dismissal>,
@@ -879,6 +926,7 @@ pub fn root_with<'a, M: Clone + 'a>(
             content,
             role: Role::Root {
                 inside: d.inside.clone(),
+                outside: d.outside.clone(),
                 escape: escape(d.serial),
                 away: away(d.serial),
             },
@@ -908,12 +956,63 @@ enum Role<M> {
     /// Sends `escape` on Escape and `away` on presses no area marked.
     Root {
         inside: Arc<AtomicBool>,
+        outside: Arc<Mutex<Option<(touch::Finger, Point)>>>,
         escape: M,
         away: M,
     },
     Layer {
         covered: bool,
     },
+}
+
+/// Passes an operation on, with the bounds of the whole area for its fields.
+struct WholeArea<'a> {
+    operation: &'a mut dyn Operation,
+    bounds: Rectangle,
+}
+
+impl Operation for WholeArea<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let bounds = self.bounds;
+        self.operation
+            .traverse(&mut |operation| operate(&mut WholeArea { operation, bounds }));
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle, viewport: &Rectangle) {
+        self.operation.container(id, bounds, viewport);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Size,
+        translation: Vector,
+        state: &mut dyn Scrollable,
+    ) {
+        self.operation
+            .scrollable(id, bounds, content, translation, state);
+    }
+
+    fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        self.operation.focusable(id, self.bounds, state);
+    }
+
+    fn text_input(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn TextInput) {
+        self.operation.text_input(id, bounds, state);
+    }
+
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &mut dyn Text) {
+        self.operation.text(id, bounds, text);
+    }
+
+    fn custom(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
+        self.operation.custom(id, bounds, state);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn is_press(event: &Event) -> bool {
@@ -972,8 +1071,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        self.content
-            .operate(tree, layout, viewport, renderer, operation);
+        let bounds = layout.bounds();
+        let fits = bounds.height <= viewport.height;
+        if matches!(self.role, Role::Area(_)) && style::is_touch() && fits {
+            let mut whole = WholeArea { operation, bounds };
+            self.content
+                .operate(tree, layout, viewport, renderer, &mut whole);
+        } else {
+            self.content
+                .operate(tree, layout, viewport, renderer, operation);
+        }
     }
 
     fn update(
@@ -1005,13 +1112,34 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
             }
             Role::Layer { .. } => {}
         }
-        self.content
-            .update(tree, event, layout, cursor, renderer, shell, viewport);
-        if let Role::Root { inside, away, .. } = &self.role
-            && press
-            && !inside.load(Ordering::Relaxed)
+        // Before the content's messages for the same tap.
+        if let Role::Root { outside, away, .. } = &self.role
+            && let Event::Touch(
+                touch::Event::FingerLifted { id, position }
+                | touch::Event::FingerLost { id, position },
+            ) = event
+            && let Some((_, origin)) = lock(outside).take_if(|(finger, _)| finger == id)
+            && matches!(event, Event::Touch(touch::Event::FingerLifted { .. }))
+            && origin.distance(*position) <= TAP_SLOP
         {
             shell.publish(away.clone());
+        }
+        self.content
+            .update(tree, event, layout, cursor, renderer, shell, viewport);
+        if let Role::Root {
+            inside,
+            outside,
+            away,
+            ..
+        } = &self.role
+            && press
+        {
+            let away = (!inside.load(Ordering::Relaxed)).then_some(away);
+            if let Event::Touch(touch::Event::FingerPressed { id, position }) = event {
+                *lock(outside) = away.map(|_| (*id, *position));
+            } else if let Some(away) = away {
+                shell.publish(away.clone());
+            }
         }
     }
 
@@ -1043,7 +1171,6 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
 
 #[cfg(test)]
 mod tests {
-    use iced::advanced::widget::Id;
     use iced::keyboard::Key;
     use iced::keyboard::key::Named;
     use iced::widget::column;
@@ -1502,7 +1629,7 @@ mod tests {
         root(
             column![
                 inside,
-                button(text("outside")).on_press(Probe::Outside),
+                iced::widget::button(text("outside")).on_press(Probe::Outside),
                 container(text("blank")).padding(20)
             ],
             Some(&edit.dismissal),

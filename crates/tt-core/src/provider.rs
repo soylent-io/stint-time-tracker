@@ -176,6 +176,8 @@ pub struct CredentialField {
     pub label: String,
     /// Masked in the UI.
     pub secret: bool,
+    /// A web address (the keyboard for it on phones).
+    pub url: bool,
 }
 
 /// Static onboarding information (no network).

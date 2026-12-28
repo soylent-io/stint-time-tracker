@@ -3,7 +3,7 @@
 //! time), and Take a break / End break.
 
 use iced::widget::Widget as _;
-use iced::widget::{Row, column, container, pick_list, row, text};
+use iced::widget::{column, container, row, text};
 use iced::{Alignment, Element, Length};
 use jiff::{SignedDuration, Timestamp};
 use tt_core::breaks;
@@ -13,7 +13,7 @@ use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
 use super::inline_edit::{self, InlineEdit, Target};
-use super::style::{self, ACTION_WIDTH, STYLE, action_button, small};
+use super::style::{self, STYLE, action_button, small};
 use super::time_input::{self, TimeInput};
 
 /// Widget id of the running entry's summary.
@@ -31,6 +31,8 @@ pub enum Msg {
     EndBreak,
     /// The in-place editor (handled by the app).
     Inline(inline_edit::Msg),
+    /// Show why something is not possible (handled by the app).
+    Explain(String),
 }
 
 /// "Stop at" input while the user picks an earlier end.
@@ -77,7 +79,7 @@ impl RunningView {
         match msg {
             Msg::StopAt(on) => time_input::toggle(&mut self.stop_at, on, now),
             Msg::Time(m) => time_input::edit(&mut self.stop_at, m),
-            Msg::Inline(_) => {}
+            Msg::Inline(_) | Msg::Explain(_) => {}
             Msg::TakeBreak(break_type) => {
                 entry.filter(|e| !e.is_break())?;
                 return Some(Command::TakeBreak {
@@ -115,16 +117,15 @@ fn break_control<'a, M: Clone + 'static>(
             "Take a break",
             Some(wrap(Msg::TakeBreak(only.name.clone()))),
         ),
-        several => pick_list(None::<BreakType>, several.to_vec(), BreakType::to_string)
-            .on_select(move |t| wrap(Msg::TakeBreak(t.name)))
-            .placeholder("Take a break…")
-            .text_size(STYLE.small_text_size)
-            .menu_height(super::style::menu_height(
-                several.len(),
-                STYLE.small_text_size,
-            ))
-            .width(ACTION_WIDTH)
-            .boxed(),
+        several => style::drop_down_sized(
+            several.to_vec(),
+            None::<BreakType>,
+            move |t: BreakType| wrap(Msg::TakeBreak(t.name)),
+            STYLE.small_text_size,
+        )
+        .placeholder("Take a break…")
+        .width(Length::Fill)
+        .boxed(),
     })
 }
 
@@ -145,12 +146,18 @@ pub fn elapsed<'a, M: Clone + 'a>(
 }
 
 /// The middle of the top row: the start at the left, the names over the
-/// description filling the rest.
+/// description filling the rest; `compact`: one under the other.
 pub fn layout<'a, M: 'a>(
     start: impl iced::widget::Widget<M> + 'a,
     names: impl iced::widget::Widget<M> + 'a,
     description: impl iced::widget::Widget<M> + 'a,
-) -> Row<Element<'a, M>> {
+    compact: bool,
+) -> Element<'a, M> {
+    if compact {
+        return column![start.boxed(), names.boxed(), description.boxed()]
+            .width(Length::Fill)
+            .boxed();
+    }
     row![
         start.boxed(),
         column![names.boxed(), description.boxed()]
@@ -159,6 +166,7 @@ pub fn layout<'a, M: 'a>(
     ]
     .spacing(STYLE.spacing)
     .align_y(Alignment::Center)
+    .boxed()
 }
 
 /// The middle of the top row: elapsed time and start, names on one line
@@ -174,6 +182,7 @@ pub fn summary<'a, M: Clone + 'static>(
     edit_blocked: Option<&str>,
     editing: Option<&'a InlineEdit>,
     core: &AppState,
+    compact: bool,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let inline = move |m| wrap(Msg::Inline(m));
@@ -195,8 +204,9 @@ pub fn summary<'a, M: Clone + 'static>(
             editing,
             inline,
         ),
+        compact,
     );
-    let content = style::blocked(content, edit_blocked);
+    let content = style::blocked(content, edit_blocked, |reason| wrap(Msg::Explain(reason)));
     let col = column![content]
         .push(inline_edit::notice(entry.id, editing, core, now, time, inline).boxed())
         .spacing(STYLE.spacing / 2.0);
@@ -208,28 +218,27 @@ pub fn summary<'a, M: Clone + 'static>(
 }
 
 /// The right of the top row: Stop over "Stop at…" and the break control;
-/// while an end is being chosen, Stop (at that end) over Cancel.
+/// while an end is being chosen, Stop (at that end) over Cancel. Side by
+/// side when `compact`.
 pub fn actions<'a, M: Clone + 'static>(
     state: &RunningView,
     entry: &TimeEntry,
     now: Timestamp,
     break_types: &[BreakType],
+    compact: bool,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    let col = if state.stop_at.is_some() {
+    let mut buttons = Vec::new();
+    if state.stop_at.is_some() {
         let ok = state.end(entry, now).is_ok();
-        column![
-            action_button("Stop", ok.then(|| wrap(Msg::Stop))),
-            action_button("Cancel", Some(wrap(Msg::StopAt(false)))),
-        ]
+        buttons.push(action_button("Stop", ok.then(|| wrap(Msg::Stop))));
+        buttons.push(action_button("Cancel", Some(wrap(Msg::StopAt(false)))));
     } else {
-        column![
-            action_button("Stop", Some(wrap(Msg::Stop))),
-            action_button("Stop at…", Some(wrap(Msg::StopAt(true)))),
-        ]
-        .push(break_control(entry, break_types, wrap).boxed())
-    };
-    col.spacing(STYLE.spacing / 2.0).boxed()
+        buttons.push(action_button("Stop", Some(wrap(Msg::Stop))));
+        buttons.push(action_button("Stop at…", Some(wrap(Msg::StopAt(true)))));
+        buttons.extend(break_control(entry, break_types, wrap));
+    }
+    style::actions(buttons, compact)
 }
 
 /// The end time input and why it is not allowed, while "Stop at…" is open.
@@ -280,8 +289,8 @@ mod tests {
         // Leaked: lives as long as the test's widgets.
         let core: &'static AppState = Box::leak(Box::default());
         iced::widget::column![row![
-            summary(e, now, H24, None, None, None, core, |m| m),
-            actions(state, e, now, types, |m| m)
+            summary(e, now, H24, None, None, None, core, false, |m| m),
+            actions(state, e, now, types, false, |m| m)
         ]]
         .push(stop_at(state, e, now, |m| m).boxed())
         .boxed()
@@ -329,6 +338,7 @@ mod tests {
             None,
             Some(&edit),
             &core,
+            false,
             |m| m,
         ));
         assert!(ui.find(Id::new(inline_edit::START_TIME_ID)).is_ok());
@@ -351,6 +361,7 @@ mod tests {
             Some("No"),
             None,
             &core,
+            false,
             |m| m,
         ));
         ui.click(Id::new(SUMMARY_ID)).unwrap();
@@ -383,10 +394,13 @@ mod tests {
 
     #[test]
     fn action_buttons_share_one_width() {
-        let mut ui = iced_test::simulator(iced::widget::column![
-            action_button("Stop", Some(())),
-            action_button("Stop at…", Some(())),
-        ]);
+        let mut ui = iced_test::simulator(style::actions(
+            vec![
+                action_button("Stop", Some(())),
+                action_button("Stop at…", Some(())),
+            ],
+            false,
+        ));
         // The labels fill their buttons, so equal label boxes mean equal buttons.
         let a = ui.find("Stop").unwrap().bounds();
         let b = ui.find("Stop at…").unwrap().bounds();

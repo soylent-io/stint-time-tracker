@@ -702,6 +702,7 @@ fn fake_info() -> ProviderInfo {
                 key: "api_key".into(),
                 label: "API key".into(),
                 secret: true,
+                url: false,
             }],
         },
         capabilities: Capabilities {
@@ -2187,6 +2188,7 @@ mod idle;
 mod local_catalog;
 mod pomodoro;
 mod screens;
+mod touch;
 mod tray;
 
 /// The main window's top row, footer divider and status line, laid out at

@@ -1,7 +1,7 @@
 //! Settings window: general settings and accounts.
 
 use iced::widget::Widget as _;
-use iced::widget::{Row, button, checkbox, column, container, row, rule, scrollable};
+use iced::widget::{Row, button, column, container, row, rule, scrollable};
 use iced::{Alignment, Element, Length};
 use tt_core::idle::{AtEvent, AwayAction, OnReturn, THRESHOLD_MINUTES, Trigger};
 use tt_core::model::AccountId;
@@ -12,8 +12,9 @@ use tt_core::worker::{AccountView, AppState};
 use super::connect::{self, Flow};
 use super::local_catalog;
 use super::style::{
-    STYLE, body, dialog_button, dialog_buttons, dimmed_drop_down, disabled, drop_down,
-    drop_down_width, label_width, labeled, small, text_width, title,
+    PerStyle, STYLE, body, body_button, check, dialog_button, dialog_buttons, dimmed_drop_down,
+    disabled, drop_down, drop_down_width, flow, is_touch, label_width, labeled, labeled_row, small,
+    small_button, text_width, this_device, title, warning,
 };
 use crate::app::{Message, Owner, StatusSetting};
 
@@ -31,8 +32,8 @@ pub const AWAY_ID: &str = "settings-away";
 /// "120 min") on one line in this OS's font and text size, plus the padding
 /// and a pixel to spare (text laid out in exactly its width may wrap).
 pub fn min_width() -> f32 {
-    static WIDTH: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *WIDTH.get_or_init(|| {
+    static WIDTH: PerStyle = PerStyle::new();
+    WIDTH.get_or_init(|| {
         let text = |s| text_width(s, STYLE.text_size);
         let idle_row = label_width()
             + drop_down_width(&AtEvent::ALL)
@@ -81,10 +82,12 @@ fn settings_connect(msg: connect::Msg) -> Message {
 
 fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     let start_at_login = (!view.os.is_mobile()).then(|| {
-        checkbox(view.settings.start_at_login)
-            .label("Start at login")
-            .on_toggle(Message::StartAtLoginToggled)
-            .text_size(STYLE.text_size)
+        check(
+            view.settings.start_at_login,
+            "Start at login",
+            STYLE.text_size,
+            Message::StartAtLoginToggled,
+        )
     });
     let mut col = column![
         title("General"),
@@ -100,36 +103,41 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     ]
     .spacing(STYLE.spacing);
     if view.os == Os::MacOs {
-        col = col.push(
-            checkbox(view.settings.menu_bar_only)
-                .label("Menu bar only (no Dock icon while windows are closed)")
-                .on_toggle(Message::MenuBarOnlyToggled)
-                .text_size(STYLE.text_size)
-                .boxed(),
-        );
+        col = col.push(check(
+            view.settings.menu_bar_only,
+            "Menu bar only (no Dock icon while windows are closed)",
+            STYLE.text_size,
+            Message::MenuBarOnlyToggled,
+        ));
     }
     if view.breaks_supported {
-        col = col.push(
-            checkbox(view.settings.use_breaks)
-                .label(USE_BREAKS)
-                .on_toggle(Message::UseBreaks)
-                .text_size(STYLE.text_size)
-                .boxed(),
-        );
+        col = col.push(check(
+            view.settings.use_breaks,
+            USE_BREAKS,
+            STYLE.text_size,
+            Message::UseBreaks,
+        ));
     }
     if view.status_settings {
         let toggle = |label, on, setting| {
-            checkbox(on)
-                .label(label)
-                .on_toggle(move |on| Message::StatusSetting(setting, on))
-                .text_size(STYLE.text_size)
+            check(on, label, STYLE.text_size, move |on| {
+                Message::StatusSetting(setting, on)
+            })
         };
         let s = view.settings;
-        col = col.push(toggle(SHOW_TIME, s.show_time, StatusSetting::ShowTime).boxed());
+        col = col.push(toggle(SHOW_TIME, s.show_time, StatusSetting::ShowTime));
         if s.show_time {
             col = col
-                .push(toggle(SHOW_SECONDS, s.show_seconds, StatusSetting::ShowSeconds).boxed())
-                .push(toggle(SHOW_PROJECT, s.show_project, StatusSetting::ShowProject).boxed());
+                .push(toggle(
+                    SHOW_SECONDS,
+                    s.show_seconds,
+                    StatusSetting::ShowSeconds,
+                ))
+                .push(toggle(
+                    SHOW_PROJECT,
+                    s.show_project,
+                    StatusSetting::ShowProject,
+                ));
         }
     }
     if let Some(hint) = &view.tray_hint {
@@ -176,7 +184,11 @@ impl AccountChoice {
             a.account.display_name, identity.person, identity.organization
         );
         if a.account.needs_attention.is_some() {
-            label.push_str(" ⚠");
+            label.push_str(if is_touch() {
+                " (needs attention)"
+            } else {
+                " ⚠"
+            });
         }
         Self::Account(a.account.id, label)
     }
@@ -201,7 +213,7 @@ pub fn account_selector<'a, M: Clone + 'a>(
     if !core.providers.is_empty() {
         choices.push(AccountChoice::AddNew);
     }
-    labeled(
+    labeled_row(
         ACCOUNT_LABEL,
         drop_down(choices, selected, on_choose).placeholder("Choose…"),
     )
@@ -210,33 +222,29 @@ pub fn account_selector<'a, M: Clone + 'a>(
 /// Remove confirmation text: names lost changes before anything is deleted.
 pub fn remove_question(account: &AccountView) -> String {
     let name = &account.account.display_name;
+    let stay = format!("Entries stay on {}.", this_device());
     match account.pending {
-        0 => format!("Remove {name}? Entries stay on this computer."),
-        1 => {
-            format!("Remove {name}? 1 unsynced change will be lost. Entries stay on this computer.")
-        }
-        n => format!(
-            "Remove {name}? {n} unsynced changes will be lost. Entries stay on this computer."
-        ),
+        0 => format!("Remove {name}? {stay}"),
+        1 => format!("Remove {name}? 1 unsynced change will be lost. {stay}"),
+        n => format!("Remove {name}? {n} unsynced changes will be lost. {stay}"),
     }
 }
 
 fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, Message> {
     let identity = &a.account.identity;
     let mut col: iced::widget::Column<Element<'a, Message>> = column![].spacing(4);
-    for warning in &identity.warnings {
-        col = col.push(small(format!("⚠ {warning}")).boxed());
+    for text in &identity.warnings {
+        col = col.push(warning(text, STYLE.small_text_size));
     }
     if let Some(reason) = &a.account.needs_attention {
-        col = col.push(
+        col = col.push(flow(
             row![
-                small(format!("⚠ Needs attention: {reason}")),
-                button(small("Enter new credentials")).on_press(Message::Reconnect(a.account.id)),
+                warning(format!("Needs attention: {reason}"), STYLE.small_text_size),
+                small_button("Enter new credentials").on_press(Message::Reconnect(a.account.id)),
             ]
             .spacing(STYLE.spacing)
-            .align_y(Alignment::Center)
-            .boxed(),
-        );
+            .align_y(Alignment::Center),
+        ));
     }
     let modes = view
         .core
@@ -246,15 +254,12 @@ fn account_row<'a>(view: &SettingsView<'a>, a: &'a AccountView) -> Element<'a, M
         .map_or_default(|p| p.capabilities.sync_modes.clone());
     if modes.len() > 1 {
         let id = a.account.id;
-        col = col.push(
-            labeled(
-                "Default sync mode",
-                drop_down(modes, Some(a.account.default_sync_mode), move |m| {
-                    Message::DefaultSyncMode(id, m)
-                }),
-            )
-            .boxed(),
-        );
+        col = col.push(labeled(
+            "Default sync mode",
+            drop_down(modes, Some(a.account.default_sync_mode), move |m| {
+                Message::DefaultSyncMode(id, m)
+            }),
+        ));
     }
     if view.confirm_remove == Some(a.account.id) {
         col = col.push(
@@ -285,10 +290,10 @@ fn accounts<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     .push(
         current
             .filter(|a| view.confirm_remove != Some(a.account.id))
-            .map(|a| button(body("Remove")).on_press(Message::AskRemove(Some(a.account.id))))
+            .map(|a| body_button("Remove").on_press(Message::AskRemove(Some(a.account.id))))
             .boxed(),
     );
-    let mut col = column![title("Accounts"), selector]
+    let mut col = column![title("Accounts"), flow(selector)]
         .push(current.map(|a| account_row(view, a)).boxed())
         .spacing(STYLE.spacing);
     if core.providers.is_empty() {
@@ -316,10 +321,7 @@ fn connect_dialog<'a>(flow: &'a Flow, core: &'a AppState) -> Element<'a, Message
             settings_connect,
         )
     };
-    super::style::dialog(scrollable(
-        iced::widget::container(steps).padding([0.0, STYLE.spacing]),
-    ))
-    .boxed()
+    super::style::tall_dialog(steps).boxed()
 }
 
 /// Threshold choices in minutes (range 1–120).
@@ -365,7 +367,7 @@ fn away_row<'a>(
     } else {
         disabled(on_return.style(dimmed_drop_down))
     };
-    labeled(
+    labeled_row(
         label,
         drop_down(AtEvent::ALL, Some(action.at_event), move |at_event| {
             send(AwayAction { at_event, ..action })
@@ -407,13 +409,12 @@ fn idle<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
     ]
     .spacing(STYLE.spacing);
     if view.breaks_supported && view.settings.use_breaks {
-        col = col.push(
-            checkbox(settings.record_as_break)
-                .label(IDLE_AS_BREAK)
-                .on_toggle(Message::IdleAsBreak)
-                .text_size(STYLE.text_size)
-                .boxed(),
-        );
+        col = col.push(check(
+            settings.record_as_break,
+            IDLE_AS_BREAK,
+            STYLE.text_size,
+            Message::IdleAsBreak,
+        ));
         if settings.record_as_break {
             col = col.push(
                 small(

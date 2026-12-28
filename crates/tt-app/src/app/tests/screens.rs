@@ -4,14 +4,15 @@ use super::*;
 use crate::ui::{inline_edit, local_catalog, running_entry, start_form};
 
 /// An app with its main window open and a core.
-struct Phone {
-    app: App,
-    id: window::Id,
-    rx: tokio::sync::mpsc::UnboundedReceiver<Command>,
+pub(super) struct Phone {
+    pub(super) app: App,
+    pub(super) id: window::Id,
+    pub(super) rx: tokio::sync::mpsc::UnboundedReceiver<Command>,
     _dir: tempfile::TempDir,
 }
 
-fn phone_with(os: Os, onboarding_done: bool) -> Phone {
+pub(super) fn phone_with(os: Os, onboarding_done: bool) -> Phone {
+    ui::testing::use_style(os);
     let dir = tempfile::tempdir().unwrap();
     let mut deps = Deps {
         os,
@@ -34,7 +35,7 @@ fn phone() -> Phone {
     phone_with(Os::Android, true)
 }
 
-fn catalog_state() -> AppState {
+pub(super) fn catalog_state() -> AppState {
     AppState {
         catalog: super::local_catalog::catalog().into(),
         ..state(vec![])

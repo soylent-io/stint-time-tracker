@@ -93,7 +93,10 @@ fn timezone(me: &Me) -> Result<TimeZone> {
     }
     TimeZone::get(name).map_err(|_| ProviderError::Rejected {
         status: 400,
-        message: format!("Kimai's time zone {name:?} is unknown on this computer"),
+        message: format!(
+            "Kimai's time zone {name:?} is unknown on {}",
+            tt_core::os::Os::current().this_device()
+        ),
     })
 }
 
@@ -336,11 +339,13 @@ impl Provider for Kimai {
                     key: SERVER.into(),
                     label: "Server URL".into(),
                     secret: false,
+                    url: true,
                 },
                 CredentialField {
                     key: TOKEN.into(),
                     label: "API token".into(),
                     secret: true,
+                    url: false,
                 },
             ],
         }

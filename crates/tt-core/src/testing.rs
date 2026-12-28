@@ -219,6 +219,7 @@ impl Provider for FakeProvider {
                 key: "api_key".into(),
                 label: "API key".into(),
                 secret: true,
+                url: false,
             }],
         }
     }

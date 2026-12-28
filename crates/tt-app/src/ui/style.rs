@@ -17,13 +17,15 @@ pub struct Style {
     /// and between the content and the right edge (or the history's
     /// scrollbar, which then sits at the window's right edge).
     pub side: f32,
+    /// Least width and height of a control; 0 with a pointer.
+    pub touch: f32,
 }
 
-pub const fn for_os(os: Os) -> Style {
+/// The style of `os`.
+pub const fn for_os(os: Os) -> &'static Style {
     match os {
         // AppKit: 13 pt system font, 20 pt window margins.
-        // iOS and Android: desktop sizes until the touch layout.
-        Os::MacOs | Os::Ios => Style {
+        Os::MacOs => &Style {
             spacing: 8.0,
             padding: 20.0,
             text_size: 13.0,
@@ -31,9 +33,10 @@ pub const fn for_os(os: Os) -> Style {
             title_size: 20.0,
             edge: 6.0,
             side: 16.0,
+            touch: 0.0,
         },
         // Fluent: 14 px body, 12 px caption.
-        Os::Windows => Style {
+        Os::Windows => &Style {
             spacing: 8.0,
             padding: 16.0,
             text_size: 14.0,
@@ -41,9 +44,10 @@ pub const fn for_os(os: Os) -> Style {
             title_size: 20.0,
             edge: 6.0,
             side: 12.0,
+            touch: 0.0,
         },
         // GNOME/KDE: ~14.7 px (11 pt) body.
-        Os::Linux | Os::Android => Style {
+        Os::Linux => &Style {
             spacing: 6.0,
             padding: 18.0,
             text_size: 14.0,
@@ -51,11 +55,177 @@ pub const fn for_os(os: Os) -> Style {
             title_size: 20.0,
             edge: 5.0,
             side: 14.0,
+            touch: 0.0,
+        },
+        // UIKit: 17 pt body, 15 pt subheadline, 44 pt controls.
+        Os::Ios => &Style {
+            spacing: 8.0,
+            padding: 16.0,
+            text_size: 17.0,
+            small_text_size: 15.0,
+            title_size: 22.0,
+            edge: 8.0,
+            side: 16.0,
+            touch: 44.0,
+        },
+        // Material: 16 sp body, 14 sp, 48 dp controls.
+        Os::Android => &Style {
+            spacing: 8.0,
+            padding: 16.0,
+            text_size: 16.0,
+            small_text_size: 14.0,
+            title_size: 22.0,
+            edge: 8.0,
+            side: 16.0,
+            touch: 48.0,
         },
     }
 }
 
-pub const STYLE: Style = for_os(Os::current());
+/// The [`Style`] in use: that of this OS; tests choose another one with
+/// [`testing::use_style`](super::testing::use_style).
+#[derive(Debug, Clone, Copy)]
+pub struct CurrentStyle;
+
+pub static STYLE: CurrentStyle = CurrentStyle;
+
+impl std::ops::Deref for CurrentStyle {
+    type Target = Style;
+
+    fn deref(&self) -> &Style {
+        for_os(style_os())
+    }
+}
+
+#[cfg(not(test))]
+const fn style_os() -> Os {
+    Os::current()
+}
+
+#[cfg(test)]
+use super::testing::style_os;
+
+/// Controls are made for fingers, not for a pointer.
+pub fn is_touch() -> bool {
+    STYLE.touch > 0.0
+}
+
+/// Narrower main screens get the phone arrangement.
+pub const COMPACT_BELOW: f32 = 600.0;
+
+/// Lower main screens (a phone's with the keyboard open) show only the
+/// history while one of its rows is edited, or only the top while something
+/// there is; the top needs less room.
+pub const HISTORY_ALONE_BELOW: f32 = 600.0;
+pub const TOP_ALONE_BELOW: f32 = 420.0;
+
+/// `base`, on a touch screen higher so that a line of `size` with it is as
+/// high as a finger needs.
+pub fn touch_padding(size: f32, base: iced::Padding) -> iced::Padding {
+    let vertical = (STYLE.touch - line_height(size)) / 2.0;
+    iced::Padding {
+        top: base.top.max(vertical),
+        bottom: base.bottom.max(vertical),
+        ..base
+    }
+}
+
+/// `content` as part of a pressed area: on a touch screen centered in one
+/// that is large enough for a finger.
+pub fn touchable<'a, M: 'a>(content: impl iced::widget::Widget<M> + 'a) -> iced::Element<'a, M> {
+    if !is_touch() {
+        return content.boxed();
+    }
+    let least = iced::Length::Fit.min(STYLE.touch);
+    iced::widget::container(content.boxed())
+        .width(least)
+        .height(least)
+        .align_y(iced::Alignment::Center)
+        .boxed()
+}
+
+/// The padding of a button or drop-down with text of `size`.
+fn button_padding(size: f32) -> iced::Padding {
+    touch_padding(size, iced::widget::button::DEFAULT_PADDING)
+}
+
+/// A line with a warning. On a touch screen its sign is drawn, because
+/// Android's fonts do not have it.
+pub fn warning<'a, M: 'a>(text: impl std::fmt::Display, size: f32) -> iced::Element<'a, M> {
+    use iced::widget::{row, text as label};
+    if !is_touch() {
+        return label(format!("⚠ {text}")).size(size).boxed();
+    }
+    row![
+        super::icons::icon(super::icons::Icon::Warning),
+        label(text.to_string()).size(size),
+    ]
+    .spacing(STYLE.spacing / 2.0)
+    .align_y(iced::Alignment::Center)
+    .boxed()
+}
+
+/// "this computer", or on a phone or tablet "this device".
+pub fn this_device() -> &'static str {
+    style_os().this_device()
+}
+
+/// A button with small text.
+pub fn small_button<'a, M: 'a>(
+    label: impl iced::widget::text::IntoFragment<'a>,
+) -> iced::widget::Button<'a, M, iced::Element<'a, M>> {
+    let pad = button_padding(STYLE.small_text_size);
+    iced::widget::button(small(label).boxed()).padding(pad)
+}
+
+/// A button with body text.
+pub fn body_button<'a, M: 'a>(
+    label: impl iced::widget::text::IntoFragment<'a>,
+) -> iced::widget::Button<'a, M, iced::Element<'a, M>> {
+    let pad = button_padding(STYLE.text_size);
+    iced::widget::button(body(label).boxed()).padding(pad)
+}
+
+/// A text field with text of `size`.
+pub fn input<'a, M: Clone + 'a>(
+    placeholder: &'a str,
+    value: &'a str,
+    size: f32,
+) -> iced::widget::TextInput<'a, M> {
+    use iced::widget::text_input;
+    text_input(placeholder, value)
+        .size(size)
+        .padding(touch_padding(size, text_input::DEFAULT_PADDING))
+}
+
+/// A checkbox with its label of `size`. On a touch screen the whole line is
+/// a button.
+pub fn check<'a, M: Clone + 'a>(
+    on: bool,
+    label: &'a str,
+    size: f32,
+    toggle: impl Fn(bool) -> M + 'a,
+) -> iced::Element<'a, M> {
+    use iced::widget::checkbox;
+    let check = checkbox(on).label(label).text_size(size);
+    if !is_touch() {
+        return check.on_toggle(toggle).boxed();
+    }
+    // The button toggles, so the box itself has no action; it looks usable.
+    let check = check.size(size * 1.3).style(move |theme, _| {
+        checkbox::primary(theme, checkbox::Status::Active { is_checked: on })
+    });
+    field(check).on_press(toggle(!on)).boxed()
+}
+
+/// `row` in one line; on a touch screen in as many as it needs.
+pub fn flow<'a, M: 'a>(row: iced::widget::Row<iced::Element<'a, M>>) -> iced::Element<'a, M> {
+    if is_touch() {
+        row.wrap().vertical_spacing(STYLE.spacing).boxed()
+    } else {
+        row.boxed()
+    }
+}
 
 /// Body text.
 pub fn body<'a>(s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -82,7 +252,7 @@ pub fn link<'a, M: 'a>(
     label: impl iced::widget::text::IntoFragment<'a>,
     msg: Option<M>,
 ) -> iced::widget::Button<'a, M, iced::Element<'a, M>> {
-    iced::widget::button(small(label).boxed())
+    iced::widget::button(touchable(small(label)))
         .style(iced::widget::button::text)
         .padding(0)
         .on_press_maybe(msg)
@@ -135,7 +305,7 @@ pub fn text_width(s: &str, size: f32) -> f32 {
 /// Width of a [`drop_down`] with these options: iced's pick list is its
 /// widest option, a handle as wide as the text size and its padding.
 pub fn drop_down_width<T: ToString>(options: &[T]) -> f32 {
-    let pad = iced::widget::button::DEFAULT_PADDING;
+    let pad = button_padding(STYLE.text_size);
     widest(options.iter().map(ToString::to_string)) + STYLE.text_size + pad.left + pad.x()
 }
 
@@ -167,16 +337,39 @@ pub const LABELS: [&str; 16] = [
     "Organization",
 ];
 
+/// A measured width, kept for each OS's style (there are several in tests).
+#[derive(Default)]
+pub struct PerStyle([std::sync::OnceLock<f32>; 5]);
+
+impl PerStyle {
+    pub const fn new() -> Self {
+        Self([const { std::sync::OnceLock::new() }; 5])
+    }
+
+    pub fn get_or_init(&self, measure: impl FnOnce() -> f32) -> f32 {
+        *self.0[style_os() as usize].get_or_init(measure)
+    }
+}
+
 /// Width of the label column of label/control lines: the widest of
 /// [`LABELS`] and a pixel to spare (text laid out in exactly its width may
 /// wrap), so every control starts right after it, in one column.
 pub fn label_width() -> f32 {
-    static WIDTH: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *WIDTH.get_or_init(|| (widest(LABELS) + 1.0).ceil())
+    static WIDTH: PerStyle = PerStyle::new();
+    WIDTH.get_or_init(|| (widest(LABELS) + 1.0).ceil())
 }
 
-/// A label in the label column, then its control.
+/// A label in the label column, then its control; on a touch screen under
+/// it when both do not fit in the line.
 pub fn labeled<'a, M: 'a>(
+    label: &'a str,
+    control: impl iced::widget::Widget<M> + 'a,
+) -> iced::Element<'a, M> {
+    flow(labeled_row(label, control))
+}
+
+/// [`labeled`] to add more to; [`flow`] makes it fit.
+pub fn labeled_row<'a, M: 'a>(
     label: &'a str,
     control: impl iced::widget::Widget<M> + 'a,
 ) -> iced::widget::Row<iced::Element<'a, M>> {
@@ -197,7 +390,8 @@ pub fn menu_height(options: usize, text_size: f32) -> f32 {
     #[allow(clippy::cast_precision_loss)] // at most MENU_ROWS
     let rows = options.min(MENU_ROWS) as f32;
     // iced's row: the line plus the pick list's padding (a button's).
-    rows * (line_height(text_size) + iced::widget::button::DEFAULT_PADDING.y())
+    let pad = button_padding(text_size);
+    rows * (line_height(text_size) + pad.y())
 }
 
 /// A drop-down with body text whose open list is [`menu_height`] tall.
@@ -212,10 +406,27 @@ where
     V: std::borrow::Borrow<T> + 'a,
     M: Clone,
 {
-    let height = menu_height(options.borrow().len(), STYLE.text_size);
+    drop_down_sized(options, selected, on_select, STYLE.text_size)
+}
+
+/// [`drop_down`] with text of `size`.
+pub fn drop_down_sized<'a, T, L, V, M>(
+    options: L,
+    selected: Option<V>,
+    on_select: impl Fn(T) -> M + 'a,
+    size: f32,
+) -> iced::widget::PickList<'a, T, L, V, M>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    L: std::borrow::Borrow<[T]> + 'a,
+    V: std::borrow::Borrow<T> + 'a,
+    M: Clone,
+{
+    let height = menu_height(options.borrow().len(), size);
     iced::widget::pick_list(selected, options, T::to_string)
         .on_select(on_select)
-        .text_size(STYLE.text_size)
+        .text_size(size)
+        .padding(button_padding(size))
         .menu_height(height)
 }
 
@@ -262,7 +473,7 @@ pub const DIALOG_BUTTON_PADDING: iced::Padding = iced::Padding {
 
 /// Height of every dialog button.
 pub fn dialog_button_height() -> f32 {
-    line_height(STYLE.text_size) + DIALOG_BUTTON_PADDING.top + DIALOG_BUTTON_PADDING.bottom
+    line_height(STYLE.text_size) + touch_padding(STYLE.text_size, DIALOG_BUTTON_PADDING).y()
 }
 
 /// A dialog's action button: body text and [`DIALOG_BUTTON_PADDING`], so
@@ -272,7 +483,7 @@ pub fn dialog_button<'a, M: Clone + 'a>(
     msg: Option<M>,
 ) -> iced::widget::Button<'a, M, iced::Element<'a, M>> {
     iced::widget::button(body(label).boxed())
-        .padding(DIALOG_BUTTON_PADDING)
+        .padding(touch_padding(STYLE.text_size, DIALOG_BUTTON_PADDING))
         .on_press_maybe(msg)
 }
 
@@ -282,25 +493,55 @@ pub fn dialog_button<'a, M: Clone + 'a>(
 pub fn dialog_buttons<'a, M: Clone + 'a>(
     buttons: impl IntoIterator<Item = iced::widget::Button<'a, M, iced::Element<'a, M>>>,
 ) -> iced::Element<'a, M> {
-    iced::widget::container(
-        iced::widget::Row::with_children(buttons.into_iter().map(iced::Widget::boxed))
-            .spacing(STYLE.spacing),
-    )
-    .width(iced::Length::Fill)
-    .align_x(iced::alignment::Horizontal::Right)
-    .boxed()
+    let row = iced::widget::Row::with_children(buttons.into_iter().map(iced::Widget::boxed))
+        .spacing(STYLE.spacing);
+    let row = if is_touch() {
+        row.wrap()
+            .vertical_spacing(STYLE.spacing)
+            .align_x(iced::alignment::Horizontal::Right)
+            .boxed()
+    } else {
+        row.boxed()
+    };
+    iced::widget::container(row)
+        .width(iced::Length::Fill)
+        .align_x(iced::alignment::Horizontal::Right)
+        .boxed()
 }
 
 /// Width of dialogs shown over a window (less when the window is narrower).
 pub const DIALOG_WIDTH: f32 = 460.0;
 
 /// The frame of a dialog shown over a window: [`DIALOG_WIDTH`] wide, so
-/// its [`dialog_buttons`] row always has room.
+/// its [`dialog_buttons`] row always has room. On a phone, which may be lower
+/// than the dialog, it is a [`tall_dialog`].
 pub fn dialog<'a, M: 'a>(
     content: impl iced::widget::Widget<M> + 'a,
 ) -> iced::widget::Container<'a, iced::Element<'a, M>> {
-    iced::widget::container(content.boxed())
-        .padding(STYLE.padding)
+    if is_touch() {
+        return tall_dialog(content);
+    }
+    dialog_frame(content.boxed()).padding(STYLE.padding)
+}
+
+/// A [`dialog`] that scrolls where the window is too low for it. The bar is
+/// beside the content.
+pub fn tall_dialog<'a, M: 'a>(
+    content: impl iced::widget::Widget<M> + 'a,
+) -> iced::widget::Container<'a, iced::Element<'a, M>> {
+    use iced::widget::{container, scrollable};
+    let (outer, inner) = if is_touch() {
+        (0.0, iced::Padding::new(STYLE.padding))
+    } else {
+        (STYLE.padding, [0.0, STYLE.spacing].into())
+    };
+    dialog_frame(scrollable(container(content).padding(inner)).boxed()).padding(outer)
+}
+
+fn dialog_frame<'a, M: 'a>(
+    content: iced::Element<'a, M>,
+) -> iced::widget::Container<'a, iced::Element<'a, M>> {
+    iced::widget::container(content)
         .width(iced::Length::Fill.max(DIALOG_WIDTH))
         .style(iced::widget::container::bordered_box)
 }
@@ -341,13 +582,17 @@ pub fn ink(c: tt_core::model::Rgb) -> iced::Color {
     }
 }
 
-/// `content` with `text` as its tooltip, at `position`.
+/// `content` with `text` as its tooltip, at `position`; without one on a
+/// touch screen, which has no hover.
 pub fn tooltip_at<'a, M: 'a>(
     content: impl iced::widget::Widget<M> + 'a,
     text: impl Into<String>,
     position: iced::widget::tooltip::Position,
 ) -> iced::Element<'a, M> {
     use iced::widget::container;
+    if is_touch() {
+        return content.boxed();
+    }
     iced::widget::tooltip(
         content,
         container(small(text.into()))
@@ -358,12 +603,15 @@ pub fn tooltip_at<'a, M: 'a>(
     .boxed()
 }
 
-/// `content`, with `reason` (why it is read-only) as its tooltip below it.
-pub fn blocked<'a, M: 'a>(
+/// `content`, with `reason` (why it is read-only) as its tooltip below it;
+/// on a touch screen a tap sends `explain` with it.
+pub fn blocked<'a, M: Clone + 'a>(
     content: impl iced::widget::Widget<M> + 'a,
     reason: Option<&str>,
+    explain: impl FnOnce(String) -> M,
 ) -> iced::Element<'a, M> {
     match reason {
+        Some(reason) if is_touch() => field(content).on_press(explain(reason.to_owned())).boxed(),
         Some(reason) => tooltip_at(content, reason, iced::widget::tooltip::Position::Bottom),
         None => content.boxed(),
     }
@@ -377,19 +625,38 @@ pub fn with_tooltip<'a, M: 'a>(
     tooltip_at(content, text, iced::widget::tooltip::Position::Top)
 }
 
-/// Width of the buttons at the right of the main window's top row.
-pub const ACTION_WIDTH: f32 = 110.0;
-
-/// A top-row button: fixed width, centered label.
+/// A top-row button, centered label; [`actions`] sets its width.
 pub fn action_button<'a, M: Clone + 'a>(label: &'a str, msg: Option<M>) -> iced::Element<'a, M> {
     iced::widget::button(
         body(label)
             .width(iced::Length::Fill)
             .align_x(iced::alignment::Horizontal::Center),
     )
-    .width(ACTION_WIDTH)
+    .padding(button_padding(STYLE.text_size))
+    .width(iced::Length::Fill)
     .on_press_maybe(msg)
     .boxed()
+}
+
+/// The [`action_button`]s: one under the other, or `compact` two in a line.
+pub fn actions<'a, M: 'a>(
+    buttons: Vec<iced::Element<'a, M>>,
+    compact: bool,
+) -> iced::Element<'a, M> {
+    use iced::widget::{Column, Row};
+    if !compact {
+        return Column::with_children(buttons)
+            .spacing(STYLE.spacing / 2.0)
+            .width(if is_touch() { 150.0 } else { 110.0 })
+            .boxed();
+    }
+    let mut lines = Column::new().spacing(STYLE.spacing);
+    let mut buttons = buttons.into_iter().peekable();
+    while buttons.peek().is_some() {
+        let line = buttons.by_ref().take(2);
+        lines = lines.push(Row::with_children(line).spacing(STYLE.spacing).boxed());
+    }
+    lines.boxed()
 }
 
 /// A value that opens its in-place editor on a click: transparent, the
@@ -398,7 +665,7 @@ pub fn field<'a, M: Clone + 'a>(
     content: impl iced::widget::Widget<M> + 'a,
 ) -> iced::widget::Button<'a, M, iced::Element<'a, M>> {
     use iced::widget::button;
-    button(content.boxed())
+    button(touchable(content))
         .padding([1.0, 2.0])
         .style(|theme: &iced::Theme, status| {
             let palette = theme.palette();

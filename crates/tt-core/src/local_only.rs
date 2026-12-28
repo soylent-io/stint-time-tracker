@@ -276,7 +276,10 @@ impl Provider for LocalOnly {
     fn setup_info(&self) -> SetupInfo {
         SetupInfo {
             display_name: DISPLAY_NAME.into(),
-            steps: vec!["Entries stay on this computer. No account is needed.".into()],
+            steps: vec![format!(
+                "Entries stay on {}. No account is needed.",
+                crate::os::Os::current().this_device()
+            )],
             credentials_url: None,
             fields: vec![],
         }

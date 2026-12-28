@@ -8,7 +8,7 @@ use iced::{Element, Length};
 use jiff::Timestamp;
 use tt_core::sync::connectivity::{Connectivity, ErrorKind};
 
-use super::TimeFormat;
+use super::{TimeFormat, style};
 use crate::app::Message;
 
 fn changes(n: usize) -> String {
@@ -86,10 +86,16 @@ pub fn on_click(state: &Connectivity) -> Option<Message> {
 
 pub fn bar<'a>(state: &Connectivity, time: TimeFormat) -> Element<'a, Message> {
     let (icon, label) = label(state, |t| time.clock(t));
-    let content = format!("{icon} {label}");
-    let inner: Element<'a, Message> = match on_click(state) {
-        Some(click) => super::style::link(content, Some(click)).boxed(),
-        None => super::style::small(content).boxed(),
+    let click = on_click(state);
+    let inner: Element<'a, Message> = if icon == "⚠" && style::is_touch() {
+        let text = style::warning(label, style::STYLE.small_text_size);
+        style::field(text).on_press_maybe(click).boxed()
+    } else {
+        let content = format!("{icon} {label}");
+        match click {
+            Some(click) => style::link(content, Some(click)).boxed(),
+            None => style::small(content).boxed(),
+        }
     };
     // Fills the rest of the footer, the status at its right edge.
     container(inner)

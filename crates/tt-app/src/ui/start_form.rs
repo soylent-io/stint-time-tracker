@@ -10,7 +10,7 @@
 use std::fmt;
 
 use iced::widget::Widget as _;
-use iced::widget::{Column, button, column, combo_box, row, text_input};
+use iced::widget::{Column, column, combo_box, row};
 use iced::{Alignment, Element};
 use jiff::Timestamp;
 use tt_core::history::local_date;
@@ -22,7 +22,7 @@ use super::TimeFormat;
 use super::inline_edit::{self, Choice, Dismissal};
 use super::names::client_of;
 use super::running_entry;
-use super::style::{STYLE, action_button, one_line, small};
+use super::style::{STYLE, action_button, actions, input, one_line, small, small_button};
 use super::time_input::{self, TimeInput};
 
 /// Widget id of the description field (focused when the view opens).
@@ -327,6 +327,10 @@ fn start_value<'a, M: Clone + 'static>(
         if let Err(problem) = input.parse("start") {
             col = col.push(small(problem).boxed());
         }
+        col = col.extend(inline_edit::touch_buttons(
+            Some(wrap(Msg::AcceptTime)),
+            wrap(Msg::Cancel(form.dismissal.serial)),
+        ));
         return inline_edit::area(col, Some(&form.dismissal));
     }
     // A closed start time always reads (it is kept only then).
@@ -351,8 +355,8 @@ fn start_value<'a, M: Clone + 'static>(
         None => value,
         Some(_) => row![
             value,
-            button(small("Now"))
-                .style(button::text)
+            small_button("Now")
+                .style(iced::widget::button::text)
                 .on_press(wrap(Msg::Now)),
         ]
         .align_y(Alignment::Center)
@@ -369,17 +373,18 @@ fn project_value<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let label = form.project.to_string();
     if let Some(Editing::Project(state)) = &form.editing {
-        return inline_edit::area(
-            inline_edit::combo(
-                state,
-                &label,
-                None,
-                STYLE.text_size,
-                wrap(Msg::Cancel(form.dismissal.serial)),
-                move |c| wrap(Msg::Pick(c)),
-            ),
-            Some(&form.dismissal),
+        let cancel = wrap(Msg::Cancel(form.dismissal.serial));
+        let combo = inline_edit::combo(
+            state,
+            &label,
+            None,
+            STYLE.text_size,
+            cancel.clone(),
+            move |c| wrap(Msg::Pick(c)),
         );
+        let editor =
+            column![combo, inline_edit::touch_buttons(None, cancel)].spacing(STYLE.spacing / 2.0);
+        return inline_edit::area(editor, Some(&form.dismissal));
     }
     let entry = inline_edit::apply(&TimeEntry::started(now), &form.project, &core.catalog);
     let color = tt_core::catalog::entry_color(&core.catalog, &entry, core.current);
@@ -406,33 +411,31 @@ pub fn top<'a, M: Clone + 'static>(
     pomodoro: bool,
     live: bool,
     cancel: M,
+    compact: bool,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> (Element<'a, M>, Element<'a, M>, Option<Element<'a, M>>) {
     let summary = running_entry::layout(
         start_value(form, core, now, time, wrap),
         project_value(form, core, now, wrap),
-        text_input("Description", &form.description)
+        input("Description", &form.description, STYLE.small_text_size)
             .id(DESCRIPTION_ID)
-            .size(STYLE.small_text_size)
             .on_input_maybe(live.then_some(move |d| wrap(Msg::Description(d))))
             .on_submit_maybe(live.then(|| wrap(Msg::Start))),
+        compact,
     );
     let check = form.check(core, now);
     let enabled = check.is_ok();
-    let actions = column![action_button("Start", enabled.then(|| wrap(Msg::Start)))]
-        .push(
-            pomodoro
-                .then(|| {
-                    action_button(
-                        super::pomodoro::START,
-                        enabled.then(|| wrap(Msg::StartPomodoro)),
-                    )
-                })
-                .boxed(),
-        )
-        .push(action_button("Cancel", Some(cancel)))
-        .spacing(STYLE.spacing / 2.0)
-        .boxed();
+    let mut buttons = vec![action_button("Start", enabled.then(|| wrap(Msg::Start)))];
+    let cancel = action_button("Cancel", Some(cancel));
+    if pomodoro {
+        buttons.push(action_button(
+            super::pomodoro::START,
+            enabled.then(|| wrap(Msg::StartPomodoro)),
+        ));
+    }
+    // In a line of two, the long label gets a line of its own.
+    buttons.insert(if compact { 1 } else { buttons.len() }, cancel);
+    let actions = actions(buttons, compact);
     let mut lines: Vec<Element<'a, M>> = Vec::new();
     if !core.capabilities.backdated_start {
         lines.push(
@@ -457,8 +460,8 @@ pub fn top<'a, M: Clone + 'static>(
             );
             lines.push(
                 row![
-                    button(small("Use now")).on_press(wrap(Msg::Now)),
-                    button(small(format!("Start at {at}"))).on_press(wrap(Msg::StartAtPreviousEnd)),
+                    small_button("Use now").on_press(wrap(Msg::Now)),
+                    small_button(format!("Start at {at}")).on_press(wrap(Msg::StartAtPreviousEnd)),
                 ]
                 .spacing(STYLE.spacing)
                 .boxed(),
@@ -473,7 +476,7 @@ pub fn top<'a, M: Clone + 'static>(
             .spacing(STYLE.spacing / 2.0)
             .boxed()
     });
-    (summary.boxed(), actions, notice)
+    (summary, actions, notice)
 }
 
 /// `content` (the main window) while the view is shown: Escape sends
@@ -586,6 +589,7 @@ mod tests {
             pomodoro,
             true,
             CANCEL,
+            false,
             |m| m,
         );
         let content = iced::widget::column![row![summary, actions]].push(notice.boxed());

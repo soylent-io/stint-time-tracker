@@ -2,10 +2,10 @@
 
 use iced::Element;
 use iced::widget::Widget as _;
-use iced::widget::{checkbox, column, text};
+use iced::widget::{column, text};
 use tt_core::worker::CatchUpOffer;
 
-use super::style::{STYLE, dialog_button, dialog_buttons};
+use super::style::{STYLE, check, dialog_button, dialog_buttons};
 use crate::app::Message;
 
 pub fn question(offer: &CatchUpOffer) -> String {
@@ -62,13 +62,12 @@ pub fn dialog(
                         .boxed(),
                 );
             }
-            col = col.push(
-                checkbox(include_unmatched)
-                    .label("Include entries with unmatched names (sent without those fields)")
-                    .on_toggle(Message::IncludeUnmatched)
-                    .text_size(small)
-                    .boxed(),
-            );
+            col = col.push(check(
+                include_unmatched,
+                "Include entries with unmatched names (sent without those fields)",
+                small,
+                Message::IncludeUnmatched,
+            ));
         }
     }
     let buttons = [

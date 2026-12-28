@@ -347,11 +347,13 @@ impl Provider for Jibble {
                     key: CLIENT_ID.into(),
                     label: "Client ID".into(),
                     secret: false,
+                    url: false,
                 },
                 CredentialField {
                     key: CLIENT_SECRET.into(),
                     label: "Client secret".into(),
                     secret: true,
+                    url: false,
                 },
             ],
         }

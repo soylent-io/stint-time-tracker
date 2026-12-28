@@ -1,6 +1,6 @@
 # iOS and Android
 
-In development: there is no phone layout yet.
+In development: notices in the background and signed builds are missing.
 
 | | iOS | Android |
 |---|---|---|
@@ -18,6 +18,15 @@ The app has one window. Settings, About and Welcome open as screens over the mai
 Android's Back closes the topmost of these: drop-down, dialog or question, editor, Start view, screen. In the welcome screen's connect steps it returns to the choice of account. On the main screen with nothing open it leaves the app; a running entry goes on. While the keyboard is shown, Android uses Back to close it first.
 
 Not on mobile: tray and Quit, start at login, menu bar options, idle detection ("Away from the computer"), a second window.
+
+## Layout and touch
+
+- **Width**: below 600 px the main screen shows the running entry, its buttons and each history row in lines under each other; wider screens keep the desktop's arrangement. Rows with a label and a control break into two lines where they do not fit.
+- **Sizes**: text follows the system's defaults (17 pt on iOS, 16 sp on Android), not the user's text size setting. Every control is at least 44 px high and wide.
+- **Editing**: a tap on a value opens its editor, with **Save** and **Cancel** below it (names are saved by picking one). A tap elsewhere cancels, as on the desktop; scrolling does not.
+- **Keyboard**: on a low screen (a phone with the keyboard open) only the part with the editor is shown, scrolled so that its buttons are visible too. Turning the device closes the keyboard; the typed text stays.
+- **Instead of tooltips**: a tap on a value or icon that cannot be used shows why at the top; a tap on the sync mark shows the sync state.
+- **Icons**: circular arrows fetch from the provider (Refresh); in a history row, the single round arrow starts the entry again and the bin deletes it, after a question; the mark before the times is a check mark for a synced entry and a crossed circle for one not synced.
 
 ## Accounts, connections and backup
 
@@ -87,7 +96,7 @@ On 2026-12-27 and 28:
 | Touch and typing | yes | yes |
 | Running entry survives Home and reopen | yes | yes |
 | Running entry survives a terminated process | yes | yes, also when swiped away |
-| Rotation | yes | yes |
+| Rotation, also on a tablet; typed text is kept | yes | yes, without a tablet |
 | Reopening after the system destroyed the activity | – | yes |
 | Light and dark mode at start | yes | yes |
 | Light/dark switch while open | yes | after reopening |
@@ -95,6 +104,8 @@ On 2026-12-27 and 28:
 | Account secret still there after a restart | yes, in the Keychain only | yes, with a test server |
 | HTTPS works; an untrusted certificate is refused | yes | yes |
 | Plain `http://` server on the local network | yes, connection only | yes, with the warning |
+| Main screen, history rows and Settings fit; Save and Cancel above the keyboard | yes, also on an iPad (A16) | yes |
+| Dates and times typed; server address with its own keyboard | yes | yes |
 | Provider link opens the browser; the form is kept on return | yes; the form was not checked | yes |
 | Clock format changed in the settings shows on return | yes | yes |
 | Start time in a time zone other than the computer's | yes | yes |
@@ -108,9 +119,5 @@ Known problems, with who fixes them:
 | Problem | Owner |
 |---|---|
 | Android: a light/dark switch while the app is on screen shows only after leaving and reopening it. | iced fork |
-| iOS: the keyboard stays open after the form with the focused field closes. Said to be fixed in iced `v26.12.0-rc1`; not checked yet. | iced fork |
 | iOS: winit logs a warning on every event-loop turn; the log filter hides winit's warnings. | iced fork |
-| Texts say "this computer". | change `add-mobile-touch-layout` |
-| Android: the ⚠ icon is missing (no font has it). | change `add-mobile-touch-layout` |
-| Portrait: **Remove** and **Enter new credentials** in Settings are cut off. | change `add-mobile-touch-layout` |
 | Android: text that arrives in a fast burst (`adb shell input text`) loses characters. | iced fork |

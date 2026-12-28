@@ -10,6 +10,15 @@ pub enum Os {
 }
 
 impl Os {
+    /// What texts call the machine the app runs on.
+    pub const fn this_device(self) -> &'static str {
+        if self.is_mobile() {
+            "this device"
+        } else {
+            "this computer"
+        }
+    }
+
     /// The OS this binary was built for.
     pub const fn current() -> Self {
         if cfg!(target_os = "macos") {

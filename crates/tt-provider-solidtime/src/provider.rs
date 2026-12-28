@@ -347,11 +347,13 @@ impl Provider for Solidtime {
                     key: SERVER.into(),
                     label: "Server URL".into(),
                     secret: false,
+                    url: true,
                 },
                 CredentialField {
                     key: TOKEN.into(),
                     label: "API token".into(),
                     secret: true,
+                    url: false,
                 },
             ],
         }

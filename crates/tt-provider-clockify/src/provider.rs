@@ -453,6 +453,7 @@ impl Provider for Clockify {
                 key: API_KEY.into(),
                 label: "API key".into(),
                 secret: true,
+                url: false,
             }],
         }
     }

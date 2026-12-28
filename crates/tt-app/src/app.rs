@@ -942,6 +942,11 @@ impl App {
             Message::Running(ui::running_entry::Msg::Inline(msg))
             | Message::History(ui::history::Msg::Inline(msg))
             | Message::Inline(msg) => self.on_inline(msg),
+            Message::Running(ui::running_entry::Msg::Explain(reason))
+            | Message::History(ui::history::Msg::Explain(reason)) => {
+                self.notice = Some(reason);
+                vec![]
+            }
             Message::Running(msg) => {
                 self.now = jiff::Timestamp::now();
                 if let Some(command) =
@@ -1708,7 +1713,7 @@ impl App {
                 None => iced::widget::space().boxed(),
             },
             WindowKind::About => ui::about::window(!mobile),
-            WindowKind::Main => ui::main_window(&ui::MainView {
+            WindowKind::Main => ui::main_window(ui::MainView {
                 core: &self.core_state,
                 app_commands: match self.tray {
                     _ if mobile => ui::AppCommands::WithoutQuit,

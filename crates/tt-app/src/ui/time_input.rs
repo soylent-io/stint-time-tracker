@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
-use super::style::{STYLE, small};
+use super::style::{self, STYLE, is_touch, small, text_width};
 
 /// The two fields as typed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -103,15 +103,20 @@ pub fn fields<'a, M: Clone + 'a>(
     wrap: impl Fn(Msg) -> M + Copy + 'a,
     submit: Option<M>,
 ) -> Row<Element<'a, M>> {
-    let scale = size / STYLE.text_size;
-    let mut date = text_input("YYYY-MM-DD", &input.date)
-        .size(size)
-        .width(110.0 * scale)
+    let (date_width, time_width) = if is_touch() {
+        // The widest date and time, a cursor and the field's padding.
+        let fit = |s| text_width(s, size) + text_input::DEFAULT_PADDING.x() + 4.0;
+        (fit("YYYY-MM-DD"), fit("00:00 MM"))
+    } else {
+        let scale = size / STYLE.text_size;
+        (110.0 * scale, 70.0 * scale)
+    };
+    let mut date = style::input("YYYY-MM-DD", &input.date, size)
+        .width(date_width)
         .on_input(move |d| wrap(Msg::Date(d)))
         .on_submit_maybe(submit.clone());
-    let mut time = text_input("HH:MM", &input.time)
-        .size(size)
-        .width(70.0 * scale)
+    let mut time = style::input("HH:MM", &input.time, size)
+        .width(time_width)
         .on_input(move |t| wrap(Msg::Time(t)))
         .on_submit_maybe(submit);
     if let Some((date_id, time_id)) = ids {
