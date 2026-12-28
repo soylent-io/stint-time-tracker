@@ -73,7 +73,7 @@ ksni = { version = "0.4", default-features = false, features = ["zruntime", "blo
 zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 futures.workspace = true
 # Idle time on X11 (pure-Rust connection) and Wayland (ext-idle-notify-v1).
-x11rb = { version = "0.13", features = ["screensaver"] }
+x11rb = { version = "0.14", features = ["screensaver"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
