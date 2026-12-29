@@ -562,7 +562,7 @@ fn status_settings_only_where_the_title_shows() {
 fn app_commands_are_in_the_footer_only_without_a_tray() {
     let mut s = linux();
     let id = open_kind(&mut s.app, WindowKind::Main);
-    for label in ["Settings", "About", "Quit"] {
+    for label in ["This month", "Settings", "About", "Quit"] {
         assert!(!find(&s.app, id, label), "no {label} with a tray");
     }
 
@@ -573,13 +573,73 @@ fn app_commands_are_in_the_footer_only_without_a_tray() {
     );
     s.app.update(Message::CreateTray);
     let id = open_kind(&mut s.app, WindowKind::Main);
-    for label in ["Settings", "About", "Quit"] {
+    for label in ["This month", "Settings", "About", "Quit"] {
         assert!(find(&s.app, id, label), "{label} without a tray");
     }
     let mut ui = iced_test::simulator(s.app.view(id));
     ui.click("Settings").unwrap();
     let messages: Vec<_> = ui.into_messages().collect();
     assert!(matches!(messages.as_slice(), [Message::OpenSettings]));
+}
+
+#[test]
+fn footer_without_a_tray_fits_every_width() {
+    use tt_core::sync::connectivity::Connectivity;
+    let mut s = tray_app(
+        Os::Linux,
+        Err(Unavailable::NoHost("no watcher".into())),
+        Settings::default(),
+    );
+    s.app.update(Message::CreateTray);
+    let id = open_kind(&mut s.app, WindowKind::Main);
+    let delayed = Connectivity::Delayed {
+        provider: "Clockify".into(),
+        until: "2026-01-01T11:05:00Z".parse().unwrap(),
+        pending: 2,
+    };
+    for (waiting, connectivity) in [
+        (0, Connectivity::Online),
+        (12, Connectivity::Online),
+        (0, delayed.clone()),
+        (12, delayed),
+    ] {
+        let mut st = state(vec![]);
+        st.catch_up_waiting = waiting;
+        st.provider_name = "Clockify".into();
+        st.connectivity = connectivity;
+        core_state(&mut s.app, st);
+        let status = ui::status::text(&s.app.core_state.connectivity, s.app.options.time_format);
+        let link = ui::catch_up_waiting(&s.app.core_state);
+        for width in [400.0, 460.0, 520.0, 900.0] {
+            let case = format!("{waiting} waiting, {status}, {width}");
+            let mut ui = iced_test::Simulator::with_size(
+                ui::style::iced_settings(),
+                iced::Size::new(width, 420.0),
+                s.app.view(id),
+            );
+            let mut bounds = |text: &str| ui.find(text).unwrap().bounds();
+            for label in ["This month", "Settings", "About", "Quit", &status]
+                .into_iter()
+                .chain(link.as_deref())
+            {
+                let b = bounds(label);
+                let needed = ui::style::text_width(label, ui::style::STYLE.small_text_size);
+                assert!(b.x + b.width <= width, "{case}: {label} is outside: {b:?}");
+                // Only a status wider than the window itself wraps.
+                if needed < width - 2.0 * ui::style::STYLE.side {
+                    assert!(b.width >= needed - 1.0, "{case}: {label} is cut: {b:?}");
+                    assert!(b.height < 20.0, "{case}: {label} on one line: {b:?}");
+                } else {
+                    assert_eq!(label, status, "{case}");
+                    assert!(b.height < 40.0, "{case}: {label} on two lines: {b:?}");
+                }
+            }
+            if waiting == 0 && status.ends_with("Online") {
+                let (quit, status) = (bounds("Quit"), bounds(&status));
+                assert!((quit.y - status.y).abs() < 1.0, "{case}: one line");
+            }
+        }
+    }
 }
 
 #[test]

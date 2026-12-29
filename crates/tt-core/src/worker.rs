@@ -27,6 +27,7 @@ use crate::local_only::{self, LocalEdit};
 use crate::model::{
     Account, AccountId, Catalog, EntryId, Identity, ProviderKind, SyncMode, TimeEntry,
 };
+use crate::month;
 use crate::provider::{Capabilities, Credentials, DateRange, Provider, ProviderError, RemoteEntry};
 use crate::registry::{ProviderInfo, ProviderRegistry};
 use crate::secrets::SecretStore;
@@ -93,6 +94,10 @@ pub enum Command {
     /// The phone's user left the app: send what is pending, answered with
     /// [`Event::Flushed`], then pause until [`Command::WindowOpened`].
     Suspended,
+    /// The month window opened: load the whole current month and pull it
+    /// regularly.
+    MonthOpened,
+    MonthClosed,
     /// The computer woke or was unlocked.
     SystemWoke,
     /// "Retry now": check the connection and push pending changes.
@@ -100,7 +105,7 @@ pub enum Command {
     /// How many history pages (of [`history::PAGE_DAYS`] days, newest
     /// first) the UI shows; newly added pages are pulled from the provider.
     SetHistoryPages(usize),
-    /// Pull the visible range and refresh the catalog.
+    /// Pull everything shown and refresh the catalog.
     Refresh,
     /// Check credentials without saving anything; answered with [`Event::Verified`].
     VerifyCredentials {
@@ -245,6 +250,21 @@ pub struct AppState {
     pub history_complete: bool,
     /// A pull of the visible range is running.
     pub history_loading: bool,
+    /// The current month's entries while the month window is open.
+    pub month: Option<MonthEntries>,
+}
+
+/// The current month's finished entries, whatever the history shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MonthEntries {
+    /// All that end in the month, newest end first.
+    pub entries: Arc<Vec<TimeEntry>>,
+    /// The whole month was pulled since its window opened and no pull failed
+    /// after that (always true without an account); until then entries may be
+    /// missing.
+    pub complete: bool,
+    /// A pull is running or waiting.
+    pub loading: bool,
 }
 
 /// Up to [`RECENT`] recently used names per field, most recent first.
@@ -285,6 +305,7 @@ impl Default for AppState {
             history: Arc::default(),
             history_complete: true,
             history_loading: false,
+            month: None,
         }
     }
 }
@@ -499,6 +520,10 @@ struct Worker {
     /// Start of the time pulled without gaps up to now.
     pulled_from: Option<Timestamp>,
     window: Window,
+    month_open: bool,
+    /// Start of the time pulled up to now since the month window opened;
+    /// `None` until then and once a pull fails.
+    month_pulled: Option<Timestamp>,
     catch_up: Option<CatchUpOffer>,
     /// See [`AppState::catch_up_waiting`].
     catch_up_waiting: usize,
@@ -526,6 +551,8 @@ struct EntryCache {
     recent: Recent,
     last_end: Option<Timestamp>,
     history: Arc<Vec<TimeEntry>>,
+    /// The month's start and entries, while its window is open.
+    month: Option<(Timestamp, Arc<Vec<TimeEntry>>)>,
 }
 
 const ENTRY_GONE: &str = "The entry no longer exists.";
@@ -577,6 +604,8 @@ impl Worker {
             history_pages: 1,
             pulled_from: None,
             window: Window::Closed,
+            month_open: false,
+            month_pulled: None,
             catch_up: None,
             catch_up_waiting: 0,
             offer_after_catalog: false,
@@ -691,6 +720,7 @@ impl Worker {
                 if back {
                     // What leaving could not send does not wait any longer.
                     self.make_due_and_push();
+                    self.month_pulled = None;
                 }
                 if self.live.is_some() {
                     if self.tracker.is_stale(self.now()) {
@@ -702,7 +732,19 @@ impl Worker {
             }
             Command::WindowClosed => {
                 self.window = Window::Closed;
-                self.timers.pull = None;
+                if !self.month_open {
+                    self.timers.pull = None;
+                }
+            }
+            Command::MonthOpened => {
+                self.month_open = true;
+                self.pull_all();
+            }
+            Command::MonthClosed => {
+                self.month_open = false;
+                if !self.pulls_regularly() {
+                    self.timers.pull = None;
+                }
             }
             Command::Suspended => {
                 self.window = Window::Leaving;
@@ -712,8 +754,8 @@ impl Worker {
             }
             Command::SystemWoke => {
                 self.spawn_check();
-                if self.window == Window::Open || self.runs_remotely() {
-                    self.spawn_pull();
+                if self.pulls_regularly() {
+                    self.pull_all();
                 }
             }
             Command::RetryNow => {
@@ -733,7 +775,7 @@ impl Worker {
                 }
             }
             Command::Refresh => {
-                self.spawn_pull();
+                self.pull_all();
                 self.spawn_catalog();
             }
             Command::VerifyCredentials { kind, credentials } => {
@@ -1244,6 +1286,7 @@ impl Worker {
         self.timers = Timers::default();
         self.jobs = Jobs::default();
         self.pulled_from = None;
+        self.month_pulled = None;
     }
 
     /// Loads the account's secret and builds its provider in the background.
@@ -1299,6 +1342,12 @@ impl Worker {
             let result = job.await;
             let _ = tx.send(Internal::Job { generation, result });
         });
+    }
+
+    /// While a window shows entries, and while an entry runs at the provider
+    /// (to notice it being stopped or switched elsewhere).
+    fn pulls_regularly(&self) -> bool {
+        self.window == Window::Open || self.month_open || self.runs_remotely()
     }
 
     /// An entry runs at the current provider (not only locally).
@@ -1366,9 +1415,33 @@ impl Worker {
         )
     }
 
-    /// Pulls the whole visible range.
+    /// The current month's start, while its window is open.
+    fn month_start(&self) -> Option<Timestamp> {
+        self.month_open
+            .then(|| month::start(self.now(), &jiff::tz::TimeZone::system()))
+    }
+
+    fn month_is_pulled(&self, start: Timestamp) -> bool {
+        self.month_pulled.is_some_and(|p| p <= start)
+    }
+
+    /// Pulls the visible range, and the whole month while its window waits
+    /// for it. Not every time: a month can take several requests, and some
+    /// providers allow few.
     fn spawn_pull(&mut self) {
-        self.queue_pull(self.visible_range());
+        let mut range = self.visible_range();
+        if let Some(start) = self.month_start()
+            && !self.month_is_pulled(start)
+        {
+            range.start = range.start.min(start);
+        }
+        self.queue_pull(range);
+    }
+
+    /// Pulls everything shown, also a month pulled before.
+    fn pull_all(&mut self) {
+        self.month_pulled = None;
+        self.spawn_pull();
     }
 
     /// Adds `range` to the next pull and starts it when possible.
@@ -1638,12 +1711,13 @@ impl Worker {
         result: Result<Vec<RemoteEntry>, ProviderError>,
     ) {
         self.jobs.pull.running = false;
-        // While a window is open, and while an entry runs at the provider (to
-        // notice it being stopped or switched elsewhere).
-        if self.window == Window::Open || self.runs_remotely() {
+        if self.pulls_regularly() {
             self.timers.pull = Some(Instant::now() + PULL_EVERY);
         }
         self.observe(result.as_ref().err(), false);
+        if result.is_err() {
+            self.month_pulled = None;
+        }
         if result.is_ok() && pushes != self.pushes {
             // A push ran meanwhile: the list may predate its changes.
             return self.queue_pull(range);
@@ -1658,6 +1732,12 @@ impl Worker {
                     let from = self.pulled_from.unwrap_or(self.visible_range().end);
                     if range.end >= from {
                         self.pulled_from = Some(from.min(range.start));
+                    }
+                    // Not a range of older history pages.
+                    if range.end >= now
+                        && self.month_start().is_some_and(|start| range.start <= start)
+                    {
+                        self.month_pulled = Some(range.start);
                     }
                     if report.restored > 0 {
                         self.spawn_push();
@@ -1802,11 +1882,13 @@ impl Worker {
         // Entry-derived parts change only when the store is written.
         let changes = s.total_changes();
         let from = self.visible_range().start;
+        let month_from = self.month_start();
         let mut cache = self.cache.lock().unwrap();
-        if cache
-            .as_ref()
-            .is_none_or(|c| c.changes != changes || c.from != from)
-        {
+        if cache.as_ref().is_none_or(|c| {
+            c.changes != changes
+                || c.from != from
+                || c.month.as_ref().map(|(start, _)| *start) != month_from
+        }) {
             *cache = Some(EntryCache {
                 changes,
                 from,
@@ -1818,11 +1900,24 @@ impl Worker {
                 },
                 last_end: s.last_end()?,
                 history: Arc::new(s.history(from)?),
+                month: match month_from {
+                    Some(start) => Some((start, Arc::new(s.history(start)?))),
+                    None => None,
+                },
             });
         }
         let entries = cache.clone().expect("filled above");
+        let pulling = self.jobs.pull.running || self.jobs.pull_pending.is_some();
         let history_complete =
             current_account.is_none() || self.pulled_from.is_some_and(|p| p <= from);
+        let month = entries.month.map(|(start, entries)| {
+            let complete = current_account.is_none() || self.month_is_pulled(start);
+            MonthEntries {
+                entries,
+                complete,
+                loading: !complete && pulling,
+            }
+        });
         Ok(AppState {
             pings: self.pings,
             store_error: self.store_error.clone(),
@@ -1844,8 +1939,8 @@ impl Worker {
             history_pages: self.history_pages,
             history: entries.history,
             history_complete,
-            history_loading: !history_complete
-                && (self.jobs.pull.running || self.jobs.pull_pending.is_some()),
+            history_loading: !history_complete && pulling,
+            month,
             accounts,
         })
     }

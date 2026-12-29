@@ -127,8 +127,8 @@ pub fn days<'a>(
     let running = running.map(|e| (e, start_of_day(today, tz)));
     for (entry, end) in finished.chain(running) {
         let end_date = local_date(end, tz);
-        let start_date = local_date(entry.start, tz).max(first).min(end_date);
-        let mut date = start_date;
+        let start_date = local_date(entry.start, tz);
+        let mut date = start_date.max(first).min(end_date);
         loop {
             let day = days.entry(date).or_insert_with(|| Day {
                 date,
@@ -136,7 +136,7 @@ pub fn days<'a>(
                 entries: Vec::new(),
             });
             // Day bounds only for an entry that crosses midnight.
-            let (from, to) = if date == start_date && date == end_date {
+            let (from, to) = if start_date == end_date {
                 (entry.start, end)
             } else {
                 (
@@ -365,6 +365,15 @@ mod tests {
                 (3, 0, s("24:00:00"), s("00:00:00")),
             ],
             "no headers before the oldest loaded day"
+        );
+        assert_eq!(
+            summary(&grouped(
+                &entries[..1],
+                &TimeZone::UTC,
+                jiff::civil::date(2026, 11, 4)
+            )),
+            [(4, 1, s("02:00:00"), s("00:00:00"))],
+            "only its time inside the oldest loaded day"
         );
     }
 

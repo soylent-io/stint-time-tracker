@@ -331,6 +331,13 @@ fn setup_and_about_fit() {
     check_all("about", |p| {
         p.app.update(Message::OpenAbout);
     });
+    for goal in [false, true] {
+        check_all(&format!("month, goal {goal}"), |p| {
+            busy_phone(p, Capabilities::default());
+            p.app.settings.experimental.this_month_goal = goal;
+            p.app.update(Message::OpenMonth);
+        });
+    }
     for steps in [false, true] {
         for os in [Os::Ios, Os::Android] {
             let mut p = phone_with(os, false);

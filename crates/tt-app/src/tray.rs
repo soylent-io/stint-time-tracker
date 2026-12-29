@@ -21,6 +21,8 @@ pub enum MenuAction {
     EndBreak,
     Pomodoro(ui::pomodoro::Msg),
     OpenWindow,
+    /// "This month": the month window.
+    Month,
     Settings,
     About,
     Quit,
@@ -35,6 +37,7 @@ const BREAK: &str = "break:";
 const TAKE_BREAK: &str = "take-break";
 const END_BREAK: &str = "end-break";
 const OPEN: &str = "open";
+const MONTH: &str = "month";
 const SETTINGS: &str = "settings";
 const ABOUT: &str = "about";
 const POMODORO: &str = "pomodoro";
@@ -50,6 +53,7 @@ impl MenuAction {
             STOP => Self::Stop,
             START_FORM => Self::StartForm,
             OPEN => Self::OpenWindow,
+            MONTH => Self::Month,
             SETTINGS => Self::Settings,
             ABOUT => Self::About,
             QUIT => Self::Quit,
@@ -172,7 +176,8 @@ fn pomodoro_item(pomodoro: Option<bool>) -> MenuItem {
 }
 
 /// The tray menu: Open Stint and the summary, then Start…, Start recent ▸, Stop, the
-/// break item (with `breaks`), the Pomodoro item, Settings, About, Quit.
+/// break item (with `breaks`), the Pomodoro item, This month, Settings,
+/// About, Quit.
 /// Check for updates stays hidden until its feature exists.
 pub fn menu(
     state: &AppState,
@@ -203,6 +208,7 @@ pub fn menu(
     items.extend([
         pomodoro_item(pomodoro),
         MenuItem::separator(),
+        MenuItem::action(MONTH, ui::month::NAME, true),
         MenuItem::action(SETTINGS, "Settings…", true),
         MenuItem::action(ABOUT, "About Stint", true),
         MenuItem::action(CHECK_UPDATES, "Check for updates…", false).hidden(),
@@ -285,6 +291,7 @@ mod tests {
                 ("Start recent", true, true),
                 ("Stop", false, true),
                 ("Pomodoro", false, false),
+                ("This month", true, true),
                 ("Settings…", true, true),
                 ("About Stint", true, true),
                 ("Check for updates…", false, false),
@@ -396,6 +403,7 @@ mod tests {
                 Some(MenuAction::OpenWindow),
                 Some(MenuAction::StartForm),
                 Some(MenuAction::StartRecent(recent_key(&a))),
+                Some(MenuAction::Month),
                 Some(MenuAction::Settings),
                 Some(MenuAction::About),
                 Some(MenuAction::Quit),

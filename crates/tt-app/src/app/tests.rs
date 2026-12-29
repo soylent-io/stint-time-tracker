@@ -23,6 +23,7 @@ fn every_window_uses_the_desktop_entry_id() {
         WindowKind::Settings,
         WindowKind::Welcome,
         WindowKind::Idle,
+        WindowKind::Month,
     ] {
         assert_eq!(
             window_settings(kind).platform_specific.application_id,
@@ -488,7 +489,14 @@ fn main_window_has_top_row_and_footer_without_app_commands() {
     for label in [ui::START_BUTTON, &format!("{icon} {status}")] {
         assert!(find(&app, id, label), "{label}");
     }
-    for label in ["History", "Refresh", "Settings", "About", "Quit"] {
+    for label in [
+        "History",
+        "Refresh",
+        "This month",
+        "Settings",
+        "About",
+        "Quit",
+    ] {
         assert!(!find(&app, id, label), "no {label}");
     }
     let mut ui = iced_test::simulator(app.view(id));
@@ -2505,6 +2513,11 @@ fn windows_from_the_menu_never_show_the_main_window() {
             "Settings — Stint - Time Tracker",
         ),
         ("about", WindowKind::About, ui::about::TITLE),
+        (
+            "month",
+            WindowKind::Month,
+            "This month — Stint - Time Tracker",
+        ),
     ] {
         assert_eq!(
             app.update(Message::Tray(TrayEvent::Menu(item.into()))),
@@ -2522,6 +2535,72 @@ fn windows_from_the_menu_never_show_the_main_window() {
         app.update(Message::WindowOpened(kind, id));
         assert_eq!(app.windows.main, WindowState::Closed, "{item}");
     }
+}
+
+#[test]
+fn month_window_loads_the_month_and_ticks_while_open() {
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    app.settings.experimental.this_month_goal = true;
+    // A fixed day: near the start of a month it would cut the entry.
+    let noon = jiff::civil::date(2030, 5, 15)
+        .at(12, 0, 0, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap()
+        .timestamp();
+    let mut s = state(vec![]);
+    s.running = Some(tt_core::model::TimeEntry::started(noon));
+    s.month = Some(worker::MonthEntries {
+        complete: true,
+        ..Default::default()
+    });
+    core_state(&mut app, s);
+    let id = open_kind(&mut app, WindowKind::Month);
+    assert_eq!(rx.try_recv().unwrap(), Command::MonthOpened);
+    assert_eq!(app.windows.main, WindowState::Closed);
+    assert_eq!(app.status_tick(), Some(status::SECOND));
+
+    let hours = |h| noon + jiff::SignedDuration::from_hours(h);
+    app.update(Message::StatusTick(hours(9)));
+    for text in ["May 2030", "09:00:00", "08:00:00", "00:00:00", "01:00:00"] {
+        assert!(find(&app, id, text), "{text}");
+    }
+    app.update(Message::StatusTick(
+        hours(9) + jiff::SignedDuration::from_secs(1),
+    ));
+    assert!(find(&app, id, "09:00:01"), "grows with each tick");
+
+    app.update(Message::CloseRequested(id));
+    assert_eq!(app.windows.month, WindowState::Closed);
+    assert_eq!(rx.try_recv().unwrap(), Command::MonthClosed);
+    assert_eq!(app.status_tick(), None);
+}
+
+#[test]
+fn experimental_goal_shows_and_saves_its_working_day() {
+    use tt_core::month::WorkDay;
+    let (mut app, _dir) = app();
+    let mut rx = with_core(&mut app);
+    app.settings.onboarding_done = true;
+    core_state(&mut app, state(vec![]));
+    let settings = open_kind(&mut app, WindowKind::Settings);
+    let month = open_kind(&mut app, WindowKind::Month);
+    assert!(find(&app, month, ui::month::TOTAL));
+    assert!(
+        !find(&app, settings, ui::settings::WORK_DAY) && !find(&app, month, ui::month::GOAL),
+        "hidden until switched on in the file"
+    );
+    app.settings.experimental.this_month_goal = true;
+    assert!(find(&app, settings, ui::settings::WORK_DAY));
+    assert!(find(&app, month, "Full working days (8h)"));
+    assert_eq!(rx.try_recv().unwrap(), Command::MonthOpened);
+    app.update(Message::WorkDayChanged(WorkDay(360)));
+    let Command::SaveSettings(saved) = next_command(&mut rx) else {
+        panic!("settings are saved")
+    };
+    assert_eq!(saved.experimental.goal(), Some(WorkDay(360)));
+    assert!(find(&app, month, "Full working days (6h)"));
 }
 
 #[test]

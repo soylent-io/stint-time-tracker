@@ -13,7 +13,8 @@ Stint lives in the macOS menu bar, the Windows notification area and the Linux s
 | Stop | Ends the running entry now |
 | Take a break / End break | With *Use breaks* on, see [Breaks](breaks.md) |
 | Start Pomodoro / Pomodoro ▸ | With *Use Pomodoro* on: starts a work phase, or Skip and Stop Pomodoro while one runs; see [Pomodoro](pomodoro.md) |
-| Settings…, About Stint, Quit | Settings, About and Quit are only here (About opens its own small window, not the main window); without a tray icon (Linux with no tray host) they are at the bottom of the main window |
+| This month | Opens a small window with this month's total and the days with tracked time, see [History](history.md#this-month) |
+| Settings…, About Stint, Quit | This month, Settings, About and Quit are only here (About opens its own small window, not the main window); without a tray icon (Linux with no tray host) they are at the bottom of the main window |
 
 Clicking the icon: macOS opens the menu on any click. Windows and Linux open the main window on a left (primary) click and the menu on a right click.
 

@@ -13,7 +13,7 @@ Settings, database and log are private to the app. Updates keep them.
 
 ## Navigation
 
-The app has one window. Settings, About and Welcome open as screens over the main screen, with a back button at the top; the main screen offers Settings and About at the bottom.
+The app has one window. Settings, About, Welcome and This month open as screens over the main screen, with a back button at the top; the main screen offers This month, Settings and About at the bottom.
 
 Android's Back closes the topmost of these: drop-down, dialog or question, editor, Start view, screen. In the welcome screen's connect steps it returns to the choice of account. On the main screen with nothing open it leaves the app; a running entry goes on. While the keyboard is shown, Android uses Back to close it first.
 

@@ -178,6 +178,11 @@ pub fn small_button<'a, M: 'a>(
     iced::widget::button(small(label).boxed()).padding(pad)
 }
 
+/// Width of a [`small_button`].
+pub fn small_button_width(label: &str) -> f32 {
+    text_width(label, STYLE.small_text_size) + button_padding(STYLE.small_text_size).x()
+}
+
 /// A button with body text.
 pub fn body_button<'a, M: 'a>(
     label: impl iced::widget::text::IntoFragment<'a>,
@@ -318,8 +323,9 @@ pub fn widest(texts: impl IntoIterator<Item = impl AsRef<str>>) -> f32 {
 }
 
 /// Every label of a [`labeled`] line.
-pub const LABELS: [&str; 16] = [
+pub const LABELS: [&str; 17] = [
     "Theme",
+    "Working day",
     "Idle",
     "Screen lock",
     "Sleep",

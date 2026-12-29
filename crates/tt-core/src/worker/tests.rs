@@ -1419,6 +1419,167 @@ async fn history_pages_pull_only_the_new_range() {
     assert_eq!(listed.last().map(|r| r.start), Some(two.start));
 }
 
+/// A harness on the last evening of a 30-day month, so the month starts
+/// before the first history page.
+async fn at_month_end() -> (Harness, Timestamp, Timestamp) {
+    let mut h = Harness::new().await;
+    let tz = jiff::tz::TimeZone::system();
+    let evening = jiff::civil::date(2026, 11, 30)
+        .at(18, 0, 0, 0)
+        .to_zoned_datetime(tz.clone())
+        .unwrap()
+        .timestamp();
+    let wait = evening.duration_since(h.clock.now());
+    h.idle(u64::try_from(wait.as_secs()).unwrap()).await;
+    let now = h.clock.now();
+    let start = month::start(now, &tz);
+    assert!(start < crate::history::page_range(1, now, &tz).start);
+    (h, now, start)
+}
+
+#[tokio::test(start_paused = true)]
+async fn month_window_loads_the_whole_month() {
+    let (mut h, now, start) = at_month_end().await;
+    let hour = SignedDuration::from_hours(1);
+    // Before the month, across its start, and early in it.
+    for (id, from, to) in [
+        ("october", start - hour * 3, start - hour * 2),
+        ("across", start - hour, start + hour),
+        ("early", start + hour * 9, start + hour * 10),
+    ] {
+        h.fake.put_remote(remote_entry(id, from, to));
+    }
+    h.add_account().await;
+    h.wait(|s| s.history_complete).await;
+    assert_eq!(h.state.month, None, "nothing more is loaded without it");
+    assert!(h.state.history.is_empty(), "not on the first page");
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut s = h.fake.state.lock().unwrap();
+        s.listed.clear();
+        s.hold_list = Some(gate.clone());
+    }
+    h.send(Command::MonthOpened);
+    let s = h.wait(|s| s.month.is_some()).await;
+    let month = s.month.as_ref().unwrap();
+    assert!(
+        month.loading && !month.complete,
+        "older entries are missing until the pull ends"
+    );
+    assert!(s.history_complete, "the history itself is complete");
+    h.fake.state.lock().unwrap().hold_list = None;
+    gate.notify_one();
+    let s = h
+        .wait(|s| s.month.as_ref().is_some_and(|m| m.complete))
+        .await;
+    let month = s.month.clone().unwrap();
+    assert!(!month.loading);
+    let names: Vec<_> = month
+        .entries
+        .iter()
+        .map(|e| e.description.as_str())
+        .collect();
+    assert_eq!(names, ["early", "across"]);
+    assert!(s.history.is_empty(), "the history keeps its page");
+    assert_eq!(h.fake.state.lock().unwrap().listed[0].start, start);
+    let sum = month::Summary::new(&month.entries, None, now, &jiff::tz::TimeZone::system());
+    assert_eq!((sum.work, sum.days), (hour * 2, 1));
+
+    // Pulled regularly while open (without the main window), not after.
+    let pulls = |h: &Harness| h.fake.state.lock().unwrap().listed.len();
+    h.idle(PULL_EVERY.as_secs() + 5).await;
+    assert_eq!(pulls(&h), 2);
+    assert_eq!(
+        h.fake.state.lock().unwrap().listed[1].start,
+        crate::history::page_range(1, now, &jiff::tz::TimeZone::system()).start,
+        "the whole month only once"
+    );
+    assert!(h.state.month.as_ref().unwrap().complete);
+    h.send(Command::Refresh);
+    h.idle(5).await;
+    assert_eq!(
+        h.fake.state.lock().unwrap().listed[2].start,
+        start,
+        "Refresh pulls all of it again"
+    );
+    h.send(Command::MonthClosed);
+    h.wait(|s| s.month.is_none()).await;
+    h.idle(PULL_EVERY.as_secs() * 2).await;
+    assert_eq!(pulls(&h), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_the_month_window_keeps_pulling_a_running_entry() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.start_entry("a");
+    h.send(Command::MonthOpened);
+    h.wait(|s| s.running.is_some() && s.month.as_ref().is_some_and(|m| m.complete))
+        .await;
+    h.send(Command::MonthClosed);
+    h.wait(|s| s.month.is_none()).await;
+    h.fake.state.lock().unwrap().listed.clear();
+    h.idle(PULL_EVERY.as_secs() + 5).await;
+    assert!(
+        !h.fake.state.lock().unwrap().listed.is_empty(),
+        "a stop at the provider is still noticed"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn month_stays_incomplete_when_its_pull_fails() {
+    let (mut h, _, _) = at_month_end().await;
+    h.add_account().await;
+    h.wait(|s| s.history_complete).await;
+    h.fake.set_offline(true);
+    h.send(Command::MonthOpened);
+    h.wait(|s| s.month.as_ref().is_some_and(|m| !m.loading))
+        .await;
+    assert!(!h.state.month.as_ref().unwrap().complete);
+}
+
+#[tokio::test(start_paused = true)]
+async fn month_pulled_before_is_incomplete_until_pulled_again() {
+    let (mut h, _, start) = at_month_end().await;
+    h.add_account().await;
+    h.send(Command::MonthOpened);
+    h.wait(|s| s.month.as_ref().is_some_and(|m| m.complete))
+        .await;
+    h.send(Command::MonthClosed);
+    h.wait(|s| s.month.is_none()).await;
+
+    // Meanwhile entries may have been added elsewhere.
+    h.fake.set_offline(true);
+    h.send(Command::MonthOpened);
+    let s = h.wait(|s| s.month.is_some()).await;
+    assert!(!s.month.as_ref().unwrap().complete, "not asked yet");
+    h.wait(|s| s.month.as_ref().is_some_and(|m| !m.loading))
+        .await;
+    assert!(!h.state.month.as_ref().unwrap().complete, "the pull failed");
+
+    // The next regular pull gets the whole month.
+    h.fake.set_offline(false);
+    h.fake.state.lock().unwrap().listed.clear();
+    h.wait(|s| s.month.as_ref().is_some_and(|m| m.complete))
+        .await;
+    assert_eq!(h.fake.state.lock().unwrap().listed[0].start, start);
+
+    // A later failed pull may have missed new entries too.
+    h.fake.set_offline(true);
+    h.wait(|s| s.month.as_ref().is_some_and(|m| !m.complete))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_only_month_is_complete() {
+    let mut h = Harness::new().await;
+    h.send(Command::MonthOpened);
+    let s = h.wait(|s| s.month.is_some()).await;
+    let month = s.month.as_ref().unwrap();
+    assert!(month.complete && !month.loading);
+}
+
 #[tokio::test(start_paused = true)]
 async fn local_only_history_is_complete() {
     let mut h = Harness::new().await;

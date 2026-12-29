@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::month::WorkDay;
+
 /// Non-secret user settings. Missing keys take their default; unknown keys are ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,6 +32,27 @@ pub struct Settings {
     pub use_breaks: bool,
     pub idle: crate::idle::IdleSettings,
     pub pomodoro: crate::pomodoro::PomodoroSettings,
+    pub experimental: ExperimentalSettings,
+}
+
+/// `[experimental]` in the settings file: features that are off until
+/// switched on there; the app does not mention them otherwise.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExperimentalSettings {
+    /// Full working days and today's goal in the month summary.
+    #[serde(deserialize_with = "lenient")]
+    pub this_month_goal: bool,
+    /// Length of a working day, for the goal.
+    #[serde(deserialize_with = "lenient")]
+    pub work_day_hours: WorkDay,
+}
+
+impl ExperimentalSettings {
+    /// The working day to plan with; `None` while the goal is off.
+    pub fn goal(&self) -> Option<WorkDay> {
+        self.this_month_goal.then_some(self.work_day_hours)
+    }
 }
 
 impl Default for Settings {
@@ -45,6 +68,7 @@ impl Default for Settings {
             use_breaks: false,
             idle: crate::idle::IdleSettings::default(),
             pomodoro: crate::pomodoro::PomodoroSettings::default(),
+            experimental: ExperimentalSettings::default(),
         }
     }
 }
@@ -256,9 +280,74 @@ mod tests {
                 long_break_every: 3,
                 break_behavior: crate::pomodoro::BreakBehavior::RecordAsBreak,
             },
+            experimental: ExperimentalSettings {
+                this_month_goal: true,
+                work_day_hours: WorkDay(450),
+            },
         };
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
+    }
+
+    #[test]
+    fn goal_is_off_unless_switched_on_in_the_file() {
+        let (_dir, store) = store();
+        assert_eq!(Settings::default().experimental.goal(), None);
+        write_raw(&store, "[experimental]\nwork_day_hours = 6\n");
+        assert_eq!(store.load().experimental.goal(), None, "only a length");
+        write_raw(&store, "[experimental]\nthis_month_goal = true\n");
+        assert_eq!(store.load().experimental.goal(), Some(WorkDay(480)));
+        write_raw(
+            &store,
+            "[experimental]\nthis_month_goal = true\nwork_day_hours = 6\n",
+        );
+        assert_eq!(store.load().experimental.goal(), Some(WorkDay(360)));
+        write_raw(
+            &store,
+            "start_at_login = true\n[experimental]\nthis_month_goal = \"on\"\nwork_day_hours = \"long\"\n",
+        );
+        let loaded = store.load();
+        assert_eq!(
+            loaded.experimental,
+            ExperimentalSettings::default(),
+            "unreadable"
+        );
+        assert!(loaded.start_at_login, "the rest is kept");
+    }
+
+    #[test]
+    fn working_day_is_kept_in_hours() {
+        let (_dir, store) = store();
+        let hours = |text: &str| {
+            write_raw(
+                &store,
+                &format!("[experimental]\nwork_day_hours = {text}\n"),
+            );
+            store.load().experimental.work_day_hours
+        };
+        for (text, minutes) in [
+            ("8", 480),
+            ("8.0", 480),
+            ("7.5", 450),
+            ("0.25", 15),
+            ("24", 1440),
+        ] {
+            assert_eq!(hours(text), WorkDay(minutes), "{text}");
+        }
+        for text in ["0", "-1", "24.5", "480", "nan", "inf"] {
+            assert_eq!(hours(text), WorkDay::default(), "{text}: unusable");
+        }
+        for (minutes, text) in [(480, "8"), (450, "7.5"), (440, "7.333333333333333")] {
+            let mut settings = Settings::default();
+            settings.experimental.work_day_hours = WorkDay(minutes);
+            store.save(&settings).unwrap();
+            let saved = std::fs::read_to_string(store.path()).unwrap();
+            assert!(
+                saved.ends_with(&format!("work_day_hours = {text}\n")),
+                "{saved}"
+            );
+            assert_eq!(store.load(), settings);
+        }
     }
 
     #[test]
@@ -299,7 +388,7 @@ mod tests {
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert_eq!(
             text,
-            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\n\n[idle]\nthreshold_minutes = 5\nrecord_as_break = false\n\n[idle.inactivity]\nat_event = \"nothing\"\non_return = \"ask\"\n\n[idle.sleep]\nat_event = \"stop\"\non_return = \"ask\"\n\n[idle.lock]\nat_event = \"stop\"\non_return = \"ask\"\n\n[pomodoro]\nenabled = false\nwork_minutes = 25\nshort_break_minutes = 5\nlong_break_minutes = 15\nlong_break_every = 4\nbreak_behavior = \"keep_tracking\"\n"
+            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\n\n[idle]\nthreshold_minutes = 5\nrecord_as_break = false\n\n[idle.inactivity]\nat_event = \"nothing\"\non_return = \"ask\"\n\n[idle.sleep]\nat_event = \"stop\"\non_return = \"ask\"\n\n[idle.lock]\nat_event = \"stop\"\non_return = \"ask\"\n\n[pomodoro]\nenabled = false\nwork_minutes = 25\nshort_break_minutes = 5\nlong_break_minutes = 15\nlong_break_every = 4\nbreak_behavior = \"keep_tracking\"\n\n[experimental]\nthis_month_goal = false\nwork_day_hours = 8\n"
         );
     }
 

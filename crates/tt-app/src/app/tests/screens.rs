@@ -85,6 +85,19 @@ fn settings_and_about_are_screens() {
 }
 
 #[test]
+fn month_is_a_screen_that_loads_the_month_while_open() {
+    let mut p = phone();
+    while p.rx.try_recv().is_ok() {}
+    assert_eq!(click(&mut p.app, p.id, ui::month::NAME), [], "no window");
+    assert_eq!(p.app.screens, [WindowKind::Month]);
+    assert_eq!(p.rx.try_recv().unwrap(), Command::MonthOpened);
+    assert!(find(&p.app, p.id, ui::month::TOTAL));
+    assert_eq!(press_back(&mut p), Some(vec![]));
+    assert_eq!(p.app.screens, []);
+    assert_eq!(p.rx.try_recv().unwrap(), Command::MonthClosed);
+}
+
+#[test]
 fn a_screen_takes_the_presses_of_the_main_screen() {
     let mut p = phone();
     let start = iced_test::simulator(p.app.view(p.id))
@@ -108,6 +121,7 @@ fn desktop_windows_have_no_header() {
         WindowKind::Settings,
         WindowKind::Welcome,
         WindowKind::About,
+        WindowKind::Month,
     ] {
         let id = open_kind(&mut app, kind);
         assert!(!find_id(&app, id, ui::BACK_ID), "{kind:?}");
