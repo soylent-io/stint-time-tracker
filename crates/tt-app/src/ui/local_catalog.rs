@@ -469,7 +469,7 @@ impl LocalCatalog {
             rows = rows.push(
                 row![
                     value,
-                    icons::button(
+                    icons::line_button(
                         Icon::Delete,
                         "Delete",
                         delete_id(id),

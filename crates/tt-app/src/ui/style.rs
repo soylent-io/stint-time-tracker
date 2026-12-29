@@ -17,8 +17,12 @@ pub struct Style {
     /// and between the content and the right edge (or the history's
     /// scrollbar, which then sits at the window's right edge).
     pub side: f32,
-    /// Least width and height of a control; 0 with a pointer.
+    /// Least width of a control; 0 with a pointer.
     pub touch: f32,
+    /// Least height of a button or an input; 0 with a pointer.
+    pub control: f32,
+    /// Least height of a value or link in a list; 0 with a pointer.
+    pub line: f32,
 }
 
 /// The style of `os`.
@@ -34,6 +38,8 @@ pub const fn for_os(os: Os) -> &'static Style {
             edge: 6.0,
             side: 16.0,
             touch: 0.0,
+            control: 0.0,
+            line: 0.0,
         },
         // Fluent: 14 px body, 12 px caption.
         Os::Windows => &Style {
@@ -45,6 +51,8 @@ pub const fn for_os(os: Os) -> &'static Style {
             edge: 6.0,
             side: 12.0,
             touch: 0.0,
+            control: 0.0,
+            line: 0.0,
         },
         // GNOME/KDE: ~14.7 px (11 pt) body.
         Os::Linux => &Style {
@@ -56,8 +64,10 @@ pub const fn for_os(os: Os) -> &'static Style {
             edge: 5.0,
             side: 14.0,
             touch: 0.0,
+            control: 0.0,
+            line: 0.0,
         },
-        // UIKit: 17 pt body, 15 pt subheadline, 44 pt controls.
+        // UIKit: 17 pt body, 15 pt subheadline. Controls are lower than its 44 pt.
         Os::Ios => &Style {
             spacing: 8.0,
             padding: 16.0,
@@ -67,8 +77,10 @@ pub const fn for_os(os: Os) -> &'static Style {
             edge: 8.0,
             side: 16.0,
             touch: 44.0,
+            control: 36.0,
+            line: 30.0,
         },
-        // Material: 16 sp body, 14 sp, 48 dp controls.
+        // Material: 16 sp body, 14 sp, 40 dp buttons.
         Os::Android => &Style {
             spacing: 8.0,
             padding: 16.0,
@@ -78,6 +90,8 @@ pub const fn for_os(os: Os) -> &'static Style {
             edge: 8.0,
             side: 16.0,
             touch: 48.0,
+            control: 40.0,
+            line: 32.0,
         },
     }
 }
@@ -122,7 +136,7 @@ pub const TOP_ALONE_BELOW: f32 = 420.0;
 /// `base`, on a touch screen higher so that a line of `size` with it is as
 /// high as a finger needs.
 pub fn touch_padding(size: f32, base: iced::Padding) -> iced::Padding {
-    let vertical = (STYLE.touch - line_height(size)) / 2.0;
+    let vertical = (STYLE.control - line_height(size)) / 2.0;
     iced::Padding {
         top: base.top.max(vertical),
         bottom: base.bottom.max(vertical),
@@ -136,10 +150,9 @@ pub fn touchable<'a, M: 'a>(content: impl iced::widget::Widget<M> + 'a) -> iced:
     if !is_touch() {
         return content.boxed();
     }
-    let least = iced::Length::Fit.min(STYLE.touch);
     iced::widget::container(content.boxed())
-        .width(least)
-        .height(least)
+        .width(iced::Length::Fit.min(STYLE.touch))
+        .height(iced::Length::Fit.min(STYLE.line))
         .align_y(iced::Alignment::Center)
         .boxed()
 }
@@ -220,7 +233,10 @@ pub fn check<'a, M: Clone + 'a>(
     let check = check.size(size * 1.3).style(move |theme, _| {
         checkbox::primary(theme, checkbox::Status::Active { is_checked: on })
     });
-    field(check).on_press(toggle(!on)).boxed()
+    let line = iced::widget::container(check)
+        .height(iced::Length::Fit.min(STYLE.control))
+        .align_y(iced::Alignment::Center);
+    field(line).on_press(toggle(!on)).boxed()
 }
 
 /// `row` in one line; on a touch screen in as many as it needs.

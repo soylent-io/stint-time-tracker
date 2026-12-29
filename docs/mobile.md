@@ -13,7 +13,7 @@ Settings, database and log are private to the app. Updates keep them.
 
 ## Navigation
 
-The app has one window. Settings, About, Welcome and This month open as screens over the main screen, with a back button at the top; the main screen offers This month, Settings and About at the bottom.
+The app has one window. Settings, About, Welcome and This month open as screens over the main screen, with a back button at the top; the main screen offers This month and Settings (a gear) at the bottom; About is at the end of Settings.
 
 Android's Back closes the topmost of these: drop-down, dialog or question, editor, Start view, screen. In the welcome screen's connect steps it returns to the choice of account. On the main screen with nothing open it leaves the app; a running entry goes on. While the keyboard is shown, Android uses Back to close it first.
 
@@ -22,7 +22,7 @@ Not on mobile: tray and Quit, start at login, menu bar options, idle detection (
 ## Layout and touch
 
 - **Width**: below 600 px the main screen shows the running entry, its buttons and each history row in lines under each other; wider screens keep the desktop's arrangement. Rows with a label and a control break into two lines where they do not fit.
-- **Sizes**: text follows the system's defaults (17 pt on iOS, 16 sp on Android), not the user's text size setting. Every control is at least 44 px high and wide.
+- **Sizes**: text follows the system's defaults (17 pt on iOS, 16 sp on Android), not the user's text size setting. Every control is at least 44 px wide. Buttons and inputs are 36 px high on iOS and 40 on Android, the values and icons of a history row 30 and 32.
 - **Editing**: a tap on a value opens its editor, with **Save** and **Cancel** below it (names are saved by picking one). A tap elsewhere cancels, as on the desktop; scrolling does not.
 - **Keyboard**: on a low screen (a phone with the keyboard open) only the part with the editor is shown, scrolled so that its buttons are visible too. Turning the device closes the keyboard; the typed text stays.
 - **Instead of tooltips**: a tap on a value or icon that cannot be used shows why at the top; a tap on the sync mark shows the sync state.

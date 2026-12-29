@@ -67,7 +67,11 @@ fn press_back(p: &mut Phone) -> Option<Vec<Effect>> {
 fn settings_and_about_are_screens() {
     for os in [Os::Ios, Os::Android] {
         let mut p = phone_with(os, true);
-        assert_eq!(click(&mut p.app, p.id, "Settings"), [], "no window");
+        assert_eq!(
+            click(&mut p.app, p.id, iced::widget::Id::new(ui::SETTINGS_ID)),
+            [],
+            "no window"
+        );
         assert_eq!(p.app.screens, [WindowKind::Settings]);
         assert!(find(&p.app, p.id, "General") && find(&p.app, p.id, "Settings"));
         assert_eq!(p.app.window(), WindowState::Open(p.id), "main stays open");
@@ -304,10 +308,21 @@ fn an_open_drop_down_takes_back() {
 }
 
 #[test]
-fn main_screen_offers_settings_and_about_but_no_quit() {
-    let p = phone();
-    assert!(find(&p.app, p.id, "Settings") && find(&p.app, p.id, "About"));
-    assert!(!find(&p.app, p.id, "Quit"));
+fn main_screen_offers_settings_with_about_in_it_but_no_quit() {
+    let mut p = phone();
+    for label in ["Settings", "About", "Quit"] {
+        assert!(!find(&p.app, p.id, label), "no {label}");
+    }
+    let settings = iced::widget::Id::new(ui::SETTINGS_ID);
+    click(&mut p.app, p.id, settings);
+    let mut ui = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        iced::Size::new(390.0, 2400.0),
+        p.app.view(p.id),
+    );
+    ui.click(ui::about::TITLE).unwrap();
+    let messages: Vec<_> = ui.into_messages().collect();
+    assert!(matches!(messages[..], [Message::OpenAbout]), "{messages:?}");
 }
 
 #[test]
@@ -382,9 +397,10 @@ fn the_main_screen_keeps_its_scroll_position() {
     core_state(&mut settings.app, main.app.core_state.clone());
     settings.app.update(Message::OpenSettings);
 
+    // Near the top, where the history reports its position.
     let scroll = |ui: &mut iced_test::Simulator<'_, Message>| -> Vec<f32> {
         ui.point_at(iced::Point::new(500.0, 400.0));
-        ui.scroll(iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -30.0 });
+        ui.scroll(iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -20.0 });
         ui.drain()
             .filter_map(|m| match m {
                 Message::History(ui::history::Msg::Scrolled { offset, .. }) => Some(offset),
@@ -393,9 +409,9 @@ fn the_main_screen_keeps_its_scroll_position() {
             .collect()
     };
     let mut ui = iced_test::simulator(main.app.view(main.id));
-    assert_eq!(scroll(&mut ui), [30.0]);
+    assert_eq!(scroll(&mut ui), [20.0]);
     let mut ui = ui
         .rebuild(settings.app.view(settings.id))
         .rebuild(main.app.view(main.id));
-    assert_eq!(scroll(&mut ui), [60.0], "on from where it was");
+    assert_eq!(scroll(&mut ui), [40.0], "on from where it was");
 }

@@ -41,11 +41,11 @@ On Android, Back SHALL close the topmost of these that is open: a dialog, an in-
 - **THEN** the app goes to the background and the entry keeps running
 
 ### Requirement: App commands on mobile
-On mobile the main screen SHALL offer Settings and About. The app SHALL NOT offer Quit.
+On mobile the main screen SHALL offer Settings as an icon, and Settings SHALL offer About. The app SHALL NOT offer Quit.
 
 #### Scenario: No tray menu
 - **WHEN** the main screen is shown on a phone
-- **THEN** Settings and About can be opened from it and there is no Quit
+- **THEN** Settings can be opened from it with an icon, About from Settings, and there is no Quit
 
 ### Requirement: Mobile settings
 On mobile, Settings SHALL NOT offer start at login, menu bar options, tray hints or the "Away from the computer" section. All other settings SHALL be offered as on desktop.

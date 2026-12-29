@@ -196,6 +196,8 @@ pub fn notice_row(notice: &str) -> Element<'_, Message> {
 pub const START_BUTTON: &str = "Start…";
 /// Widget id of the reload icon.
 pub const REFRESH_ID: &str = "refresh";
+/// Widget id of a phone's Settings icon.
+pub const SETTINGS_ID: &str = "settings";
 /// Widget id of the divider above the footer.
 pub const FOOTER_DIVIDER_ID: &str = "footer-divider";
 
@@ -292,26 +294,33 @@ pub fn catch_up_waiting(core: &AppState) -> Option<String> {
 }
 
 /// Entries waiting for catch-up; the [`AppCommands`]; the connection status
-/// at the right, or above them when `compact` or when one line is too short.
-fn footer<'a>(view: &MainView<'a>, compact: bool) -> Element<'a, Message> {
+/// at the right, or above them when one line is too short (`width` is a touch
+/// screen's).
+fn footer<'a>(view: &MainView<'a>, width: f32) -> Element<'a, Message> {
     let (core, commands, time) = (view.core, view.app_commands, view.time);
-    if style::is_touch() || commands == AppCommands::InTray {
-        return footer_lines(core, commands, time, compact);
+    if commands == AppCommands::InTray {
+        return footer_lines(core, commands, time, false);
     }
-    let width = footer_width(core, commands, time);
-    responsive(move |size| footer_lines(core, commands, time, width > size.width))
+    let needed = footer_width(core, commands, time);
+    if style::is_touch() {
+        let split = needed > width - 2.0 * STYLE.side;
+        return footer_lines(core, commands, time, split);
+    }
+    responsive(move |size| footer_lines(core, commands, time, needed > size.width))
         .height(Length::Shrink)
         .boxed()
 }
 
-/// The footer's buttons.
+/// The footer's buttons with a label. On a touch screen Settings is an icon
+/// and About is in Settings.
 fn app_buttons(commands: AppCommands) -> impl Iterator<Item = (&'static str, Message)> {
     let shown = commands != AppCommands::InTray;
+    let labeled = shown && !style::is_touch();
     let quit = commands == AppCommands::WithQuit;
     [
         (shown, month::NAME, Message::OpenMonth),
-        (shown, "Settings", Message::OpenSettings),
-        (shown, "About", Message::OpenAbout),
+        (labeled, "Settings", Message::OpenSettings),
+        (labeled, "About", Message::OpenAbout),
         (quit, "Quit", Message::Quit),
     ]
     .into_iter()
@@ -330,6 +339,8 @@ fn footer_width(core: &AppState, commands: AppCommands, time: TimeFormat) -> f32
     waiting
         .into_iter()
         .chain(buttons)
+        // The Settings icon, and the sign drawn in the status.
+        .chain(style::is_touch().then_some(STYLE.touch + 24.0))
         .map(|width| width + STYLE.spacing)
         .sum::<f32>()
         + status
@@ -351,6 +362,26 @@ fn footer_lines(
                     .map(|(label, message)| style::small_button(label).on_press(message).boxed()),
             );
     let status = status::bar(&core.connectivity, time);
+    if style::is_touch() {
+        let settings = icons::button(
+            icons::Icon::Settings,
+            "Settings",
+            SETTINGS_ID,
+            Message::OpenSettings,
+            None,
+        );
+        let line = |start| {
+            row![start, settings]
+                .spacing(STYLE.spacing)
+                .align_y(Alignment::Center)
+        };
+        if !split {
+            return line(footer.push(status).width(Length::Fill).boxed()).boxed();
+        }
+        let footer = footer.wrap().vertical_spacing(STYLE.spacing);
+        let footer = container(footer).width(Length::Fill).boxed();
+        return column![status, line(footer)].boxed();
+    }
     if split {
         let footer = footer.wrap().vertical_spacing(STYLE.spacing);
         return column![status, footer].boxed();
@@ -361,7 +392,7 @@ fn footer_lines(
 /// The main screen; on a phone or tablet arranged for its size.
 pub fn main_window(view: MainView<'_>) -> Element<'_, Message> {
     if !style::is_touch() {
-        return arrange(&view, false, Show::All);
+        return arrange(&view, f32::INFINITY, Show::All);
     }
     responsive(move |size| {
         let in_history = view.inline.is_some() && !view.edits_running();
@@ -375,7 +406,7 @@ pub fn main_window(view: MainView<'_>) -> Element<'_, Message> {
         } else {
             Show::All
         };
-        arrange(&view, size.width < style::COMPACT_BELOW, show)
+        arrange(&view, size.width, show)
     })
     .boxed()
 }
@@ -400,8 +431,9 @@ fn part<'a>(content: impl iced::Widget<Message> + 'a, shown: bool) -> Element<'a
     }
 }
 
-/// The main screen; `compact` is its arrangement for a phone's width.
-fn arrange<'a>(view: &MainView<'a>, compact: bool, show: Show) -> Element<'a, Message> {
+/// The main screen, `width` wide on a touch screen.
+fn arrange<'a>(view: &MainView<'a>, width: f32, show: Show) -> Element<'a, Message> {
+    let compact = width < style::COMPACT_BELOW;
     let (top, under_top) = top_row(view, compact);
     let mut head = column![top].push(under_top.boxed()).spacing(STYLE.spacing);
     if let Some(error) = &view.core.store_error {
@@ -432,7 +464,7 @@ fn arrange<'a>(view: &MainView<'a>, compact: bool, show: Show) -> Element<'a, Me
     let footer = sides(
         column![
             container(rule::horizontal(1)).id(FOOTER_DIVIDER_ID),
-            footer(view, compact)
+            footer(view, width)
         ]
         .spacing(STYLE.edge),
     );

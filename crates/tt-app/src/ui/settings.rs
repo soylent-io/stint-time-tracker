@@ -493,6 +493,12 @@ pub fn window<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
                 .section(&view.core.catalog, Message::LocalCatalog),
         );
     }
+    // The main screen of a phone has no About.
+    if view.os.is_mobile() {
+        col = col
+            .push(rule::horizontal(1).boxed())
+            .push(super::style::link(super::about::TITLE, Some(Message::OpenAbout)).boxed());
+    }
     if let Some(notice) = view.notice {
         col = col.push(super::notice_row(notice));
     }

@@ -25,6 +25,16 @@ use super::style::{self, STYLE, body, small, with_tooltip};
 /// Estimated row height, for "within 10 rows of the end".
 const ROW_HEIGHT: f32 = 44.0;
 const PRELOAD_ROWS: f32 = 10.0;
+
+fn at_top(offset: f32) -> bool {
+    offset < ROW_HEIGHT
+}
+
+/// Close enough to the end to load the next page.
+fn near_end(offset: f32, height: f32, content: f32) -> bool {
+    content - (offset + height) <= PRELOAD_ROWS * ROW_HEIGHT
+}
+
 /// Space between day headers and rows.
 fn list_gap() -> f32 {
     STYLE.spacing / 2.0
@@ -258,10 +268,10 @@ impl HistoryView {
                 height,
                 content,
             } => {
-                if content - (offset + height) <= PRELOAD_ROWS * ROW_HEIGHT {
+                if near_end(offset, height, content) {
                     return self.load_more(core);
                 }
-                if offset < ROW_HEIGHT {
+                if at_top(offset) {
                     // Back at the top: drop the oldest pages beyond the row cap.
                     let keep = self.model.as_ref().map_or(core.history_pages, |m| {
                         history::pages_within_cap(&m.rows_per_page, history::ROW_CAP)
@@ -390,7 +400,7 @@ fn sync_mark<'a, M: Clone + 'static>(
     match &d.mark {
         SyncMark::None => iced::widget::Void.boxed(),
         // No hover: a tap says what it is.
-        SyncMark::Synced if style::is_touch() => icons::button(
+        SyncMark::Synced if style::is_touch() => icons::line_button(
             Icon::Synced,
             "Synced",
             row_id("sync", d.id),
@@ -401,7 +411,7 @@ fn sync_mark<'a, M: Clone + 'static>(
             .padding(4)
             .id(row_id("sync", d.id))
             .boxed(),
-        SyncMark::NotSynced { .. } => icons::button(
+        SyncMark::NotSynced { .. } => icons::line_button(
             Icon::NotSynced,
             "Not synced (click for details)",
             row_id("sync", d.id),
@@ -457,14 +467,14 @@ fn entry_row<'a, M: Clone + 'static>(
     let names = inline_edit::names(&d.names, d.color, STYLE.text_size, open, edit, inline);
     let description =
         inline_edit::description(&d.description, open.filter(|_| !d.is_break), edit, inline);
-    let start_again = icons::button(
+    let start_again = icons::line_button(
         Icon::StartAgain,
         "Start again",
         row_id("start-again", d.id),
         wrap(Msg::StartAgain(d.id)),
         d.is_break.then(|| (NO_RESTART, explain(NO_RESTART))),
     );
-    let delete = icons::button(
+    let delete = icons::line_button(
         Icon::Delete,
         "Delete",
         row_id("delete", d.id),
@@ -643,10 +653,16 @@ pub fn view<'a, M: Clone + 'static>(
     scrollable(container(list).padding([0.0, STYLE.side]))
         .direction(Direction::Vertical(Scrollbar::new().spacing(0.0)))
         .on_scroll(move |v| {
-            wrap(Msg::Scrolled {
-                offset: v.viewport.absolute_offset().y,
-                height: v.viewport.bounds.height,
-                content: v.viewport.content.height,
+            let offset = v.viewport.absolute_offset().y;
+            let height = v.viewport.bounds.height;
+            let content = v.viewport.content.height;
+            // Every message rebuilds the window: none between the ends.
+            (at_top(offset) || near_end(offset, height, content)).then(|| {
+                wrap(Msg::Scrolled {
+                    offset,
+                    height,
+                    content,
+                })
             })
         })
         .width(Length::Fill)
@@ -1048,6 +1064,38 @@ mod tests {
         assert!(
             delete.x + delete.width <= width - 10.0,
             "delete icon {delete:?} clear of the scrollbar"
+        );
+    }
+
+    #[test]
+    fn scrolling_sends_messages_only_at_the_ends() {
+        let entries = (0..60)
+            .map(|i| finished("row", now() - SignedDuration::from_mins(10 * (i + 1)), 5))
+            .collect();
+        let core = core(entries);
+        let state = shown(&core);
+        let mut ui = iced_test::Simulator::with_size(
+            crate::ui::style::iced_settings(),
+            iced::Size::new(600.0, 300.0),
+            view(&state, &core, None, now(), false, |m| m),
+        );
+        let mut scroll = |y: f32| -> Vec<Msg> {
+            ui.point_at(iced::Point::new(300.0, 150.0));
+            ui.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+                delta: iced::mouse::ScrollDelta::Pixels { x: 0.0, y },
+            })]);
+            ui.drain().collect()
+        };
+        scroll(-1.0);
+        assert_eq!(scroll(-500.0), [], "between the ends");
+        assert_eq!(scroll(-100.0), []);
+        assert!(
+            matches!(scroll(-9_000.0)[..], [Msg::Scrolled { .. }]),
+            "at the end"
+        );
+        assert!(
+            matches!(scroll(9_000.0)[..], [Msg::Scrolled { .. }]),
+            "at the top"
         );
     }
 

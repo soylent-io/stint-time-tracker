@@ -34,11 +34,13 @@ pub enum Icon {
     Back,
     /// Thin triangle with an exclamation mark.
     Warning,
+    /// Thin gear.
+    Settings,
 }
 
 impl Icon {
     #[cfg(test)]
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Refresh,
         Self::Synced,
         Self::NotSynced,
@@ -46,6 +48,7 @@ impl Icon {
         Self::Delete,
         Self::Back,
         Self::Warning,
+        Self::Settings,
     ];
 }
 
@@ -120,6 +123,23 @@ fn path(icon: Icon, k: f32) -> Path {
             b.move_to(p(k, 8.0, 11.5));
             b.line_to(p(k, 8.0, 11.6));
         }
+        Icon::Settings => {
+            b.circle(p(k, 8.0, 8.0), 2.25 * k);
+            // Eight teeth: each out, along its top, in and along the gap.
+            let corner = |tooth: f32, r: f32| {
+                let (sin, cos) = (tooth * PI / 4.0).sin_cos();
+                p(k, 8.0 + r * cos, 8.0 + r * sin)
+            };
+            b.move_to(corner(-0.28, 5.25));
+            for tooth in 0_u8..8 {
+                let tooth = f32::from(tooth);
+                b.line_to(corner(tooth - 0.2, 6.9));
+                b.line_to(corner(tooth + 0.2, 6.9));
+                b.line_to(corner(tooth + 0.28, 5.25));
+                b.line_to(corner(tooth + 0.72, 5.25));
+            }
+            b.close();
+        }
         Icon::Back => {
             b.move_to(p(k, 10.0, 3.0));
             b.line_to(p(k, 5.0, 8.0));
@@ -159,7 +179,7 @@ impl<M> canvas::Program<M> for Glyph {
         let (color, width) = match self.icon {
             Icon::Synced => (BLUE, THIN),
             Icon::NotSynced => (text.scale_alpha(0.55), THIN),
-            Icon::Delete | Icon::Warning => (text, THIN),
+            Icon::Delete | Icon::Warning | Icon::Settings => (text, THIN),
             Icon::Refresh | Icon::StartAgain | Icon::Back => (text, THICK),
         };
         let color = if self.dim {
@@ -222,13 +242,35 @@ pub fn button<'a, M: Clone + 'a>(
     msg: M,
     blocked: Option<(&str, M)>,
 ) -> Element<'a, M> {
+    button_in(STYLE.control, icon, label, id, msg, blocked)
+}
+
+/// A [`button`] in a list's line, which is lower on a touch screen.
+pub fn line_button<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: &str,
+    id: impl Into<Id>,
+    msg: M,
+    blocked: Option<(&str, M)>,
+) -> Element<'a, M> {
+    button_in(STYLE.line, icon, label, id, msg, blocked)
+}
+
+fn button_in<'a, M: Clone + 'a>(
+    height: f32,
+    icon: Icon,
+    label: &str,
+    id: impl Into<Id>,
+    msg: M,
+    blocked: Option<(&str, M)>,
+) -> Element<'a, M> {
     let dim = blocked.is_some();
     let (tooltip, msg) = match blocked {
         None => (label, Some(msg)),
         Some((reason, explain)) => (reason, is_touch().then_some(explain)),
     };
     let b = widget::button(glyph(icon, dim))
-        .padding(((STYLE.touch - SIZE) / 2.0).max(4.0))
+        .padding([height, STYLE.touch].map(|least| ((least - SIZE) / 2.0).max(4.0)))
         .style(widget::button::text)
         .on_press_maybe(msg);
     container(with_tooltip(b, tooltip)).id(id).boxed()

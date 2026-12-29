@@ -18,11 +18,11 @@ On mobile every screen and dialog SHALL be usable at widths from 320 px without 
 - **THEN** every label and control is inside the screen and the page scrolls only vertically
 
 ### Requirement: Touch targets
-On mobile every control SHALL have a touch area of at least 44 by 44 px, and neighbouring touch areas SHALL NOT overlap.
+On mobile every control SHALL have a touch area at least 44 px wide, and at least 36 px high for buttons and inputs or 30 px for the values, icons and links in a line of text, and neighbouring touch areas SHALL NOT overlap.
 
 #### Scenario: History actions
 - **WHEN** a history row is shown on a phone
-- **THEN** starting it again and deleting it each have a touch area of at least 44 by 44 px that do not overlap
+- **THEN** starting it again and deleting it each have a touch area of at least 44 by 30 px that do not overlap
 
 ### Requirement: No hover needed
 On mobile, information that desktop shows only in a tooltip SHALL be available by touch: why an entry is read-only or an action is off, the sync state, and what an icon does.

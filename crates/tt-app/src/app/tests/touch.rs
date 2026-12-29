@@ -98,9 +98,13 @@ fn check(name: &str, p: &Phone, width: f32) {
     for b in areas.iter().chain(&inputs) {
         assert!(inside(b), "{name}: {b:?}");
     }
-    let least = 44.0;
+    let least = crate::ui::style::for_os(p.app.os);
+    let wide = 44.0;
     for b in &inputs {
-        assert!(b.height >= least && b.width >= least, "{name}: input {b:?}");
+        assert!(
+            b.height >= least.control - 0.5 && b.width >= wide,
+            "{name}: input {b:?}"
+        );
     }
     let mut centers = std::collections::HashSet::new();
     let mut seen = std::collections::HashSet::new();
@@ -119,7 +123,7 @@ fn check(name: &str, p: &Phone, width: f32) {
             reach(0.0, -1.0) + reach(0.0, 1.0),
         );
         assert!(
-            w >= least - 8.0 && h >= least - 8.0,
+            w >= wide - 8.0 && h >= least.line - 8.0,
             "{name}: {w}×{h} for {message}"
         );
     }
