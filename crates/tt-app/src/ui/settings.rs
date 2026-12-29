@@ -5,6 +5,7 @@ use iced::widget::{Row, button, column, container, row, rule, scrollable};
 use iced::{Alignment, Element, Length};
 use tt_core::idle::{AtEvent, AwayAction, OnReturn, THRESHOLD_MINUTES, Trigger};
 use tt_core::model::AccountId;
+use tt_core::month::WorkDay;
 use tt_core::os::Os;
 use tt_core::settings::{Settings, ThemePreference};
 use tt_core::worker::{AccountView, AppState};
@@ -21,6 +22,8 @@ use crate::app::{Message, Owner, StatusSetting};
 pub const SHOW_TIME: &str = "Show time in menu bar";
 pub const SHOW_SECONDS: &str = "Show seconds";
 pub const SHOW_PROJECT: &str = "Show project name in menu bar";
+/// Label of the working day's length (with the experimental goal).
+pub const WORK_DAY: &str = "Working day";
 pub const USE_BREAKS: &str = "Use breaks";
 pub const ON_RETURN: &str = "On return";
 /// Before the idle threshold.
@@ -105,6 +108,17 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
         ),
     ]
     .spacing(STYLE.spacing);
+    if let Some(work_day) = view.settings.experimental.goal() {
+        let current = work_day.minutes();
+        let lengths: Vec<_> = with_current(&WORK_DAYS, current)
+            .into_iter()
+            .map(WorkDay)
+            .collect();
+        col = col.push(labeled(
+            WORK_DAY,
+            drop_down(lengths, Some(WorkDay(current)), Message::WorkDayChanged),
+        ));
+    }
     if view.os == Os::MacOs {
         col = col.push(check(
             view.settings.menu_bar_only,
@@ -343,14 +357,25 @@ impl std::fmt::Display for Minutes {
     }
 }
 
+/// Working day lengths in minutes: 4 to 12 hours.
+const WORK_DAYS: [u32; 12] = [240, 300, 360, 390, 420, 450, 480, 510, 540, 600, 660, 720];
+
 /// `presets` with `current` added when it is not one of them, in order.
-pub(super) fn minute_choices(presets: &[u32], current: u32) -> Vec<Minutes> {
+fn with_current(presets: &[u32], current: u32) -> Vec<u32> {
     let mut all = presets.to_vec();
     if !all.contains(&current) {
         all.push(current);
         all.sort_unstable();
     }
-    all.into_iter().map(Minutes).collect()
+    all
+}
+
+/// [`with_current`] as minutes.
+pub(super) fn minute_choices(presets: &[u32], current: u32) -> Vec<Minutes> {
+    with_current(presets, current)
+        .into_iter()
+        .map(Minutes)
+        .collect()
 }
 
 /// A trigger's line: its at-event drop-down, "On return" (disabled while

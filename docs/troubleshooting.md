@@ -24,6 +24,8 @@ The level defaults to `info`. Override it with `RUST_LOG`, e.g. `RUST_LOG=debug`
 
 Missing keys take their defaults and unknown keys are ignored. A file that cannot be parsed is renamed to `settings.toml.corrupt-<Unix seconds>`, the app starts with defaults and logs a warning. Delete the settings file to reset everything.
 
+The section `[experimental]` switches on features that are not finished; the app shows nothing of them while they are off. So far: [today's goal](history.md#experimental-todays-goal).
+
 ## Local database
 
 Entries, the catalog cache, sync status and queued changes live in `stint.db` (SQLite) in the data directory, next to `logs/`:

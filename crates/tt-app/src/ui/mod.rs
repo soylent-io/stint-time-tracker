@@ -8,6 +8,7 @@ pub mod icons;
 pub mod idle_prompt;
 pub mod inline_edit;
 pub mod local_catalog;
+pub mod month;
 pub mod names;
 pub mod pomodoro;
 pub mod running_entry;
@@ -80,7 +81,7 @@ pub const APP_NAME: &str = "Stint - Time Tracker";
 /// Short name where space is tight.
 pub const SHORT_NAME: &str = "stint";
 
-/// Settings, About and Quit in the main window's footer.
+/// This month, Settings, About and Quit in the main window's footer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppCommands {
     /// Not there: the tray menu has them.
@@ -291,29 +292,68 @@ pub fn catch_up_waiting(core: &AppState) -> Option<String> {
 }
 
 /// Entries waiting for catch-up; the [`AppCommands`]; the connection status
-/// at the right, or above them when `compact`.
+/// at the right, or above them when `compact` or when one line is too short.
 fn footer<'a>(view: &MainView<'a>, compact: bool) -> Element<'a, Message> {
-    let mut footer = row![
-        catch_up_waiting(view.core).map(|label| style::link(label, Some(Message::SyncEntries))),
+    let (core, commands, time) = (view.core, view.app_commands, view.time);
+    if style::is_touch() || commands == AppCommands::InTray {
+        return footer_lines(core, commands, time, compact);
+    }
+    let width = footer_width(core, commands, time);
+    responsive(move |size| footer_lines(core, commands, time, width > size.width))
+        .height(Length::Shrink)
+        .boxed()
+}
+
+/// The footer's buttons.
+fn app_buttons(commands: AppCommands) -> impl Iterator<Item = (&'static str, Message)> {
+    let shown = commands != AppCommands::InTray;
+    let quit = commands == AppCommands::WithQuit;
+    [
+        (shown, month::NAME, Message::OpenMonth),
+        (shown, "Settings", Message::OpenSettings),
+        (shown, "About", Message::OpenAbout),
+        (quit, "Quit", Message::Quit),
     ]
-    .spacing(STYLE.spacing)
-    .align_y(Alignment::Center);
-    if view.app_commands != AppCommands::InTray {
-        footer = footer.extend([
-            style::small_button("Settings")
-                .on_press(Message::OpenSettings)
-                .boxed(),
-            style::small_button("About")
-                .on_press(Message::OpenAbout)
-                .boxed(),
-        ]);
-    }
-    if view.app_commands == AppCommands::WithQuit {
-        footer = footer.push(style::small_button("Quit").on_press(Message::Quit).boxed());
-    }
-    let status = status::bar(&view.core.connectivity, view.time);
-    if compact {
-        return column![status, style::flow(footer)].boxed();
+    .into_iter()
+    .filter_map(|(shown, label, message)| shown.then_some((label, message)))
+}
+
+/// The width the footer needs on one line.
+fn footer_width(core: &AppState, commands: AppCommands, time: TimeFormat) -> f32 {
+    let status = style::text_width(
+        &status::text(&core.connectivity, time),
+        STYLE.small_text_size,
+    );
+    let waiting =
+        catch_up_waiting(core).map(|label| style::text_width(&label, STYLE.small_text_size));
+    let buttons = app_buttons(commands).map(|(label, _)| style::small_button_width(label));
+    waiting
+        .into_iter()
+        .chain(buttons)
+        .map(|width| width + STYLE.spacing)
+        .sum::<f32>()
+        + status
+}
+
+/// The footer on one line, or `split` with the status on its own.
+fn footer_lines(
+    core: &AppState,
+    commands: AppCommands,
+    time: TimeFormat,
+    split: bool,
+) -> Element<'_, Message> {
+    let footer =
+        row![catch_up_waiting(core).map(|label| style::link(label, Some(Message::SyncEntries))),]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center)
+            .extend(
+                app_buttons(commands)
+                    .map(|(label, message)| style::small_button(label).on_press(message).boxed()),
+            );
+    let status = status::bar(&core.connectivity, time);
+    if split {
+        let footer = footer.wrap().vertical_spacing(STYLE.spacing);
+        return column![status, footer].boxed();
     }
     footer.push(status).boxed()
 }

@@ -10,6 +10,39 @@ Below its top row, the main window lists your finished entries. A running entry 
 - An entry belongs to the day it **ended**.
 - Every day an entry covers has a header, also a day on which no entry ended (the start day of an overnight entry): that header shows the day's total and no rows.
 
+## This month
+
+**This month** in the tray / menu bar menu (without a tray icon and on phones: at the bottom of the main window) opens a small window about the current calendar month. It updates every second while an entry runs:
+
+- **Total**: all time tracked this month, including the running entry. Breaks are left out.
+- **Days with tracked time**: how many days of the month have work time.
+
+An entry that crosses the start of the month counts only from midnight, and days after today do not count yet. The numbers cover the whole month, however much of the history is loaded. While older entries are still being fetched from the provider, or could not be fetched, the window says so, because the total may be too low.
+
+### Experimental: today's goal
+
+This may change or go away. To switch it on, quit Stint and set this in [`settings.toml`](troubleshooting.md#settings), then start Stint again:
+
+```toml
+[experimental]
+this_month_goal = true
+work_day_hours = 8
+```
+
+The window then also shows:
+
+- **Full working days**: the total divided by the length of a working day, rounded down. It comes from the sum, not from the calendar.
+- **Today's goal**: how much work today brings the month to full working days. It stays the same until midnight. With 8-hour days:
+  - 41:20 before today is 1:20 over 5 days, so the goal is 6:40;
+  - 39:20 before today is 0:40 short of 5 days, so the goal is 8:40.
+- **Today: done**: the work time since midnight, the same as beside **Today** in the history.
+- **Today: left**: how much is missing until the goal; 00:00:00 once it is reached.
+- **Today: over**: the time beyond the goal, shown only once there is some. It makes tomorrow's goal smaller.
+
+`work_day_hours` is the length of a working day, up to 24 hours; for 7 hours 30 minutes write `7.5`. With the goal on, Settings → **Working day** changes it too.
+
+The goal uses only the month's total, not a calendar: it compares the time before today with the nearest whole number of working days. So it does not know about days off or skipped days, and when more than half a working day has added up over or short, it takes it for the opposite. Each month starts from zero.
+
 ## Entries crossing midnight
 
 An entry that ends on a later day shows how many days later, e.g. `23:30 – 01:15 (+1)`. It is listed under the day it ended. Day totals count only the part inside each day: here, 00:30:00 goes to the first day and 01:15:00 to the second, also when nothing else was tracked on the first day. Breaks crossing midnight are split the same way, and days with a daylight-saving change count their real length (23 or 25 hours). The row shows the full duration.

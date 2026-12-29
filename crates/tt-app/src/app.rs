@@ -46,15 +46,18 @@ pub enum WindowKind {
     /// "You were away" prompt.
     Idle,
     About,
+    /// Month summary.
+    Month,
 }
 
 impl WindowKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Main,
         Self::Settings,
         Self::Welcome,
         Self::Idle,
         Self::About,
+        Self::Month,
     ];
 
     /// For window titles and the header of a mobile screen.
@@ -65,6 +68,7 @@ impl WindowKind {
             Self::Welcome => "Welcome",
             Self::Idle => "Away",
             Self::About => "About",
+            Self::Month => ui::month::NAME,
         }
     }
 }
@@ -91,6 +95,8 @@ pub enum Message {
     WindowRescaled(window::Id),
     OsThemeDetected(Theme),
     ThemeChanged(ThemePreference),
+    /// The working day's length for the goal (experimental).
+    WorkDayChanged(tt_core::month::WorkDay),
     Quit,
     QuitTimedOut,
     /// Open or close the Start view in the main window's top row.
@@ -104,7 +110,7 @@ pub enum Message {
     Inline(ui::inline_edit::Msg),
     /// Answer to "Delete this entry?".
     ConfirmDelete(bool),
-    /// Every minute while the main window is open and nothing runs.
+    /// Every minute while the main or month window is open and nothing runs.
     Tick,
     StartAtLoginToggled(bool),
     MenuBarOnlyToggled(bool),
@@ -142,6 +148,8 @@ pub enum Message {
     Tray(TrayEvent),
     StartAtLoginApplied(Result<(), String>),
     OpenSettings,
+    /// Open (or focus) the month window.
+    OpenMonth,
     /// Open (or focus) the About window.
     OpenAbout,
     /// Connection status clicked: check now and push pending changes.
@@ -253,6 +261,7 @@ struct Windows {
     welcome: WindowState,
     idle: WindowState,
     about: WindowState,
+    month: WindowState,
 }
 
 impl Windows {
@@ -263,6 +272,7 @@ impl Windows {
             WindowKind::Welcome => self.welcome,
             WindowKind::Idle => self.idle,
             WindowKind::About => self.about,
+            WindowKind::Month => self.month,
         }
     }
 
@@ -273,6 +283,7 @@ impl Windows {
             WindowKind::Welcome => self.welcome = state,
             WindowKind::Idle => self.idle = state,
             WindowKind::About => self.about = state,
+            WindowKind::Month => self.month = state,
         }
     }
 
@@ -465,6 +476,7 @@ impl App {
                 welcome: WindowState::Closed,
                 idle: WindowState::Closed,
                 about: WindowState::Closed,
+                month: WindowState::Closed,
             },
             screens: vec![],
             lifecycle: Lifecycle::Running,
@@ -554,6 +566,18 @@ impl App {
         // The day may have changed meanwhile; core sends no state for that.
         self.refresh_history();
         self.send(Command::WindowOpened);
+    }
+
+    /// The month window or screen opened.
+    fn on_month_shown(&mut self) {
+        self.now = jiff::Timestamp::now();
+        self.send(Command::MonthOpened);
+    }
+
+    /// The month summary is open, as a window or (mobile) a screen.
+    fn month_shown(&self) -> bool {
+        matches!(self.windows.month, WindowState::Open(_))
+            || self.screens.contains(&WindowKind::Month)
     }
 
     /// Break types to offer: none unless "Use breaks" is on.
@@ -733,6 +757,9 @@ impl App {
                 if kind == WindowKind::Main {
                     self.on_main_shown();
                 }
+                if kind == WindowKind::Month {
+                    self.on_month_shown();
+                }
                 let mut effects = vec![Effect::SetWindowIcon(id)];
                 effects.extend(self.detect_theme());
                 if kind == WindowKind::Main && self.start_open {
@@ -774,6 +801,11 @@ impl App {
                 self.settings.theme = preference;
                 self.save_settings();
                 self.detect_theme()
+            }
+            Message::WorkDayChanged(length) => {
+                self.settings.experimental.work_day_hours = length;
+                self.save_settings();
+                vec![]
             }
             Message::Quit => self.quit(),
             Message::QuitTimedOut => {
@@ -865,6 +897,7 @@ impl App {
                 vec![]
             }
             Message::OpenSettings => self.show(WindowKind::Settings),
+            Message::OpenMonth => self.show(WindowKind::Month),
             Message::OpenAbout => self.show(WindowKind::About),
             Message::RetryNow => {
                 self.send(Command::RetryNow);
@@ -1111,6 +1144,9 @@ impl App {
                 } else if self.background.is_suspended() {
                     self.send(Command::Suspended);
                 }
+                if self.month_shown() {
+                    self.send(Command::MonthOpened);
+                }
                 vec![]
             }
             worker::Event::Flushed => vec![Effect::ExtraTime(false)],
@@ -1322,17 +1358,23 @@ impl App {
     }
 
     /// While an entry runs or a Pomodoro phase counts down: every second
-    /// with the window open, else as often as the tray status changes;
+    /// with the main or month window open, else as often as the tray status changes;
     /// `None` without either.
     fn status_tick(&self) -> Option<Duration> {
         self.tick_anchor()?;
-        if self.main_shown() {
+        if self.shows_time() {
             Some(status::SECOND)
         } else if matches!(self.tray, TrayState::Present(_)) {
             Some(status::tick_period(&self.settings, self.tray_shows_title()))
         } else {
             None
         }
+    }
+
+    /// A window with growing totals is open: main (which also has a phone's
+    /// screens) or month.
+    fn shows_time(&self) -> bool {
+        self.main_shown() || matches!(self.windows.month, WindowState::Open(_))
     }
 
     /// What the status ticker aligns to: the Pomodoro phase's end while one
@@ -1385,6 +1427,7 @@ impl App {
                 vec![]
             }
             MenuAction::StartForm => self.open_start(),
+            MenuAction::Month => self.show(WindowKind::Month),
             MenuAction::About => self.show(WindowKind::About),
             MenuAction::OpenWindow => self.show(WindowKind::Main),
             MenuAction::Settings => self.show(WindowKind::Settings),
@@ -1418,6 +1461,9 @@ impl App {
         if self.os.is_mobile() {
             if kind != WindowKind::Main {
                 self.open_screen(kind);
+                if kind == WindowKind::Month {
+                    self.on_month_shown();
+                }
                 return effects;
             }
             effects = self.close_screens();
@@ -1490,6 +1536,7 @@ impl App {
                 }
             }
             WindowKind::About => {}
+            WindowKind::Month => self.send(Command::MonthClosed),
             // Closing the prompt without an answer leaves the entry ended.
             WindowKind::Idle => {
                 if self.idle_prompt.is_some() {
@@ -1576,7 +1623,11 @@ impl App {
         Task::batch(effects.into_iter().map(|effect| {
             match effect {
                 Effect::OpenWindow(kind) => {
-                    let (id, open) = window::open(window_settings(kind));
+                    let mut settings = window_settings(kind);
+                    if kind == WindowKind::Month {
+                        settings.size = ui::month::size(self.settings.experimental.this_month_goal);
+                    }
+                    let (id, open) = window::open(settings);
                     self.window_requested(kind, id);
                     open.map(move |id| Message::WindowOpened(kind, id))
                 }
@@ -1697,10 +1748,9 @@ impl App {
             iced::system::theme_changes()
                 .map(|mode| Message::OsThemeDetected(theme::from_mode(mode)))
         });
-        let main_shown = self.main_shown();
         // One aligned status ticker while an entry runs or a phase counts
-        // down; the window also ticks every minute for "now" and the day
-        // labels while no entry runs.
+        // down; the main and month windows also tick every minute for "now",
+        // the day labels and the month while no entry runs.
         let status_tick = self
             .status_tick()
             .zip(self.tick_anchor())
@@ -1729,7 +1779,7 @@ impl App {
             .map(|due| wake_at(due).map(|()| Message::PomodoroDue));
         // While nothing runs (the status ticker covers a running entry);
         // each second while the Start view shows an elapsed time.
-        let tick = (main_shown && self.core_state.running.is_none()).then(|| {
+        let tick = (self.shows_time() && self.core_state.running.is_none()).then(|| {
             let every = if self.start_open {
                 status::SECOND
             } else {
@@ -1792,6 +1842,11 @@ impl App {
                 None => iced::widget::space().boxed(),
             },
             WindowKind::About => ui::about::window(!mobile),
+            WindowKind::Month => ui::month::window(
+                &self.core_state,
+                self.settings.experimental.goal(),
+                self.now,
+            ),
             WindowKind::Main => ui::main_window(ui::MainView {
                 core: &self.core_state,
                 app_commands: match self.tray {
@@ -1857,6 +1912,7 @@ fn window_settings(kind: WindowKind) -> window::Settings {
         // Sized to their content.
         WindowKind::Idle => (ui::idle_prompt::size(false), None),
         WindowKind::About => (ui::about::size(), None),
+        WindowKind::Month => (ui::month::size(false), None),
     };
     window::Settings {
         size,

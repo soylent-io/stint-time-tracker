@@ -84,6 +84,12 @@ pub fn on_click(state: &Connectivity) -> Option<Message> {
     }
 }
 
+/// The bar's text (its sign may be drawn on a touch screen).
+pub fn text(state: &Connectivity, time: TimeFormat) -> String {
+    let (icon, label) = label(state, |t| time.clock(t));
+    format!("{icon} {label}")
+}
+
 pub fn bar<'a>(state: &Connectivity, time: TimeFormat) -> Element<'a, Message> {
     let (icon, label) = label(state, |t| time.clock(t));
     let click = on_click(state);
@@ -91,7 +97,7 @@ pub fn bar<'a>(state: &Connectivity, time: TimeFormat) -> Element<'a, Message> {
         let text = style::warning(label, style::STYLE.small_text_size);
         style::field(text).on_press_maybe(click).boxed()
     } else {
-        let content = format!("{icon} {label}");
+        let content = text(state, time);
         match click {
             Some(click) => style::link(content, Some(click)).boxed(),
             None => style::small(content).boxed(),
