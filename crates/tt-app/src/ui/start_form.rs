@@ -277,13 +277,6 @@ impl StartForm {
                 if self.editing.is_none() {
                     return Outcome::Close;
                 }
-                // Android's Back closes the calendar first, like Escape.
-                if let Some(Editing::Time(_, picker)) = &mut self.editing
-                    && picker.is_open()
-                {
-                    *picker = Picker::Closed;
-                    return Outcome::Stay;
-                }
                 self.close();
             }
             Msg::Away(serial) if current(serial) => {

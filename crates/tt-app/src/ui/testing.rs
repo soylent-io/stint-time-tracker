@@ -32,18 +32,19 @@ pub fn headless_renderer() -> Renderer {
     block_on(<Renderer as Headless>::new(settings, None)).unwrap()
 }
 
-/// Sends `events` with no pointer; returns the messages they caused.
+/// Sends `events`; returns the messages they caused.
 pub fn send_events<'a, M: 'a>(
     ui: &mut UserInterface<'a, M, Theme, Renderer>,
     renderer: &mut Renderer,
     events: &[Event],
+    cursor: mouse::Cursor,
 ) -> Vec<M> {
     let mut bus = Bus::new();
     ui.update(
         &iced::window::Headless,
         &Waker::noop(),
         events,
-        mouse::Cursor::Unavailable,
+        cursor,
         renderer,
         &mut bus,
     );

@@ -4,7 +4,7 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{Column, Id, Row, button, container, text};
+use iced::widget::{Column, Id, Row, button, container, space, text};
 use iced::widget::{Widget as _, column, row};
 use iced::{Alignment, Border, Color, Element, Length, Theme};
 use jiff::ToSpan as _;
@@ -40,16 +40,17 @@ pub enum Msg {
     /// Show another month, taking the marked day along.
     Months(i32),
     Pick(Date),
+    /// As marked when the message arrives, after the arrow keys before it.
     PickMarked,
 }
 
 /// A shown month.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Calendar {
-    /// Its first day.
-    month: Date,
-    /// The day the arrow keys move.
-    marked: Option<Date>,
+    /// A day of it.
+    day: Date,
+    /// The arrow keys move the day.
+    marked: bool,
 }
 
 /// What a date field has besides its text.
@@ -70,13 +71,8 @@ impl Picker {
     /// Returns the picked date.
     pub fn update(&mut self, msg: Msg) -> Option<Date> {
         match (msg, &mut *self) {
-            (Msg::Open(day), _) => *self = Self::Open(Calendar::at(day)),
-            (Msg::Mark(day), _) => {
-                *self = Self::Open(Calendar {
-                    marked: Some(day),
-                    ..Calendar::at(day)
-                });
-            }
+            (Msg::Open(day), _) => *self = Self::Open(Calendar { day, marked: false }),
+            (Msg::Mark(day), _) => *self = Self::Open(Calendar { day, marked: true }),
             (Msg::Type, _) => *self = Self::Typing,
             (Msg::Close, Self::Open(_)) => *self = Self::Closed,
             (Msg::Days(n), Self::Open(c)) => c.step(n, 0),
@@ -85,8 +81,8 @@ impl Picker {
                 *self = Self::Closed;
                 return Some(day);
             }
-            (Msg::PickMarked, Self::Open(c)) => {
-                let day = c.marked?;
+            (Msg::PickMarked, Self::Open(Calendar { day, marked: true })) => {
+                let day = *day;
                 *self = Self::Closed;
                 return Some(day);
             }
@@ -98,46 +94,43 @@ impl Picker {
     /// The field's text changed, to this date if it reads.
     pub fn typed(&mut self, date: Option<Date>) {
         if let Self::Open(c) = self {
-            c.marked = None;
-            if let Some(date) = date {
-                *c = Calendar::at(date);
-            }
+            *c = Calendar {
+                day: date.unwrap_or(c.day),
+                marked: false,
+            };
         }
     }
 }
 
 impl Calendar {
-    fn at(day: Date) -> Self {
-        Self {
-            month: day.first_of_month(),
-            marked: None,
-        }
+    /// Its first day.
+    fn month(&self) -> Date {
+        self.day.first_of_month()
     }
 
     /// Stays where it is at the end of jiff's years.
     fn step(&mut self, days: i32, months: i32) {
-        let from = self.marked.unwrap_or(self.month);
-        if let Ok(to) = from.checked_add(months.months().days(days)) {
-            self.month = to.first_of_month();
-            self.marked = self.marked.map(|_| to);
+        if let Ok(day) = self.day.checked_add(months.months().days(days)) {
+            self.day = day;
         }
     }
 
     /// The weeks of the month, from the Monday on or before its first day;
     /// `None` outside jiff's years.
     fn weeks(&self) -> [[Option<Date>; 7]; WEEKS] {
-        let before = i32::from(self.month.weekday().to_monday_zero_offset());
+        let month = self.month();
+        let before = i32::from(month.weekday().to_monday_zero_offset());
         let mut offsets = -before..;
         std::array::from_fn(|_| {
             std::array::from_fn(|_| {
                 let days = offsets.next()?;
-                self.month.checked_add(days.days()).ok()
+                month.checked_add(days.days()).ok()
             })
         })
     }
 
     fn shows(&self, day: Date) -> bool {
-        day.first_of_month() == self.month
+        day.first_of_month() == self.month()
     }
 
     /// What a key does; `None` leaves it to the date field, which has the
@@ -152,7 +145,8 @@ impl Calendar {
         let Key::Named(key) = key else {
             return None;
         };
-        if *key == Named::Escape {
+        // Android's Back is an Escape.
+        if matches!(key, Named::Escape | Named::BrowserBack) {
             return Some(Msg::Close);
         }
         if !modifiers.is_empty() {
@@ -161,16 +155,16 @@ impl Calendar {
         match (key, self.marked) {
             (Named::PageUp, _) => Some(Msg::Months(-1)),
             (Named::PageDown, _) => Some(Msg::Months(1)),
-            (Named::ArrowUp | Named::ArrowDown, None) => {
-                let days = [selected, Some(today)].into_iter().flatten();
-                let day = days.into_iter().find(|d| self.shows(*d));
-                Some(Msg::Mark(day.unwrap_or(self.month)))
+            (Named::ArrowUp | Named::ArrowDown, false) => {
+                let mut days = selected.into_iter().chain([today]);
+                let day = days.find(|d| self.shows(*d));
+                Some(Msg::Mark(day.unwrap_or(self.month())))
             }
-            (Named::ArrowUp, Some(_)) => Some(Msg::Days(-7)),
-            (Named::ArrowDown, Some(_)) => Some(Msg::Days(7)),
-            (Named::ArrowLeft, Some(_)) => Some(Msg::Days(-1)),
-            (Named::ArrowRight, Some(_)) => Some(Msg::Days(1)),
-            (Named::Enter, Some(_)) => Some(Msg::PickMarked),
+            (Named::ArrowUp, true) => Some(Msg::Days(-7)),
+            (Named::ArrowDown, true) => Some(Msg::Days(7)),
+            (Named::ArrowLeft, true) => Some(Msg::Days(-1)),
+            (Named::ArrowRight, true) => Some(Msg::Days(1)),
+            (Named::Enter, true) => Some(Msg::PickMarked),
             _ => None,
         }
     }
@@ -246,7 +240,7 @@ pub fn view<'a, M: Clone + 'a>(
     let (width, height) = day_size();
     let turn =
         |icon, label, id, months| icons::button(icon, label, id, wrap(Msg::Months(months)), None);
-    let title = small(calendar.month.strftime("%B %Y").to_string())
+    let title = small(calendar.month().strftime("%B %Y").to_string())
         .width(Length::Fill)
         .align_x(Alignment::Center);
     let head = row![
@@ -263,33 +257,28 @@ pub fn view<'a, M: Clone + 'a>(
             .boxed()
     }));
     let day = |day: Option<Date>| -> Element<'a, M> {
-        let label = day.map_or_default(|d| d.day().to_string());
+        let Some(day) = day else {
+            return space().width(width).height(height).boxed();
+        };
         let look = Look {
-            selected: day.is_some() && day == selected,
-            outline: if day.is_some() && day == calendar.marked {
+            selected: selected == Some(day),
+            outline: if calendar.marked && day == calendar.day {
                 Outline::Marked
-            } else if day == Some(today) {
+            } else if day == today {
                 Outline::Today
             } else {
                 Outline::None
             },
-            outside: !day.is_some_and(|d| calendar.shows(d)),
+            outside: !calendar.shows(day),
         };
-        let cell = button(
-            small(label)
-                .width(Length::Fill)
-                .center()
-                .height(Length::Fill),
-        )
-        .padding(0)
-        .width(width)
-        .height(height)
-        .style(move |theme, status| look.style(theme, status))
-        .on_press_maybe(day.map(|d| wrap(Msg::Pick(d))));
-        match day {
-            Some(day) => container(cell).id(day_id(day)).boxed(),
-            None => cell.boxed(),
-        }
+        let label = small(day.day().to_string());
+        let cell = button(label.width(Length::Fill).height(Length::Fill).center())
+            .padding(0)
+            .width(width)
+            .height(height)
+            .style(move |theme, status| look.style(theme, status))
+            .on_press(wrap(Msg::Pick(day)));
+        container(cell).id(day_id(day)).boxed()
     };
     let weeks = calendar
         .weeks()
@@ -310,7 +299,7 @@ mod tests {
     use super::*;
 
     fn open(day: Date) -> Calendar {
-        Calendar::at(day)
+        Calendar { day, marked: false }
     }
 
     /// The days a month shows, as "first..last", and where its 1st is.
@@ -355,16 +344,11 @@ mod tests {
     fn months_step_over_the_year_and_keep_the_marked_day() {
         let mut picker = Picker::Open(open(date(2026, 12, 29)));
         assert_eq!(picker.update(Msg::Months(1)), None);
-        assert_eq!(picker, Picker::Open(open(date(2027, 1, 1))));
+        assert_eq!(picker, Picker::Open(open(date(2027, 1, 29))));
         picker.update(Msg::Months(-1));
-        assert_eq!(picker, Picker::Open(open(date(2026, 12, 1))));
+        assert_eq!(picker, Picker::Open(open(date(2026, 12, 29))));
 
-        let marked = |day| {
-            Picker::Open(Calendar {
-                marked: Some(day),
-                ..Calendar::at(day)
-            })
-        };
+        let marked = |day| Picker::Open(Calendar { day, marked: true });
         let mut picker = marked(date(2026, 12, 31));
         for (msg, day) in [
             (Msg::Days(1), date(2027, 1, 1)),
@@ -407,9 +391,9 @@ mod tests {
         assert_eq!(picker, Picker::Closed, "typing does not open it");
         picker.update(Msg::Mark(date(2026, 12, 29)));
         picker.typed(None);
-        assert_eq!(picker, Picker::Open(open(date(2026, 12, 1))));
+        assert_eq!(picker, Picker::Open(open(date(2026, 12, 29))));
         picker.typed(Some(date(2024, 2, 29)));
-        assert_eq!(picker, Picker::Open(open(date(2024, 2, 1))));
+        assert_eq!(picker, Picker::Open(open(date(2024, 2, 29))));
     }
 
     #[test]
@@ -436,6 +420,7 @@ mod tests {
             assert_eq!(key(&c, named), None, "{named:?}");
         }
         assert_eq!(key(&c, Named::Escape), Some(Msg::Close));
+        assert_eq!(key(&c, Named::BrowserBack), Some(Msg::Close));
         assert_eq!(key(&c, Named::PageDown), Some(Msg::Months(1)));
         // The field's date, else today, else the first of the shown month.
         assert_eq!(key(&c, Named::ArrowDown), selected.map(Msg::Mark));
@@ -449,8 +434,8 @@ mod tests {
             Some(Msg::Mark(date(2027, 3, 1)))
         );
         let marked = Calendar {
-            marked: Some(today),
-            ..c
+            day: today,
+            marked: true,
         };
         for (named, msg) in [
             (Named::ArrowLeft, Msg::Days(-1)),
@@ -497,7 +482,6 @@ mod tests {
     /// (4.4; WCAG asks for 4.5).
     #[test]
     fn days_are_readable_in_light_and_dark() {
-        let light = |c: Color| c.relative_luminance() + 0.05;
         for theme in [Theme::Light, Theme::Dark] {
             let page = theme.palette().background.weakest.color;
             for selected in [false, true] {
@@ -512,8 +496,7 @@ mod tests {
                         Some(iced::Background::Color(c)) => c,
                         _ => page,
                     };
-                    let (a, b) = (light(style.text_color), light(back));
-                    let contrast = a.max(b) / a.min(b);
+                    let contrast = style.text_color.relative_contrast(back);
                     assert!(
                         contrast >= 4.4,
                         "{theme:?} {selected} {status:?}: {contrast}"

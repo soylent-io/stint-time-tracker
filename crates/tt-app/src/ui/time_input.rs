@@ -29,14 +29,12 @@ pub enum Msg {
     Calendar(calendar::Msg),
 }
 
-const DATE: &str = "%Y-%m-%d";
-
 impl TimeInput {
     /// Fields showing `t` in `tz`.
     pub fn at(t: Timestamp, tz: &TimeZone) -> Self {
         let local = t.to_zoned_datetime(tz.clone());
         Self {
-            date: local.strftime(DATE).to_string(),
+            date: local.date().to_string(),
             time: local.strftime("%H:%M").to_string(),
         }
     }
@@ -78,7 +76,7 @@ impl TimeInput {
             Msg::Calendar(msg) => {
                 let focus = msg == calendar::Msg::Type;
                 if let Some(day) = picker.update(msg) {
-                    self.date = day.strftime(DATE).to_string();
+                    self.date = day.to_string();
                 }
                 return focus;
             }
@@ -182,19 +180,15 @@ fn with_calendar<'a, M: Clone + 'a>(
     let today = local_date(inline.now, &TimeZone::system());
     let at = selected.unwrap_or(today);
     let field = if is_touch() {
-        let tap = match inline.picker {
+        let msg = match inline.picker {
             Picker::Closed => Some(Msg::Open(at)),
             Picker::Open(_) => Some(Msg::Type),
             Picker::Typing => None,
         };
-        match tap {
-            Some(msg) => stack![
-                date.boxed(),
-                mouse_area(space().width(Length::Fill).height(Length::Fill)).on_press(wrap(msg)),
-            ]
-            .boxed(),
-            None => date.boxed(),
-        }
+        let tap = msg.map(|msg| {
+            mouse_area(space().width(Length::Fill).height(Length::Fill)).on_press(wrap(msg))
+        });
+        stack![date, tap].boxed()
     } else {
         let open = !inline.picker.is_open();
         inline_edit::on_date(

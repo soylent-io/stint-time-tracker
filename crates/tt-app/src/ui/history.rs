@@ -1262,7 +1262,12 @@ mod tests {
                 ui.operate(&renderer, &mut focusable::focus(id));
             }
             let events: Vec<_> = iced_test::simulator::typewrite("a").collect();
-            let messages = testing::send_events(&mut ui, &mut renderer, &events);
+            let messages = testing::send_events(
+                &mut ui,
+                &mut renderer,
+                &events,
+                iced::mouse::Cursor::Unavailable,
+            );
             assert_eq!(messages.len(), 1, "typed at step {step}");
             cache = ui.into_cache();
         }

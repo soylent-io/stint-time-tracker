@@ -1,7 +1,6 @@
 //! The calendar of the in-place date fields, in a window that keeps its
 //! widgets' state (focus) from one event to the next.
 
-use iced::advanced::shell::{Bus, Waker};
 use iced::advanced::widget::operation::{self, Operation, focusable};
 use iced::widget::Id;
 use iced::{Event, Point, Rectangle, Size, mouse, touch};
@@ -54,17 +53,8 @@ impl Screen {
     /// for.
     fn send(&mut self, app: &mut App, event: Event, at: Option<Point>) -> Vec<Message> {
         let cursor = at.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
-        let messages: Vec<Message> = self.with(app, |ui, renderer| {
-            let mut bus = Bus::new();
-            ui.update(
-                &iced::window::Headless,
-                &Waker::noop(),
-                &[event],
-                cursor,
-                renderer,
-                &mut bus,
-            );
-            bus.into_iter().collect()
+        let messages = self.with(app, |ui, renderer| {
+            ui::testing::send_events(ui, renderer, &[event], cursor)
         });
         for message in messages.clone() {
             for effect in app.update(message) {
@@ -107,28 +97,15 @@ impl Screen {
     }
 
     fn bounds(&mut self, app: &App, id: impl Into<Id>) -> Option<Rectangle> {
-        struct Find(Id, Option<Rectangle>);
-        impl Operation for Find {
-            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
-                operate(self);
-            }
-            fn container(&mut self, id: Option<&Id>, bounds: Rectangle, _: &Rectangle) {
-                if id == Some(&self.0) {
-                    self.1 = Some(bounds);
-                }
-            }
-            fn text_input(
-                &mut self,
-                id: Option<&Id>,
-                bounds: Rectangle,
-                _: &mut dyn operation::TextInput,
-            ) {
-                self.container(id, bounds, &bounds);
-            }
+        use iced_test::selector::Selector as _;
+        let mut find = id.into().find();
+        self.with(app, |ui, renderer| {
+            ui.operate(renderer, &mut operation::black_box(&mut find));
+        });
+        match find.finish() {
+            operation::Outcome::Some(found) => found.map(|target| target.bounds()),
+            _ => None,
         }
-        let mut find = Find(id.into(), None);
-        self.with(app, |ui, renderer| ui.operate(renderer, &mut find));
-        find.1
     }
 
     fn center(&mut self, app: &App, id: impl Into<Id>) -> Point {
@@ -172,7 +149,7 @@ fn day_of(t: jiff::Timestamp) -> Date {
     tt_core::history::local_date(t, &TimeZone::system())
 }
 
-/// Another past day of the same month.
+/// A neighbouring day of the same month.
 fn near(day: Date) -> Date {
     if day.day() > 1 {
         day.yesterday().unwrap()
@@ -367,19 +344,15 @@ fn the_running_entry_and_the_start_view_have_it_but_not_stop_at() {
     let _rx = with_core(&mut app);
     app.settings.onboarding_done = true;
     let id = open(&mut app);
-    let mut screen = Screen::new(id, Size::new(400.0, 420.0));
+    let screen_size = Size::new(400.0, 420.0);
+    let mut screen = Screen::new(id, screen_size);
     app.update(Message::ShowStart(true));
     app.update(Message::StartForm(start_form::Msg::Open(
         start_form::Field::Time,
     )));
     screen.click(&mut app, Id::new(START_DATE_ID));
     assert!(screen.is_open(&app));
-    let day = near(day_of(app.now));
-    let day = if day > day_of(app.now) {
-        day_of(app.now)
-    } else {
-        day
-    };
+    let day = near(day_of(app.now)).min(day_of(app.now));
     screen.key(&mut app, Named::Escape);
     assert!(!screen.is_open(&app) && app.start_open);
     screen.click(&mut app, Id::new(START_DATE_ID));
@@ -407,7 +380,7 @@ fn the_running_entry_and_the_start_view_have_it_but_not_stop_at() {
             let day = first.checked_add(jiff::Span::new().days(n - 7)).unwrap();
             screen.bounds(&app, day_id(day))
         })
-        .filter(|b| b.x >= 0.0 && b.x + b.width <= 400.0 && b.y >= 0.0 && b.y + b.height <= 420.0)
+        .filter(|b| b.is_within(&Rectangle::with_size(screen_size)))
         .count();
     assert_eq!(shown, days);
     app.update(Message::Inline(app.inline.as_ref().unwrap().cancel(|m| m)));
@@ -499,23 +472,18 @@ fn it_fits_phones_with_days_for_a_finger() {
             let (mut p, mut screen) = phone(os, size);
             let app = &mut p.app;
             screen.touch(app, Id::new(START_DATE_ID));
+            let screen_bounds = Rectangle::with_size(size);
             let first = day_of(app.now).yesterday().unwrap().first_of_month();
             for n in 0..28 {
                 let day = first.checked_add(jiff::Span::new().days(n)).unwrap();
                 let b = screen.bounds(app, day_id(day)).expect("a day");
                 assert!(b.width >= 44.0 && b.height >= 36.0, "{os:?}: {b:?}");
-                assert!(
-                    b.x >= 0.0
-                        && b.x + b.width <= size.width
-                        && b.y >= 0.0
-                        && b.y + b.height <= size.height,
-                    "{os:?} {size:?} {day}: {b:?}"
-                );
+                assert!(b.is_within(&screen_bounds), "{os:?} {size:?} {day}: {b:?}");
             }
             for id in [calendar::PREVIOUS_ID, calendar::NEXT_ID] {
                 let b = screen.bounds(app, Id::new(id)).unwrap();
                 assert!(b.width >= 44.0 && b.height >= 36.0, "{os:?}: {b:?}");
-                assert!(b.y >= 0.0 && b.x >= 0.0 && b.x + b.width <= size.width);
+                assert!(b.is_within(&screen_bounds));
             }
         }
     }

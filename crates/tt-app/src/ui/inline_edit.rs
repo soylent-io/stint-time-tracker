@@ -27,7 +27,7 @@ use tt_core::timer;
 use tt_core::worker::{AppState, Change, Command};
 
 use super::TimeFormat;
-use super::calendar::{self, Picker};
+use super::calendar::Picker;
 use super::names;
 use super::style::{self, STYLE, one_line, small, small_button};
 use super::time_input::{self, Inline, TimeInput};
@@ -633,18 +633,6 @@ impl InlineEdit {
 
     pub fn cancel<M>(&self, wrap: impl Fn(Msg) -> M) -> M {
         wrap(Msg::Cancel(self.dismissal.serial))
-    }
-
-    /// What Android's Back does: closes an open calendar first.
-    pub fn back<M>(&self, wrap: impl Fn(Msg) -> M) -> M {
-        let close = || time_input::Msg::Calendar(calendar::Msg::Close);
-        match &self.field {
-            Field::Times(t) if t.start.picker.is_open() => wrap(Msg::Start(close())),
-            Field::Times(t) if t.end.as_ref().is_some_and(|e| e.picker.is_open()) => {
-                wrap(Msg::End(close()))
-            }
-            _ => self.cancel(wrap),
-        }
     }
 }
 
@@ -1872,7 +1860,12 @@ mod tests {
                 None,
             ))
             .collect();
-        let messages = crate::ui::testing::send_events(&mut ui, &mut renderer, &events);
+        let messages = crate::ui::testing::send_events(
+            &mut ui,
+            &mut renderer,
+            &events,
+            mouse::Cursor::Unavailable,
+        );
         assert!(
             messages.contains(&Probe::Inline(Msg::Pick(Choice::Project {
                 client: None,
