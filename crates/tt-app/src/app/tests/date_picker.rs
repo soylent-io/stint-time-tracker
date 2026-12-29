@@ -338,6 +338,29 @@ fn the_keyboard_picks_a_day() {
     assert!(find(app, screen.id, "The time cannot be in the future."));
 }
 
+/// A key held down goes on in the editor once the calendar is closed.
+#[test]
+fn held_keys_do_not_reach_the_editor() {
+    let mut e = editor();
+    let (app, screen) = (&mut e.app, &mut e.screen);
+    let held = |key| {
+        let mut event = iced_test::simulator::press_key(Key::Named(key), None);
+        if let Event::Keyboard(iced::keyboard::Event::KeyPressed { repeat, .. }) = &mut event {
+            *repeat = true;
+        }
+        event
+    };
+    screen.click(app, Id::new(START_DATE_ID));
+    screen.key(app, Named::ArrowDown);
+    screen.key(app, Named::Enter);
+    assert!(!screen.is_open(app));
+    assert!(screen.send(app, held(Named::Enter), None).is_empty());
+    screen.click(app, Id::new(START_DATE_ID));
+    screen.key(app, Named::Escape);
+    assert!(screen.send(app, held(Named::Escape), None).is_empty());
+    assert!(app.inline.is_some());
+}
+
 #[test]
 fn the_running_entry_and_the_start_view_have_it_but_not_stop_at() {
     let (mut app, _dir) = app();
@@ -439,6 +462,10 @@ fn by_touch_the_calendar_and_the_keyboard_take_turns() {
     assert!(start_text(app).contains('1') && start_text(app) != day.to_string());
     screen.touch(app, Id::new(START_DATE_ID));
     assert!(!screen.is_open(app), "a tap moves the text cursor");
+    // Also after a refused Enter: the keyboard is still up.
+    screen.key(app, Named::Enter);
+    screen.touch(app, Id::new(START_DATE_ID));
+    assert!(!screen.is_open(app));
     assert!(app.inline.is_some());
 }
 

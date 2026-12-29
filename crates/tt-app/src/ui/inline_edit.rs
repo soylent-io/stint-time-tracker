@@ -370,9 +370,9 @@ impl Times {
     }
 
     fn close_calendars(&mut self) {
-        self.start.picker = Picker::Closed;
+        self.start.picker.close();
         if let Some(end) = &mut self.end {
-            end.picker = Picker::Closed;
+            end.picker.close();
         }
     }
 
@@ -1128,6 +1128,17 @@ fn is_press(event: &Event) -> bool {
     )
 }
 
+fn is_repeated_enter(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            repeat: true,
+            ..
+        })
+    )
+}
+
 /// A left click, or a finger lifted without having scrolled.
 fn is_click(event: &Event) -> bool {
     matches!(
@@ -1218,11 +1229,18 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
             Role::Root { escape, .. } => {
                 if let Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    // Held, it may have closed a calendar.
+                    repeat: false,
                     ..
                 }) = event
                 {
                     shell.publish(escape.clone());
                 }
+            }
+            // Held, it may have picked a day.
+            Role::Date { .. } if is_repeated_enter(event) => {
+                shell.capture_event();
+                return;
             }
             Role::Date {
                 id,

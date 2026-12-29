@@ -185,7 +185,7 @@ impl StartForm {
     fn accept_time(&mut self) {
         if let Some(Editing::Time(input, picker)) = &mut self.editing {
             // Not over why it does not read.
-            *picker = Picker::Closed;
+            picker.close();
             if input.parse("start").is_ok() {
                 self.custom = Some(input.clone());
                 self.close();

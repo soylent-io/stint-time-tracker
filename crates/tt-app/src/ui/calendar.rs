@@ -15,7 +15,7 @@ use super::inline_edit::on_keys;
 use super::style::{STYLE, is_touch, small};
 
 const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-/// Enough for every month, so the calendar keeps its height.
+/// Enough for every month, so the calendar keeps its height (not by touch).
 const WEEKS: usize = 6;
 
 pub const PREVIOUS_ID: &str = "calendar-previous";
@@ -68,13 +68,20 @@ impl Picker {
         matches!(self, Self::Open(_))
     }
 
+    /// Closes the calendar; a field that is typed in stays so.
+    pub fn close(&mut self) {
+        if self.is_open() {
+            *self = Self::Closed;
+        }
+    }
+
     /// Returns the picked date.
     pub fn update(&mut self, msg: Msg) -> Option<Date> {
         match (msg, &mut *self) {
             (Msg::Open(day), _) => *self = Self::Open(Calendar { day, marked: false }),
             (Msg::Mark(day), _) => *self = Self::Open(Calendar { day, marked: true }),
             (Msg::Type, _) => *self = Self::Typing,
-            (Msg::Close, Self::Open(_)) => *self = Self::Closed,
+            (Msg::Close, _) => self.close(),
             (Msg::Days(n), Self::Open(c)) => c.step(n, 0),
             (Msg::Months(n), Self::Open(c)) => c.step(0, n),
             (Msg::Pick(day), Self::Open(_)) => {
@@ -210,6 +217,7 @@ impl Look {
         };
         let (width, color) = match self.outline {
             Outline::Marked => (2.0, base),
+            Outline::Today if self.selected => (1.0, base),
             Outline::Today => (1.0, palette.primary.base.color),
             Outline::None => (0.0, Color::TRANSPARENT),
         };
@@ -282,6 +290,9 @@ pub fn view<'a, M: Clone + 'a>(
     };
     let weeks = calendar
         .weeks()
+        .into_iter()
+        // A phone may have no room for a week of the next month.
+        .filter(|week| !is_touch() || week.iter().flatten().any(|d| calendar.shows(*d)))
         .map(|week| Row::with_children(week.map(day)).boxed());
     let content = column![head, weekdays, Column::with_children(weeks)]
         .spacing(super::style::LINE_GAP)
@@ -475,6 +486,21 @@ mod tests {
             let mut ui = ui();
             ui.click(id).unwrap();
             assert_eq!(ui.into_messages().collect::<Vec<_>>(), [msg]);
+        }
+    }
+
+    #[test]
+    fn a_phone_shows_only_weeks_of_the_month() {
+        let today = date(2026, 12, 29);
+        for (os, all) in [
+            (tt_core::os::Os::MacOs, true),
+            (tt_core::os::Os::Ios, false),
+        ] {
+            crate::ui::testing::use_style(os);
+            let c = open(today);
+            let mut ui = iced_test::simulator(view(&c, None, today, |m| m));
+            assert!(ui.find(day_id(date(2027, 1, 3))).is_ok());
+            assert_eq!(ui.find(day_id(date(2027, 1, 4))).is_ok(), all, "{os:?}");
         }
     }
 

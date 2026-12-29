@@ -6,7 +6,7 @@ The date field is `time_input::fields`, shared by the times editor (`inline_edit
 
 ## Decisions
 
-- **Own month grid in a popover.** A popover does not move the rows and buttons around it, like the names drop-down. Six weeks always, so its height never changes.
+- **Own month grid in a popover.** A popover does not move the rows and buttons around it, like the names drop-down. With a pointer it always has six weeks, so its height never changes; by touch only the month's.
 - **State beside the text.** Each date field has a `Picker` (closed, open at a month, or typing). `TimeInput` stays plain text, so "unchanged" is still a comparison of texts and a picked day passes the same checks and preview as a typed one. No day is disabled.
 - **Monday first.** The app had no week start; dates are ISO 8601 (`YYYY-MM-DD`), whose week starts on Monday. The month's name is in English, like the month window.
 - **Keyboard: the field keeps the focus.** Down (also on a closed calendar) or Up marks a day, then the arrows move it by a day or a week, Page Up and Page Down by a month, and Enter picks it. While no day is marked, Left, Right and Enter belong to the text field, so typing and saving work as before. Typing removes the mark and shows the typed month.
@@ -16,4 +16,5 @@ The date field is `time_input::fields`, shared by the times editor (`inline_edit
 
 ## Risks / Trade-offs
 
+- On a phone the open calendar covers Save and Cancel under the times. On the shortest ones (about 570 px), for a row in the middle of the screen, it may also cover part of its date field.
 - After typing a date on a phone, the calendar comes back only when the time was edited or the editor is opened again.
