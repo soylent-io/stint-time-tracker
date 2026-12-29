@@ -11,7 +11,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use iced::advanced::widget::operation::{Focusable, Scrollable, Text, TextInput};
+use iced::advanced::widget::operation::{self, Focusable, Scrollable, Text, TextInput};
 use iced::advanced::widget::{Id, Meta, Operation, Tree, Widget, tree};
 use iced::advanced::{Layout, Shell, layout, overlay, renderer};
 use iced::widget::Widget as _;
@@ -27,9 +27,10 @@ use tt_core::timer;
 use tt_core::worker::{AppState, Change, Command};
 
 use super::TimeFormat;
+use super::calendar::{self, Picker};
 use super::names;
 use super::style::{self, STYLE, one_line, small, small_button};
-use super::time_input::{self, TimeInput};
+use super::time_input::{self, Inline, TimeInput};
 
 /// Widget ids of the inputs, for focus.
 pub const NAMES_ID: &str = "inline-names";
@@ -110,6 +111,8 @@ pub enum Outcome {
     Stay,
     /// Ask core (a preview).
     Send(Command),
+    /// Focus this input.
+    Focus(&'static str),
     /// Send this change and close; kept until core accepts it.
     Save(Command),
     /// Close without saving.
@@ -123,6 +126,8 @@ struct TimeField {
     input: TimeInput,
     shown: TimeInput,
     exact: Timestamp,
+    /// The date's calendar.
+    picker: Picker,
 }
 
 impl TimeField {
@@ -132,6 +137,7 @@ impl TimeField {
             shown: input.clone(),
             input,
             exact: t,
+            picker: Picker::Closed,
         }
     }
 
@@ -188,6 +194,8 @@ pub struct Dismissal {
     inside: Arc<AtomicBool>,
     /// The finger that went down outside it, and where.
     outside: Arc<Mutex<Option<(touch::Finger, Point)>>>,
+    /// Where the content may be: without the system areas and the keyboard.
+    bounds: Arc<Mutex<Option<Rectangle>>>,
 }
 
 impl Dismissal {
@@ -361,6 +369,13 @@ impl Times {
         })
     }
 
+    fn close_calendars(&mut self) {
+        self.start.picker = Picker::Closed;
+        if let Some(end) = &mut self.end {
+            end.picker = Picker::Closed;
+        }
+    }
+
     /// The mode to send: only a change.
     fn new_mode(&self) -> Option<SyncMode> {
         self.mode.filter(|_| self.mode != self.initial_mode)
@@ -489,6 +504,15 @@ impl InlineEdit {
         }))
     }
 
+    /// The text of the start's date field.
+    #[cfg(test)]
+    pub fn start_date(&self) -> String {
+        match &self.field {
+            Field::Times(t) => t.start.input.date.clone(),
+            _ => panic!("no times"),
+        }
+    }
+
     /// The entry as it was when the editor opened.
     pub fn original(&self) -> &TimeEntry {
         &self.original
@@ -514,15 +538,30 @@ impl InlineEdit {
                 };
                 self.save_now(edited, core, now)
             }
-            (Msg::Accept, Field::Times(t)) => t.save(original, core, now, false),
+            (Msg::Accept, Field::Times(t)) => {
+                // Not over the notice why it cannot save.
+                t.close_calendars();
+                t.save(original, core, now, false)
+            }
             (Msg::SaveAnyway, Field::Times(t)) => t.save(original, core, now, true),
             (msg, Field::Times(t)) => {
+                let mut focus = None;
                 match msg {
-                    Msg::Start(m) => t.start.input.apply(m),
-                    Msg::End(m) => {
-                        if let Some(end) = &mut t.end {
-                            end.input.apply(m);
+                    Msg::Start(m) => {
+                        if t.start.input.apply(m, &mut t.start.picker) {
+                            focus = Some(START_DATE_ID);
                         }
+                        if let Some(end) = &mut t.end {
+                            end.picker = Picker::Closed;
+                        }
+                    }
+                    Msg::End(m) => {
+                        if let Some(end) = &mut t.end
+                            && end.input.apply(m, &mut end.picker)
+                        {
+                            focus = Some(END_DATE_ID);
+                        }
+                        t.start.picker = Picker::Closed;
                     }
                     Msg::Mode(m) => t.mode = Some(m),
                     Msg::Adjust => {
@@ -541,6 +580,9 @@ impl InlineEdit {
                     _ => return Outcome::Stay,
                 }
                 t.accept_pending = false;
+                if let Some(id) = focus {
+                    return Outcome::Focus(id);
+                }
                 t.ask_preview(original).map_or(Outcome::Stay, Outcome::Send)
             }
             _ => Outcome::Stay,
@@ -591,6 +633,18 @@ impl InlineEdit {
 
     pub fn cancel<M>(&self, wrap: impl Fn(Msg) -> M) -> M {
         wrap(Msg::Cancel(self.dismissal.serial))
+    }
+
+    /// What Android's Back does: closes an open calendar first.
+    pub fn back<M>(&self, wrap: impl Fn(Msg) -> M) -> M {
+        let close = || time_input::Msg::Calendar(calendar::Msg::Close);
+        match &self.field {
+            Field::Times(t) if t.start.picker.is_open() => wrap(Msg::Start(close())),
+            Field::Times(t) if t.end.as_ref().is_some_and(|e| e.picker.is_open()) => {
+                wrap(Msg::End(close()))
+            }
+            _ => self.cancel(wrap),
+        }
     }
 }
 
@@ -716,28 +770,31 @@ pub fn times_editor<'a, M: Clone + 'static>(
     id: EntryId,
     editing: Option<&'a InlineEdit>,
     modes: &[SyncMode],
+    now: Timestamp,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Option<Element<'a, M>> {
     let edit = open_for(editing, id)?;
     let Field::Times(t) = &edit.field else {
         return None;
     };
-    let mut col = column![time_line(
+    let line = |label, field: &'a TimeField, ids, msg| {
+        let inline = Inline {
+            ids,
+            picker: &field.picker,
+            dismissal: &edit.dismissal,
+            now,
+        };
+        time_line(label, &field.input, inline, msg, wrap)
+    };
+    let mut col = column![line(
         "Start",
-        &t.start.input,
+        &t.start,
         (START_DATE_ID, START_TIME_ID),
-        Msg::Start,
-        wrap
+        Msg::Start
     )]
     .spacing(STYLE.spacing / 2.0);
     if let Some(end) = &t.end {
-        col = col.push(time_line(
-            "End",
-            &end.input,
-            (END_DATE_ID, END_TIME_ID),
-            Msg::End,
-            wrap,
-        ));
+        col = col.push(line("End", end, (END_DATE_ID, END_TIME_ID), Msg::End));
     }
     if modes.len() > 1 && t.initial_mode.is_some() {
         col = col.push(
@@ -762,7 +819,7 @@ pub fn times_editor<'a, M: Clone + 'static>(
 fn time_line<'a, M: Clone + 'static>(
     label: &'static str,
     input: &'a TimeInput,
-    ids: (&'static str, &'static str),
+    inline: Inline<'a>,
     msg: fn(time_input::Msg) -> Msg,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
@@ -770,7 +827,7 @@ fn time_line<'a, M: Clone + 'static>(
         small(label).width(LABEL_WIDTH),
         time_input::fields(
             input,
-            Some(ids),
+            Some(inline),
             STYLE.small_text_size,
             move |m| wrap(msg(m)),
             Some(wrap(Msg::Accept)),
@@ -934,12 +991,52 @@ pub fn root_with<'a, M: Clone + 'a>(
             role: Role::Root {
                 inside: d.inside.clone(),
                 outside: d.outside.clone(),
+                bounds: d.bounds.clone(),
                 escape: escape(d.serial),
                 away: away(d.serial),
             },
         }
         .boxed(),
     }
+}
+
+/// A date field with the widget id `id`: a click sends the first of `open`,
+/// Down while it has the focus the second.
+pub(super) fn on_date<'a, M: Clone + 'a>(
+    content: impl iced::widget::Widget<M> + 'a,
+    id: &'static str,
+    open: Option<[M; 2]>,
+) -> Element<'a, M> {
+    Wrapper {
+        content: content.boxed(),
+        role: Role::Date { id, open },
+    }
+    .boxed()
+}
+
+/// `content` (an overlay's), whose `keys` come before the window's.
+pub(super) fn on_keys<'a, M: Clone + 'a>(
+    content: impl iced::widget::Widget<M> + 'a,
+    keys: impl Fn(&keyboard::Key, keyboard::Modifiers) -> Option<M> + 'a,
+) -> Element<'a, M> {
+    Wrapper {
+        content: content.boxed(),
+        role: Role::Keys(Box::new(keys)),
+    }
+    .boxed()
+}
+
+/// `content` in an [`area`]: its overlay has the room of the whole [`root`],
+/// not only of the scrolled part around it.
+pub(super) fn in_window<'a, M: Clone + 'a>(
+    content: impl iced::widget::Widget<M> + 'a,
+    open: &Dismissal,
+) -> Element<'a, M> {
+    Wrapper {
+        content: content.boxed(),
+        role: Role::Within(open.bounds.clone()),
+    }
+    .boxed()
 }
 
 /// `content`, not drawn while an opaque layer covers it.
@@ -954,19 +1051,32 @@ pub fn layer<'a, M: Clone + 'a>(content: Element<'a, M>, covered: bool) -> Eleme
 /// A transparent wrapper with one extra duty.
 struct Wrapper<'a, M> {
     content: Element<'a, M>,
-    role: Role<M>,
+    role: Role<'a, M>,
 }
 
-enum Role<M> {
+/// Turns a key into a message.
+type Keys<'a, M> = Box<dyn Fn(&keyboard::Key, keyboard::Modifiers) -> Option<M> + 'a>;
+
+enum Role<'a, M> {
     /// Marks presses inside.
     Area(Arc<AtomicBool>),
     /// Sends `escape` on Escape and `away` on presses no area marked.
     Root {
         inside: Arc<AtomicBool>,
         outside: Arc<Mutex<Option<(touch::Finger, Point)>>>,
+        bounds: Arc<Mutex<Option<Rectangle>>>,
         escape: M,
         away: M,
     },
+    /// See [`on_date`].
+    Date {
+        id: &'static str,
+        open: Option<[M; 2]>,
+    },
+    /// See [`on_keys`].
+    Keys(Keys<'a, M>),
+    /// See [`in_window`].
+    Within(Arc<Mutex<Option<Rectangle>>>),
     Layer {
         covered: bool,
     },
@@ -1027,6 +1137,15 @@ fn is_press(event: &Event) -> bool {
         event,
         Event::Mouse(mouse::Event::ButtonPressed(_))
             | Event::Touch(touch::Event::FingerPressed { .. })
+    )
+}
+
+/// A left click, or a finger lifted without having scrolled.
+fn is_click(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerLifted { .. })
     )
 }
 
@@ -1117,7 +1236,43 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                     shell.publish(escape.clone());
                 }
             }
-            Role::Layer { .. } => {}
+            Role::Date {
+                id,
+                open: Some([click, down]),
+            } => {
+                if is_click(event) && cursor.is_over(layout.bounds()) {
+                    shell.publish(click.clone());
+                } else if let Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::ArrowDown),
+                    modifiers,
+                    ..
+                }) = event
+                    && modifiers.is_empty()
+                {
+                    let mut focused = operation::focusable::is_focused(Id::new(id));
+                    self.content.operate(
+                        tree,
+                        layout,
+                        viewport,
+                        renderer,
+                        &mut operation::black_box(&mut focused),
+                    );
+                    if let operation::Outcome::Some(true) = focused.finish() {
+                        shell.publish(down.clone());
+                        shell.capture_event();
+                    }
+                }
+            }
+            Role::Keys(keys) => {
+                if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event
+                    && let Some(msg) = keys(key, *modifiers)
+                {
+                    shell.publish(msg);
+                    shell.capture_event();
+                    return;
+                }
+            }
+            Role::Date { open: None, .. } | Role::Within(_) | Role::Layer { .. } => {}
         }
         // Before the content's messages for the same tap.
         if let Role::Root { outside, away, .. } = &self.role
@@ -1171,6 +1326,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
         translation: Vector,
         window: Size,
     ) -> Vec<overlay::Element<'b, M, Theme, Renderer>> {
+        // The root's part comes before that of the content in it.
+        let within = match &self.role {
+            Role::Root { bounds, .. } => {
+                *lock(bounds) = Some(layout.bounds() + translation);
+                None
+            }
+            Role::Within(bounds) => lock(bounds).map(|b| b - translation),
+            _ => None,
+        };
+        let viewport = within.as_ref().unwrap_or(viewport);
         self.content
             .overlay(tree, layout, renderer, viewport, translation, window)
     }
@@ -1580,12 +1745,26 @@ mod tests {
         core.current = Some(account);
         let (mut edit, _) = open(1, &e, Target::Start, &core);
         {
-            let ui = times_editor(e.id, Some(&edit), &core.capabilities.sync_modes, |m| m).unwrap();
+            let ui = times_editor(
+                e.id,
+                Some(&edit),
+                &core.capabilities.sync_modes,
+                now(),
+                |m| m,
+            )
+            .unwrap();
             assert!(iced_test::simulator(ui).find("Sync as").is_err());
         }
         core.capabilities.sync_modes = vec![SyncMode::ClockInOut, SyncMode::HourEntry];
         {
-            let ui = times_editor(e.id, Some(&edit), &core.capabilities.sync_modes, |m| m).unwrap();
+            let ui = times_editor(
+                e.id,
+                Some(&edit),
+                &core.capabilities.sync_modes,
+                now(),
+                |m| m,
+            )
+            .unwrap();
             assert!(iced_test::simulator(ui).find("Sync as").is_ok());
         }
         assert!(matches!(
@@ -1606,7 +1785,8 @@ mod tests {
         e.end = None;
         let core = core();
         let (edit, _) = open(1, &e, Target::Start, &core);
-        let mut ui = iced_test::simulator(times_editor(e.id, Some(&edit), &[], |m| m).unwrap());
+        let mut ui =
+            iced_test::simulator(times_editor(e.id, Some(&edit), &[], now(), |m| m).unwrap());
         assert!(ui.find(Id::new(START_TIME_ID)).is_ok());
         assert!(ui.find(Id::new(END_TIME_ID)).is_err());
     }

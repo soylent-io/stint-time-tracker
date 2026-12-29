@@ -21,7 +21,7 @@ one is missing.
 ## Starting earlier (backdating)
 
 Click the start time ("now (10:05)") and enter the date (`YYYY-MM-DD`) and time
-(`HH:MM`) in your local time zone; **Enter** accepts it, **Escape** keeps the previous
+(`HH:MM`) in your local time zone, or pick the date from the [calendar](editing.md#picking-a-date) that a click on it opens; **Enter** accepts it, **Escape** keeps the previous
 value. **Now** next to a chosen time goes back to starting now.
 
 - A start in the future is not allowed; Start stays disabled and the form says why.

@@ -32,6 +32,8 @@ pub enum Icon {
     Delete,
     /// Thick chevron to the left.
     Back,
+    /// Thick chevron to the right.
+    Forward,
     /// Thin triangle with an exclamation mark.
     Warning,
     /// Thin gear.
@@ -40,13 +42,14 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Refresh,
         Self::Synced,
         Self::NotSynced,
         Self::StartAgain,
         Self::Delete,
         Self::Back,
+        Self::Forward,
         Self::Warning,
         Self::Settings,
     ];
@@ -145,6 +148,11 @@ fn path(icon: Icon, k: f32) -> Path {
             b.line_to(p(k, 5.0, 8.0));
             b.line_to(p(k, 10.0, 13.0));
         }
+        Icon::Forward => {
+            b.move_to(p(k, 6.0, 3.0));
+            b.line_to(p(k, 11.0, 8.0));
+            b.line_to(p(k, 6.0, 13.0));
+        }
         Icon::Delete => {
             b.move_to(p(k, 2.5, 4.0));
             b.line_to(p(k, 13.5, 4.0));
@@ -180,7 +188,7 @@ impl<M> canvas::Program<M> for Glyph {
             Icon::Synced => (BLUE, THIN),
             Icon::NotSynced => (text.scale_alpha(0.55), THIN),
             Icon::Delete | Icon::Warning | Icon::Settings => (text, THIN),
-            Icon::Refresh | Icon::StartAgain | Icon::Back => (text, THICK),
+            Icon::Refresh | Icon::StartAgain | Icon::Back | Icon::Forward => (text, THICK),
         };
         let color = if self.dim {
             color.scale_alpha(0.35)

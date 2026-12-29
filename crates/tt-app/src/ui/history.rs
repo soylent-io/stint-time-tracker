@@ -370,7 +370,13 @@ fn times<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let inline = move |m| wrap(Msg::Inline(m));
     if let Some(editor) = editing.and_then(|e| {
-        inline_edit::times_editor(d.id, Some(e.edit), &e.core.capabilities.sync_modes, inline)
+        inline_edit::times_editor(
+            d.id,
+            Some(e.edit),
+            &e.core.capabilities.sync_modes,
+            e.now,
+            inline,
+        )
     }) {
         return editor;
     }

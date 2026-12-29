@@ -53,7 +53,7 @@ impl App {
         } else if self.core_state.catch_up.is_some() {
             Some(Message::DismissCatchUp)
         } else if let Some(edit) = &self.inline {
-            Some(edit.cancel(Message::Inline))
+            Some(edit.back(Message::Inline))
         } else if self.start_open {
             // Its open value first.
             Some(Message::StartForm(start_form::Msg::Escape(

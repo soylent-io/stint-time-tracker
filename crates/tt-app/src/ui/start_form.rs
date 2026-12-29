@@ -19,11 +19,12 @@ use tt_core::timer::{self, StartRequest, TimeError};
 use tt_core::worker::{AppState, Command};
 
 use super::TimeFormat;
+use super::calendar::Picker;
 use super::inline_edit::{self, Choice, Dismissal};
 use super::names::client_of;
 use super::running_entry;
 use super::style::{STYLE, action_button, actions, input, one_line, small, small_button};
-use super::time_input::{self, TimeInput};
+use super::time_input::{self, Inline, TimeInput};
 
 /// Widget id of the description field (focused when the view opens).
 pub const DESCRIPTION_ID: &str = "start-description";
@@ -94,7 +95,8 @@ pub enum Outcome {
 /// The open value.
 enum Editing {
     Project(combo_box::State<Choice>),
-    Time(TimeInput),
+    /// With the date's calendar.
+    Time(TimeInput, Picker),
 }
 
 #[derive(Default)]
@@ -157,7 +159,7 @@ impl StartForm {
     /// The start time: the open inputs, else the chosen one (`None` = now).
     fn start_input(&self) -> Option<&TimeInput> {
         match &self.editing {
-            Some(Editing::Time(input)) => Some(input),
+            Some(Editing::Time(input, _)) => Some(input),
             _ => self.custom.as_ref(),
         }
     }
@@ -181,11 +183,13 @@ impl StartForm {
 
     /// Closes the open start time if it reads, keeping it.
     fn accept_time(&mut self) {
-        if let Some(Editing::Time(input)) = &self.editing
-            && input.parse("start").is_ok()
-        {
-            self.custom = Some(input.clone());
-            self.close();
+        if let Some(Editing::Time(input, picker)) = &mut self.editing {
+            // Not over why it does not read.
+            *picker = Picker::Closed;
+            if input.parse("start").is_ok() {
+                self.custom = Some(input.clone());
+                self.close();
+            }
         }
     }
 
@@ -247,7 +251,8 @@ impl StartForm {
                         Editing::Project(combo_box::State::new(all))
                     }
                     Field::Time => {
-                        Editing::Time(self.custom.clone().unwrap_or_else(|| TimeInput::local(now)))
+                        let at = self.custom.clone();
+                        Editing::Time(at.unwrap_or_else(|| TimeInput::local(now)), Picker::Closed)
                     }
                 });
                 return Outcome::Focus(match field {
@@ -260,8 +265,10 @@ impl StartForm {
                 self.close();
             }
             Msg::Time(m) => {
-                if let Some(Editing::Time(input)) = &mut self.editing {
-                    input.apply(m);
+                if let Some(Editing::Time(input, picker)) = &mut self.editing
+                    && input.apply(m, picker)
+                {
+                    return Outcome::Focus(inline_edit::START_DATE_ID);
                 }
             }
             Msg::AcceptTime => self.accept_time(),
@@ -270,10 +277,17 @@ impl StartForm {
                 if self.editing.is_none() {
                     return Outcome::Close;
                 }
+                // Android's Back closes the calendar first, like Escape.
+                if let Some(Editing::Time(_, picker)) = &mut self.editing
+                    && picker.is_open()
+                {
+                    *picker = Picker::Closed;
+                    return Outcome::Stay;
+                }
                 self.close();
             }
             Msg::Away(serial) if current(serial) => {
-                if matches!(self.editing, Some(Editing::Time(_))) {
+                if matches!(self.editing, Some(Editing::Time(..))) {
                     // An unreadable one stays open, so Start stays blocked.
                     self.accept_time();
                 } else {
@@ -315,10 +329,16 @@ fn start_value<'a, M: Clone + 'static>(
     time: TimeFormat,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
-    if let Some(Editing::Time(input)) = &form.editing {
+    if let Some(Editing::Time(input, picker)) = &form.editing {
+        let inline = Inline {
+            ids: (inline_edit::START_DATE_ID, inline_edit::START_TIME_ID),
+            picker,
+            dismissal: &form.dismissal,
+            now,
+        };
         let inputs = time_input::fields(
             input,
-            Some((inline_edit::START_DATE_ID, inline_edit::START_TIME_ID)),
+            Some(inline),
             STYLE.small_text_size,
             move |m| wrap(Msg::Time(m)),
             Some(wrap(Msg::AcceptTime)),
@@ -468,7 +488,7 @@ pub fn top<'a, M: Clone + 'static>(
             );
         }
         // Shown under the open start time.
-        Err(Problem::Unreadable(_)) if matches!(form.editing, Some(Editing::Time(_))) => {}
+        Err(Problem::Unreadable(_)) if matches!(form.editing, Some(Editing::Time(..))) => {}
         Err(problem) => lines.push(small(problem.to_string()).boxed()),
     }
     let notice = (!lines.is_empty()).then(|| {

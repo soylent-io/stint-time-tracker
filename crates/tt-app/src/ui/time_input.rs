@@ -1,14 +1,18 @@
 //! Date and time entry as two text fields (`YYYY-MM-DD`, `HH:MM`) in the local
-//! time zone, minute precision. Parsing and formatting are pure so they are
+//! time zone, minute precision; in an in-place editor a click on the date
+//! opens a calendar. Parsing and formatting are pure so they are
 //! tested without a UI.
 
 use iced::widget::Widget as _;
-use iced::widget::{Row, row, text_input};
-use iced::{Alignment, Element};
+use iced::widget::{Row, mouse_area, popover, row, space, stack, text_input};
+use iced::{Alignment, Element, Length};
 use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
+use tt_core::history::local_date;
 
+use super::calendar::{self, Picker};
+use super::inline_edit::{self, Dismissal};
 use super::style::{self, STYLE, is_touch, small, text_width};
 
 /// The two fields as typed.
@@ -22,14 +26,17 @@ pub struct TimeInput {
 pub enum Msg {
     Date(String),
     Time(String),
+    Calendar(calendar::Msg),
 }
+
+const DATE: &str = "%Y-%m-%d";
 
 impl TimeInput {
     /// Fields showing `t` in `tz`.
     pub fn at(t: Timestamp, tz: &TimeZone) -> Self {
         let local = t.to_zoned_datetime(tz.clone());
         Self {
-            date: local.strftime("%Y-%m-%d").to_string(),
+            date: local.strftime(DATE).to_string(),
             time: local.strftime("%H:%M").to_string(),
         }
     }
@@ -43,7 +50,7 @@ impl TimeInput {
     /// (clocks going back) takes the earlier instant; one skipped by a
     /// forward jump moves forward by the jump (jiff's "compatible" rule).
     pub fn parse_in(&self, tz: &TimeZone) -> Option<Timestamp> {
-        let date: Date = self.date.trim().parse().ok()?;
+        let date = self.date()?;
         let time = Time::strptime("%H:%M", self.time.trim()).ok()?;
         date.to_datetime(time)
             .to_zoned_datetime(tz.clone())
@@ -51,12 +58,32 @@ impl TimeInput {
             .map(|z| z.timestamp())
     }
 
-    /// Applies an edit of one field.
-    pub fn apply(&mut self, msg: Msg) {
+    /// The date field's date, if it reads.
+    fn date(&self) -> Option<Date> {
+        self.date.trim().parse().ok()
+    }
+
+    /// Applies an edit of one field, or what its calendar (`picker`) did.
+    /// True when the date field should take the focus.
+    pub fn apply(&mut self, msg: Msg, picker: &mut Picker) -> bool {
         match msg {
-            Msg::Date(d) => self.date = d,
-            Msg::Time(t) => self.time = t,
+            Msg::Date(d) => {
+                self.date = d;
+                picker.typed(self.date());
+            }
+            Msg::Time(t) => {
+                self.time = t;
+                *picker = Picker::Closed;
+            }
+            Msg::Calendar(msg) => {
+                let focus = msg == calendar::Msg::Type;
+                if let Some(day) = picker.update(msg) {
+                    self.date = day.strftime(DATE).to_string();
+                }
+                return focus;
+            }
         }
+        false
     }
 
     /// The instant in the system time zone, or a message naming `what`
@@ -75,7 +102,7 @@ pub fn toggle(slot: &mut Option<TimeInput>, on: bool, now: Timestamp) {
 /// Applies an edit to the input, if it is shown.
 pub fn edit(slot: &mut Option<TimeInput>, msg: Msg) {
     if let Some(input) = slot {
-        input.apply(msg);
+        input.apply(msg, &mut Picker::default());
     }
 }
 
@@ -94,11 +121,21 @@ pub fn view<'a, M: Clone + 'a>(
     .boxed()
 }
 
-/// The date and time fields at text `size`; `ids` make them focusable,
-/// `submit` is sent on Enter.
+/// What the fields of an in-place editor have besides their text.
+#[derive(Clone, Copy)]
+pub struct Inline<'a> {
+    /// Widget ids of the date and the time, for focus.
+    pub ids: (&'static str, &'static str),
+    pub picker: &'a Picker,
+    pub dismissal: &'a Dismissal,
+    pub now: Timestamp,
+}
+
+/// The date and time fields at text `size`; `inline` makes them focusable
+/// and gives the date its calendar, `submit` is sent on Enter.
 pub fn fields<'a, M: Clone + 'a>(
     input: &'a TimeInput,
-    ids: Option<(&'static str, &'static str)>,
+    inline: Option<Inline<'a>>,
     size: f32,
     wrap: impl Fn(Msg) -> M + Copy + 'a,
     submit: Option<M>,
@@ -111,7 +148,7 @@ pub fn fields<'a, M: Clone + 'a>(
         let scale = size / STYLE.text_size;
         (110.0 * scale, 70.0 * scale)
     };
-    let mut date = style::input("YYYY-MM-DD", &input.date, size)
+    let date = style::input("YYYY-MM-DD", &input.date, size)
         .width(date_width)
         .on_input(move |d| wrap(Msg::Date(d)))
         .on_submit_maybe(submit.clone());
@@ -119,13 +156,62 @@ pub fn fields<'a, M: Clone + 'a>(
         .width(time_width)
         .on_input(move |t| wrap(Msg::Time(t)))
         .on_submit_maybe(submit);
-    if let Some((date_id, time_id)) = ids {
-        date = date.id(date_id);
-        time = time.id(time_id);
-    }
+    let date = match inline {
+        None => date.boxed(),
+        Some(inline) => {
+            time = time.id(inline.ids.1);
+            let date = date.id(inline.ids.0);
+            with_calendar(date, input.date(), inline, move |m| wrap(Msg::Calendar(m)))
+        }
+    };
     row![date, time]
         .spacing(STYLE.spacing / 2.0)
         .align_y(Alignment::Center)
+}
+
+/// The `date` field, which shows `selected`, with its calendar. On a touch
+/// screen a tap opens the calendar and the next one gives the field its
+/// keyboard: there is no room for both.
+fn with_calendar<'a, M: Clone + 'a>(
+    date: impl iced::widget::Widget<M> + 'a,
+    selected: Option<Date>,
+    inline: Inline<'a>,
+    wrap: impl Fn(calendar::Msg) -> M + Copy + 'a,
+) -> Element<'a, M> {
+    use calendar::Msg;
+    let today = local_date(inline.now, &TimeZone::system());
+    let at = selected.unwrap_or(today);
+    let field = if is_touch() {
+        let tap = match inline.picker {
+            Picker::Closed => Some(Msg::Open(at)),
+            Picker::Open(_) => Some(Msg::Type),
+            Picker::Typing => None,
+        };
+        match tap {
+            Some(msg) => stack![
+                date.boxed(),
+                mouse_area(space().width(Length::Fill).height(Length::Fill)).on_press(wrap(msg)),
+            ]
+            .boxed(),
+            None => date.boxed(),
+        }
+    } else {
+        let open = !inline.picker.is_open();
+        inline_edit::on_date(
+            date,
+            inline.ids.0,
+            open.then(|| [Msg::Open(at), Msg::Mark(at)].map(wrap)),
+        )
+    };
+    let calendar = match inline.picker {
+        Picker::Open(c) => Some(calendar::view(c, selected, today, wrap)),
+        _ => None,
+    };
+    let popover = popover(field, calendar)
+        .capture_scroll(true)
+        .gap(style::LINE_GAP)
+        .on_close(wrap(Msg::Close));
+    inline_edit::in_window(popover, inline.dismissal)
 }
 
 #[cfg(test)]

@@ -60,6 +60,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 41 | ✅ | [add-mobile-release](../changes/archive/2026-12-28-add-mobile-release/proposal.md) | Icons, versions, signing, TestFlight and APK in the release workflow | 39, 40 |  |
 | 42 | ✅ | [live-today-total](../changes/archive/2026-12-22-live-today-total/proposal.md) | Day totals include the running entry: the history's Today header shows the time worked today so far and grows every second; a running break counts as break time | 33 |  |
 | 43 | ✅ | [adopt-ios-27-sdk](../changes/archive/2026-12-30-adopt-ios-27-sdk/proposal.md) | iOS app with the scene life cycle, release builds and iOS CI jobs with Xcode 27 | 41 |  |
+| 44 | ⏳ | [add-date-picker](../changes/add-date-picker/proposal.md) | A month calendar for the start and end date in the in-place editors, by mouse, keyboard and touch | 39 |  |
 | 45 | ✅ | [group-mobile-entries](../changes/archive/2026-12-30-group-mobile-entries/proposal.md) | Mobile history: the lines of an entry close together, a thin line between entries, touch areas unchanged | 39 |  |
 
 **Port to Lurky (↗):** reusable changes are also ported, anonymized, to the sibling sample repo `lurky-app-sample` (github.com/soylent-io/lurky-app-sample) after they are merged here. See `AGENTS.md`.

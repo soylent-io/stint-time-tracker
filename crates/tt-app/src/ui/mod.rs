@@ -1,6 +1,7 @@
 //! Views.
 
 pub mod about;
+pub mod calendar;
 pub mod catch_up;
 pub mod connect;
 pub mod history;

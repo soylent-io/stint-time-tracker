@@ -688,15 +688,15 @@ impl App {
                 None => return vec![],
             },
         };
-        self.on_inline_outcome(outcome);
-        vec![]
+        self.on_inline_outcome(outcome)
     }
 
-    fn on_inline_outcome(&mut self, outcome: ui::inline_edit::Outcome) {
+    fn on_inline_outcome(&mut self, outcome: ui::inline_edit::Outcome) -> Vec<Effect> {
         use ui::inline_edit::Outcome;
         match outcome {
             Outcome::Stay => {}
             Outcome::Send(command) => self.send(command),
+            Outcome::Focus(id) => return vec![Effect::Focus(id)],
             Outcome::Close => self.inline = None,
             Outcome::Save(command) => {
                 // Kept until core answers: a refusal reopens it.
@@ -704,6 +704,7 @@ impl App {
                 self.send(command);
             }
         }
+        vec![]
     }
 
     /// A dialog or, on mobile, a screen covers the main window's content.
@@ -1230,7 +1231,7 @@ impl App {
                 self.now = jiff::Timestamp::now();
                 if let Some(edit) = &mut self.inline {
                     let outcome = edit.preview(preview, &self.core_state, self.now);
-                    self.on_inline_outcome(outcome);
+                    return self.on_inline_outcome(outcome);
                 }
                 vec![]
             }

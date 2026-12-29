@@ -2198,6 +2198,7 @@ fn the_start_view_closes_the_inline_drop_down() {
 }
 
 mod background;
+mod date_picker;
 mod idle;
 mod local_catalog;
 mod pomodoro;

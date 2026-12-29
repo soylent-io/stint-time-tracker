@@ -187,14 +187,20 @@ pub fn summary<'a, M: Clone + 'static>(
 ) -> Element<'a, M> {
     let inline = move |m| wrap(Msg::Inline(m));
     let open = edit_blocked.is_none().then_some(entry.id);
-    let since = inline_edit::times_editor(entry.id, editing, &core.capabilities.sync_modes, inline)
-        .unwrap_or_else(|| {
-            elapsed(
-                now.duration_since(entry.start),
-                format!("since {}", time.clock(entry.start)),
-                open.map(|id| inline(inline_edit::Msg::Open(id, Target::Start))),
-            )
-        });
+    let since = inline_edit::times_editor(
+        entry.id,
+        editing,
+        &core.capabilities.sync_modes,
+        now,
+        inline,
+    )
+    .unwrap_or_else(|| {
+        elapsed(
+            now.duration_since(entry.start),
+            format!("since {}", time.clock(entry.start)),
+            open.map(|id| inline(inline_edit::Msg::Open(id, Target::Start))),
+        )
+    });
     let content = layout(
         since,
         inline_edit::names(
