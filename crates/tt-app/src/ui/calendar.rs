@@ -156,6 +156,10 @@ impl Calendar {
         if matches!(key, Named::Escape | Named::BrowserBack) {
             return Some(Msg::Close);
         }
+        // The text field submits whatever the modifiers are.
+        if *key == Named::Enter {
+            return self.marked.then_some(Msg::PickMarked);
+        }
         if !modifiers.is_empty() {
             return None;
         }
@@ -171,7 +175,6 @@ impl Calendar {
             (Named::ArrowDown, true) => Some(Msg::Days(7)),
             (Named::ArrowLeft, true) => Some(Msg::Days(-1)),
             (Named::ArrowRight, true) => Some(Msg::Days(1)),
-            (Named::Enter, true) => Some(Msg::PickMarked),
             _ => None,
         }
     }
@@ -460,6 +463,8 @@ mod tests {
         }
         let with = |m| marked.key(&Key::Named(Named::ArrowLeft), m, selected, today);
         assert_eq!(with(Modifiers::SHIFT), None, "selects text");
+        let enter = marked.key(&Key::Named(Named::Enter), Modifiers::SHIFT, selected, today);
+        assert_eq!(enter, Some(Msg::PickMarked));
         assert_eq!(
             marked.key(
                 &Key::Character("1".into()),

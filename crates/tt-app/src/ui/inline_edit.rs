@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use iced::advanced::widget::operation::{self, Focusable, Scrollable, Text, TextInput};
 use iced::advanced::widget::{Id, Meta, Operation, Tree, Widget, tree};
@@ -18,7 +19,7 @@ use iced::widget::Widget as _;
 use iced::widget::{Column, column, combo_box, container, row, space, text_input};
 use iced::{
     Alignment, Element, Event, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
-    keyboard, mouse, touch,
+    keyboard, mouse, touch, window,
 };
 use jiff::Timestamp;
 use tt_core::edit::{self, EditPreview, LinkedChange, Overlap};
@@ -184,7 +185,32 @@ enum Field {
 /// `iced` does not export.
 const TAP_SLOP: f32 = 8.0;
 
-type Pressed = Arc<Mutex<Option<(touch::Finger, Point)>>>;
+type Pressed = Arc<Mutex<Option<Press>>>;
+
+/// A finger that went down.
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    /// The date field under it, if it is on one.
+    field: Option<&'static str>,
+    finger: touch::Finger,
+    origin: Point,
+    at: Instant,
+}
+
+impl Press {
+    fn new(field: Option<&'static str>, finger: touch::Finger, origin: Point) -> Self {
+        Self {
+            field,
+            finger,
+            origin,
+            at: Instant::now(),
+        }
+    }
+}
+
+/// A finger held longer opens the text field's menu: iced's
+/// `touch::LONG_PRESS`, not exported either.
+const LONG_PRESS: Duration = Duration::from_millis(500);
 
 /// Click-away state of an open editor (see [`area`] and [`root`]). A finger
 /// counts when it is lifted, unless it moved: then it scrolled.
@@ -624,6 +650,10 @@ impl InlineEdit {
             // Ask again: the neighbours may have changed.
             t.requested = None;
             t.preview = None;
+            t.start.picker = Picker::Closed;
+            if let Some(end) = &mut t.end {
+                end.picker = Picker::Closed;
+            }
         }
     }
 
@@ -1026,14 +1056,19 @@ pub(super) fn on_keys<'a, M: Clone + 'a>(
 }
 
 /// `content` in an [`area`]: its overlay has the room of the whole [`root`],
-/// not only of the scrolled part around it.
+/// not only of the scrolled part around it. Scrolled out of sight it sends
+/// `gone`.
 pub(super) fn in_window<'a, M: Clone + 'a>(
     content: impl iced::widget::Widget<M> + 'a,
     open: &Dismissal,
+    gone: Option<M>,
 ) -> Element<'a, M> {
     Wrapper {
         content: content.boxed(),
-        role: Role::Within(open.bounds.clone()),
+        role: Role::Within {
+            bounds: open.bounds.clone(),
+            gone,
+        },
     }
     .boxed()
 }
@@ -1077,7 +1112,10 @@ enum Role<'a, M> {
     /// See [`on_keys`].
     Keys(Keys<'a, M>),
     /// See [`in_window`].
-    Within(Arc<Mutex<Option<Rectangle>>>),
+    Within {
+        bounds: Arc<Mutex<Option<Rectangle>>>,
+        gone: Option<M>,
+    },
     Layer {
         covered: bool,
     },
@@ -1141,42 +1179,55 @@ fn is_press(event: &Event) -> bool {
     )
 }
 
-fn is_repeated_enter(event: &Event) -> bool {
+/// A repeated Enter or Escape.
+fn is_held_key(event: &Event) -> bool {
     matches!(
         event,
         Event::Keyboard(keyboard::Event::KeyPressed {
-            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            key: keyboard::Key::Named(keyboard::key::Named::Enter | keyboard::key::Named::Escape),
             repeat: true,
             ..
         })
     )
 }
 
-/// The `pressed` finger is lifted without having scrolled.
-fn is_tap(event: &Event, pressed: &Mutex<Option<(touch::Finger, Point)>>) -> bool {
+/// The finger `pressed` on `field`, forgotten, if it is lifted without having
+/// scrolled.
+fn tap(
+    event: &Event,
+    pressed: &Mutex<Option<Press>>,
+    field: Option<&'static str>,
+) -> Option<Press> {
     let Event::Touch(
         touch::Event::FingerLifted { id, position } | touch::Event::FingerLost { id, position },
     ) = event
     else {
-        return false;
+        return None;
     };
-    lock(pressed)
-        .take_if(|(finger, _)| finger == id)
-        .is_some_and(|(_, origin)| {
-            matches!(event, Event::Touch(touch::Event::FingerLifted { .. }))
-                && origin.distance(*position) <= TAP_SLOP
-        })
+    let press = lock(pressed).take_if(|p| p.finger == *id && p.field == field)?;
+    let lifted = matches!(event, Event::Touch(touch::Event::FingerLifted { .. }));
+    (lifted && press.origin.distance(*position) <= TAP_SLOP).then_some(press)
 }
 
-/// A left click, or a tap; remembers the `pressed` finger.
-fn is_click(event: &Event, pressed: &Mutex<Option<(touch::Finger, Point)>>) -> bool {
+/// A left click, or a short tap, on the date `field`, if the pointer
+/// `is_over` it; remembers the `pressed` finger.
+fn is_click(
+    event: &Event,
+    pressed: &Mutex<Option<Press>>,
+    field: &'static str,
+    is_over: bool,
+) -> bool {
     match event {
-        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => true,
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => is_over,
         Event::Touch(touch::Event::FingerPressed { id, position }) => {
-            *lock(pressed) = Some((*id, *position));
+            if is_over {
+                *lock(pressed) = Some(Press::new(Some(field), *id, *position));
+            }
             false
         }
-        _ => is_tap(event, pressed),
+        _ => {
+            tap(event, pressed, Some(field)).is_some_and(|p| p.at.elapsed() < LONG_PRESS) && is_over
+        }
     }
 }
 
@@ -1269,8 +1320,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                     shell.publish(escape.clone());
                 }
             }
-            // Held, it may have picked a day.
-            Role::Date { .. } if is_repeated_enter(event) => {
+            // Held, it may have picked a day or closed the calendar.
+            Role::Date { .. } if is_held_key(event) => {
                 shell.capture_event();
                 return;
             }
@@ -1280,7 +1331,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                 click,
                 down,
             } => {
-                if cursor.is_over(layout.bounds()) && is_click(event, pressed) {
+                if is_click(event, pressed, id, cursor.is_over(layout.bounds())) {
                     if let Some(click) = click {
                         shell.publish(click.clone());
                     }
@@ -1315,11 +1366,19 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                     return;
                 }
             }
-            Role::Within(_) | Role::Layer { .. } => {}
+            Role::Within { gone, .. } => {
+                if let Some(gone) = gone
+                    && matches!(event, Event::Window(window::Event::RedrawRequested(_)))
+                    && !layout.bounds().intersects(viewport)
+                {
+                    shell.publish(gone.clone());
+                }
+            }
+            Role::Layer { .. } => {}
         }
         // Before the content's messages for the same tap.
         if let Role::Root { outside, away, .. } = &self.role
-            && is_tap(event, outside)
+            && tap(event, outside, None).is_some()
         {
             shell.publish(away.clone());
         }
@@ -1335,7 +1394,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
         {
             let away = (!inside.load(Ordering::Relaxed)).then_some(away);
             if let Event::Touch(touch::Event::FingerPressed { id, position }) = event {
-                *lock(outside) = away.map(|_| (*id, *position));
+                *lock(outside) = away.map(|_| Press::new(None, *id, *position));
             } else if let Some(away) = away {
                 shell.publish(away.clone());
             }
@@ -1370,8 +1429,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                 None
             }
             // Not beside a field that is scrolled out of sight.
-            Role::Within(_) if !layout.bounds().intersects(viewport) => return vec![],
-            Role::Within(bounds) => lock(bounds).map(|b| b - translation),
+            Role::Within { .. } if !layout.bounds().intersects(viewport) => return vec![],
+            Role::Within { bounds, .. } => lock(bounds).map(|b| b - translation),
             _ => None,
         };
         let viewport = within.as_ref().unwrap_or(viewport);

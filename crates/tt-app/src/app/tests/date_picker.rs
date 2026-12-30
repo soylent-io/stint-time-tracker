@@ -356,12 +356,22 @@ fn only_a_tap_of_a_finger_opens_it_on_a_desktop() {
         screen.send(app, Event::Touch(event), Some(at));
     }
     assert!(!screen.is_open(app));
+    // Pressed there and lifted elsewhere: forgotten.
+    let away = date + iced::Vector::new(0.0, 60.0);
+    let (press, lift) = (
+        touch::Event::FingerPressed { id, position: date },
+        |position| touch::Event::FingerLifted { id, position },
+    );
+    screen.send(app, Event::Touch(press), Some(date));
+    screen.send(app, Event::Touch(lift(away)), Some(away));
+    screen.send(app, Event::Touch(lift(date)), Some(date));
+    assert!(!screen.is_open(app));
     screen.tap(app, date);
     assert!(screen.is_open(app));
 }
 
 #[test]
-fn it_hides_while_its_row_is_scrolled_away() {
+fn it_closes_when_its_row_is_scrolled_away() {
     let mut e = editor();
     let (app, screen) = (&mut e.app, &mut e.screen);
     let mut history = vec![e.entry.clone()];
@@ -394,7 +404,9 @@ fn it_hides_while_its_row_is_scrolled_away() {
     scroll(screen, app, -400.0);
     assert!(!screen.is_open(app), "out of sight");
     scroll(screen, app, 400.0);
-    assert!(screen.is_open(app));
+    assert!(!screen.is_open(app) && app.inline.is_some(), "closed");
+    screen.key(app, Named::Escape);
+    assert!(app.inline.is_none(), "Escape is the editor's again");
 }
 
 /// A key held down goes on in the editor once the calendar is closed.
@@ -417,6 +429,7 @@ fn held_keys_do_not_reach_the_editor() {
     screen.click(app, Id::new(START_DATE_ID));
     screen.key(app, Named::Escape);
     assert!(screen.send(app, held(Named::Escape), None).is_empty());
+    assert!(screen.is_focused(app, START_DATE_ID));
     assert!(app.inline.is_some());
 }
 

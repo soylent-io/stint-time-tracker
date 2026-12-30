@@ -205,7 +205,8 @@ fn with_calendar<'a, M: Clone + 'a>(
         .capture_scroll(true)
         .gap(style::LINE_GAP)
         .on_close(wrap(Msg::Close));
-    inline_edit::in_window(popover, inline.dismissal)
+    let gone = (!closed).then(|| wrap(Msg::Close));
+    inline_edit::in_window(popover, inline.dismissal, gone)
 }
 
 #[cfg(test)]
