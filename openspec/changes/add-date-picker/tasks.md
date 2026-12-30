@@ -7,7 +7,7 @@
 
 - [ ] 2.1 `time_input::fields` opens it from the date in in-place editors; picked and typed dates share the checks; unit tests
 - [ ] 2.2 History rows, running entry and Start view use it; Escape, clicks inside and outside, keyboard; UI tests on the app
-- [ ] 2.3 Touch: calendar and keyboard take turns, Back closes the calendar first, it fits 320 px and stays inside the safe area; tests in `touch.rs`
+- [ ] 2.3 Touch: calendar and keyboard take turns, Back closes the calendar first, it fits 320 px and stays inside the safe area; tests in `app/tests/date_picker.rs`
 - [ ] 2.4 `docs/editing.md`, `docs/tracking.md`
 
 ## 3. Checks

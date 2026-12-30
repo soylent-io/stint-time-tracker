@@ -179,6 +179,11 @@ fn with_calendar<'a, M: Clone + 'a>(
     use calendar::Msg;
     let today = local_date(inline.now, &TimeZone::system());
     let at = selected.unwrap_or(today);
+    let closed = !inline.picker.is_open();
+    // A tap goes to the layer below instead.
+    let click = (closed && !is_touch()).then(|| wrap(Msg::Open(at)));
+    let down = closed.then(|| wrap(Msg::Mark(at)));
+    let date = inline_edit::on_date(date, inline.ids.0, inline.dismissal, click, down);
     let field = if is_touch() {
         let msg = match inline.picker {
             Picker::Closed => Some(Msg::Open(at)),
@@ -190,12 +195,7 @@ fn with_calendar<'a, M: Clone + 'a>(
         });
         stack![date, tap].boxed()
     } else {
-        let open = !inline.picker.is_open();
-        inline_edit::on_date(
-            date,
-            inline.ids.0,
-            open.then(|| [Msg::Open(at), Msg::Mark(at)].map(wrap)),
-        )
+        date
     };
     let calendar = match inline.picker {
         Picker::Open(c) => Some(calendar::view(c, selected, today, wrap)),

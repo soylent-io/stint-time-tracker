@@ -338,6 +338,65 @@ fn the_keyboard_picks_a_day() {
     assert!(find(app, screen.id, "The time cannot be in the future."));
 }
 
+/// A desktop's touch screen: a tap opens it, a finger that scrolled not.
+#[test]
+fn only_a_tap_of_a_finger_opens_it_on_a_desktop() {
+    let mut e = editor();
+    let (app, screen) = (&mut e.app, &mut e.screen);
+    let date = screen.center(app, Id::new(START_DATE_ID));
+    let id = touch::Finger(0);
+    let drag = |from| {
+        [
+            (touch::Event::FingerPressed { id, position: from }, from),
+            (touch::Event::FingerMoved { id, position: date }, date),
+            (touch::Event::FingerLifted { id, position: date }, date),
+        ]
+    };
+    for (event, at) in drag(date + iced::Vector::new(0.0, 60.0)) {
+        screen.send(app, Event::Touch(event), Some(at));
+    }
+    assert!(!screen.is_open(app));
+    screen.tap(app, date);
+    assert!(screen.is_open(app));
+}
+
+#[test]
+fn it_hides_while_its_row_is_scrolled_away() {
+    let mut e = editor();
+    let (app, screen) = (&mut e.app, &mut e.screen);
+    let mut history = vec![e.entry.clone()];
+    for n in 1..40 {
+        let start = e.entry.start - jiff::SignedDuration::from_hours(n);
+        let mut older = TimeEntry::started(start);
+        older.end = Some(start + jiff::SignedDuration::from_mins(30));
+        history.push(older);
+    }
+    core_state(
+        app,
+        AppState {
+            history: history.into(),
+            ..state(vec![])
+        },
+    );
+    screen.click(app, Id::new(START_DATE_ID));
+    assert!(screen.is_open(app));
+    // The list moves with the next frame.
+    let scroll = |screen: &mut Screen, app: &mut App, y| {
+        let delta = mouse::ScrollDelta::Pixels { x: 0.0, y };
+        let now = std::time::Instant::now();
+        for event in [
+            Event::Mouse(mouse::Event::WheelScrolled { delta }),
+            Event::Window(window::Event::RedrawRequested(now)),
+        ] {
+            screen.send(app, event, Some(Point::new(400.0, 400.0)));
+        }
+    };
+    scroll(screen, app, -400.0);
+    assert!(!screen.is_open(app), "out of sight");
+    scroll(screen, app, 400.0);
+    assert!(screen.is_open(app));
+}
+
 /// A key held down goes on in the editor once the calendar is closed.
 #[test]
 fn held_keys_do_not_reach_the_editor() {
@@ -462,6 +521,12 @@ fn by_touch_the_calendar_and_the_keyboard_take_turns() {
     assert!(start_text(app).contains('1') && start_text(app) != day.to_string());
     screen.touch(app, Id::new(START_DATE_ID));
     assert!(!screen.is_open(app), "a tap moves the text cursor");
+    // With a hardware keyboard.
+    screen.key(app, Named::ArrowDown);
+    assert!(screen.is_open(app) && screen.is_focused(app, START_DATE_ID));
+    screen.key(app, Named::Escape);
+    screen.touch(app, Id::new(START_DATE_ID));
+    screen.touch(app, Id::new(START_DATE_ID));
     // Also after a refused Enter: the keyboard is still up.
     screen.key(app, Named::Enter);
     screen.touch(app, Id::new(START_DATE_ID));

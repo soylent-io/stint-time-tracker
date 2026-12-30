@@ -24,7 +24,7 @@ _None._
 
 ## Impact
 
-- `tt-app`: new `ui/calendar.rs`; `ui/time_input.rs`, `ui/inline_edit.rs`, `ui/start_form.rs`, `ui/icons.rs` (a forward chevron), `app.rs` and `app/screens.rs` (focus, Android's Back).
+- `tt-app`: new `ui/calendar.rs`; `ui/time_input.rs`, `ui/inline_edit.rs`, `ui/start_form.rs`, `ui/icons.rs` (a forward chevron), `app.rs` (focus).
 - No new dependency and no change in `tt-core`: a picked date is text in the field, checked like a typed one.
 - `docs/editing.md`, `docs/tracking.md`.
 
