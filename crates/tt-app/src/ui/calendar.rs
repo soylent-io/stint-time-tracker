@@ -213,7 +213,7 @@ impl Look {
         let (background, text) = if self.selected {
             let primary = palette.primary.base;
             (Some(primary.color), primary.text)
-        } else if status == button::Status::Hovered {
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             (Some(palette.background.weak.color), base)
         } else {
             (None, base)
@@ -516,7 +516,11 @@ mod tests {
         for theme in [Theme::Light, Theme::Dark] {
             let page = theme.palette().background.weakest.color;
             for selected in [false, true] {
-                for status in [button::Status::Active, button::Status::Hovered] {
+                for status in [
+                    button::Status::Active,
+                    button::Status::Hovered,
+                    button::Status::Pressed,
+                ] {
                     let look = Look {
                         selected,
                         outline: Outline::None,

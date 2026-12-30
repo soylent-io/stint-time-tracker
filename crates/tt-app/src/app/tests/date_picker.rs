@@ -576,11 +576,13 @@ fn it_fits_phones_with_days_for_a_finger() {
         for size in [Size::new(320.0, 568.0), Size::new(667.0, 330.0)] {
             let (mut p, mut screen) = phone(os, size);
             let app = &mut p.app;
+            // Six weeks, the most a month has.
+            let text = ui::time_input::Msg::Date("2026-11-15".into());
+            app.update(Message::Inline(inline_edit::Msg::Start(text)));
             screen.touch(app, Id::new(START_DATE_ID));
             let screen_bounds = Rectangle::with_size(size);
-            let first = day_of(app.now).yesterday().unwrap().first_of_month();
-            for n in 0..28 {
-                let day = first.checked_add(jiff::Span::new().days(n)).unwrap();
+            for n in 1..=30 {
+                let day = date(2026, 11, n);
                 let b = screen.bounds(app, day_id(day)).expect("a day");
                 assert!(b.width >= 44.0 && b.height >= 36.0, "{os:?}: {b:?}");
                 assert!(b.is_within(&screen_bounds), "{os:?} {size:?} {day}: {b:?}");

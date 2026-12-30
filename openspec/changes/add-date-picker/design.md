@@ -16,5 +16,6 @@ The date field is `time_input::fields`, shared by the times editor (`inline_edit
 
 ## Risks / Trade-offs
 
+- The calendar opens on the press, like the drop-downs, so a drag that selects text stops where the pointer enters the calendar.
 - On a phone the open calendar covers Save and Cancel under the times. On the shortest ones (about 570 px), for a row in the middle of the screen, it may also cover part of its date field.
 - After typing a date on a phone, the calendar comes back only when the time was edited or the editor is opened again.
