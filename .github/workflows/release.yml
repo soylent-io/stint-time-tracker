@@ -126,7 +126,7 @@ jobs:
 
   ios:
     needs: verify-version
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/ios-tools
@@ -172,7 +172,7 @@ jobs:
   testflight:
     if: vars.APPLE_TESTFLIGHT == '1'
     needs: publish
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/ios-tools

@@ -116,6 +116,10 @@ fn mobile_projects_use_identity() {
                 format!("- $(AppIdentifierPrefix){APP_ID}"),
                 "NSLocalNetworkUsageDescription: ".to_owned(),
                 "iOS: \"15.0\"".to_owned(),
+                // Apps built with the iOS 27 SDK do not launch without it.
+                "UIApplicationSceneManifest:".to_owned(),
+                "UIApplicationSupportsMultipleScenes: false".to_owned(),
+                "UIWindowSceneSessionRoleApplication:".to_owned(),
             ],
         ),
         (

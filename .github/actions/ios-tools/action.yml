@@ -1,12 +1,12 @@
 name: iOS build tools
-description: Selects Xcode and installs the pinned toolchain with the iOS targets, and XcodeGen (runner macos-26).
+description: Selects Xcode and installs the pinned toolchain with the iOS targets, and XcodeGen (runner xcode-27).
 runs:
   using: composite
   steps:
-    # Pinned: mobile/ios/build.sh says why.
+    # Pinned: a new image must not change the SDK of a release.
     - name: Select Xcode
       shell: bash
-      run: echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
+      run: echo "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer" >> "$GITHUB_ENV"
     - name: Install toolchain
       shell: bash
       run: |

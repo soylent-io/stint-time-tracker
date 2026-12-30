@@ -14,9 +14,6 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 if [[ "${1:-}" == --release ]]; then
   shift
-  # Xcode 27 needs an app with the UIScene life cycle, which winit lacks.
-  xcode="$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p')"
-  [[ "$xcode" -lt 27 ]] || { echo "release builds need Xcode 26 (DEVELOPER_DIR), not $xcode" >&2; exit 1; }
   rm -rf target/ios/Stint.xcarchive
   # Unsigned: signing here would create a new development certificate on each CI machine.
   set -- -configuration Release -destination generic/platform=iOS \

@@ -50,7 +50,7 @@ There is no timer on the lock screen and no widget.
 
 ## iOS
 
-Needs a Mac with Xcode and an iOS simulator runtime, [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.49 and the iOS targets from the README.
+Needs a Mac with Xcode 26 or 27 and an iOS simulator runtime, [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.49 and the iOS targets from the README.
 
 Build and start on a simulator (default iPhone 17; another name or id as argument):
 
@@ -73,6 +73,8 @@ cat "$(xcrun simctl get_app_container "iPhone 17" io.soylent.stint data)/Library
 The first start on a freshly booted simulator can take a minute with a black screen, while Metal compiles its shaders.
 
 On an iPhone: run `mobile/ios/build.sh` once to generate `mobile/ios/Stint.xcodeproj`, open it in Xcode, choose a signing team and run.
+
+The app uses the scene life cycle (`UIApplicationSceneManifest` in `mobile/ios/project.yml`), without which an app built with the iOS 27 SDK does not launch. CI and releases build with Xcode 27.1, pinned in `.github/actions/ios-tools`.
 
 The simulator app is signed ad hoc; `build-rust.sh` puts the entitlements into the binary, where the simulator reads them. Without them the Keychain fails with "A required entitlement isn't present".
 
@@ -131,6 +133,8 @@ On 2026-12-27 and 28:
 | Notifications refused: stated in Settings | yes | yes |
 
 No check has run on a phone or tablet.
+
+On 2026-12-30, with the scene life cycle, built with Xcode 26.5, the iOS checks of launch, Home and reopen, terminated process, rotation, keyboard, light/dark switch and Pomodoro notification were repeated on the iPhone 17 simulator, with the same results; the tap on a notification also works after the process was ended. The app built with the iOS 27 SDK has not been started yet.
 
 Known problems, with who fixes them:
 

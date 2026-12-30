@@ -11,7 +11,7 @@
 | `test (x86_64-pc-windows-msvc)` | `windows-latest` | same |
 | `test (x86_64-unknown-linux-gnu)` | `ubuntu-latest` | same |
 | `test (x86_64-apple-darwin)` | `macos-latest` | nextest (under Rosetta 2) and release build for x86_64; no clippy (the arm64 job lints macOS code) |
-| `ios` | `macos-26`, pinned Xcode | clippy for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`; unsigned debug app for the simulator |
+| `ios` | `xcode-27` (macOS 27, Apple silicon), pinned Xcode | clippy for `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`; unsigned debug app for the simulator |
 | `android` | `ubuntu-latest` | clippy for `aarch64-linux-android` and `x86_64-linux-android` through `cargo-ndk`; debug APK, uploaded as `stint-android-debug` |
 
 The other jobs start after `lint` passes; the `test` jobs don't cancel each other when one fails. Each `test` job uploads its JUnit report (`junit-<target>`).
