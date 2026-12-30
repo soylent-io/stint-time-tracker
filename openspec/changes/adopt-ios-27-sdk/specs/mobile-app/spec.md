@@ -7,7 +7,7 @@ The iOS app SHALL use the scene life cycle that apps built with the iOS 27 SDK n
 
 #### Scenario: Launch
 - **WHEN** the user opens an app built with the iOS 27 SDK
-- **THEN** the main screen is shown over the full screen
+- **THEN** the main screen fills the app's window, on a phone the whole screen
 
 #### Scenario: One window on iPad
 - **WHEN** the user opens Stint on an iPad where it already runs

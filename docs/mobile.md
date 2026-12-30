@@ -134,7 +134,7 @@ On 2026-12-27 and 28:
 
 No check has run on a phone or tablet.
 
-On 2026-12-30, with the scene life cycle, built with Xcode 26.5, the iOS checks of launch, Home and reopen, terminated process, rotation, keyboard, light/dark switch and Pomodoro notification were repeated on the iPhone 17 simulator, with the same results; the tap on a notification also works after the process was ended. The app built with the iOS 27 SDK has not been started yet.
+On 2026-12-30, with the scene life cycle, built with Xcode 26.5, the iOS checks of launch, Home and reopen, terminated process, rotation, keyboard, light/dark switch and Pomodoro notification were repeated on the iPhone 17 simulator, with the same results; the tap on a notification also works after the process was ended. Not checked with it: iPad, iOS versions before 26, and the app built with the iOS 27 SDK.
 
 Known problems, with who fixes them:
 

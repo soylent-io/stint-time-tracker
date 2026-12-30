@@ -36,8 +36,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Stint connects to the time-tracking server that you enter if it is in your network.
         UILaunchScreen: {}
-        # The scene life cycle, required with the iOS 27 SDK. No delegate class
-        # or storyboard: its window would cover iced's.
+        # The scene life cycle, required with the iOS 27 SDK. No storyboard:
+        # its window would cover iced's.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations:
