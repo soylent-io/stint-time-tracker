@@ -7,6 +7,6 @@
 
 ## 2. Build and CI
 
-- [ ] 2.1 Remove the Xcode check from `mobile/ios/build.sh`; verify that the unsigned release archive builds with the installed Xcode
+- [x] 2.1 Remove the Xcode check from `mobile/ios/build.sh`; verify that the unsigned release archive builds with the installed Xcode
 - [x] 2.2 Move the iOS jobs to `xcode-27` and `ios-tools` to Xcode 27.1; verify with `actionlint` (the jobs themselves run after the push)
 - [x] 2.3 Update `docs/mobile.md` and `docs/ci.md`

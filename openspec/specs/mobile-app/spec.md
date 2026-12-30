@@ -38,3 +38,14 @@ On mobile the app SHALL keep settings, database and logs inside its own private 
 #### Scenario: Entries persist
 - **WHEN** an entry runs and the system ends the app
 - **THEN** the entry still runs, with the same start time, when the app is opened again
+
+### Requirement: iOS scene life cycle
+The iOS app SHALL use the scene life cycle that apps built with the iOS 27 SDK need to launch, with exactly one scene. On supported iOS versions it SHALL start, go to the background and return as described in this specification, whichever supported SDK it was built with.
+
+#### Scenario: Launch
+- **WHEN** the user opens an app built with the iOS 27 SDK
+- **THEN** the main screen fills the app's window, on a phone the whole screen
+
+#### Scenario: One window on iPad
+- **WHEN** the user opens Stint on an iPad where it already runs
+- **THEN** the existing window is shown and the system offers no second one
