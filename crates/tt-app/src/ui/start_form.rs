@@ -24,7 +24,7 @@ use super::inline_edit::{self, Choice, Dismissal};
 use super::names::client_of;
 use super::running_entry;
 use super::style::{STYLE, action_button, actions, input, one_line, small, small_button};
-use super::time_input::{self, Inline, TimeInput};
+use super::time_input::{self, Inline, Need, TimeInput};
 
 /// Widget id of the description field (focused when the view opens).
 pub const DESCRIPTION_ID: &str = "start-description";
@@ -88,6 +88,8 @@ pub enum Outcome {
     Send(Command),
     /// A value opened: focus this input.
     Focus(&'static str),
+    /// Scroll the input with this id into view.
+    Reveal(&'static str),
     /// Escape with no value open: close the view.
     Close,
 }
@@ -265,10 +267,12 @@ impl StartForm {
                 self.close();
             }
             Msg::Time(m) => {
-                if let Some(Editing::Time(input, picker)) = &mut self.editing
-                    && input.apply(m, picker)
-                {
-                    return Outcome::Focus(inline_edit::START_DATE_ID);
+                if let Some(Editing::Time(input, picker)) = &mut self.editing {
+                    match input.apply(m, picker) {
+                        Some(Need::Focus) => return Outcome::Focus(inline_edit::START_DATE_ID),
+                        Some(Need::Reveal) => return Outcome::Reveal(inline_edit::START_DATE_ID),
+                        None => {}
+                    }
                 }
             }
             Msg::AcceptTime => self.accept_time(),

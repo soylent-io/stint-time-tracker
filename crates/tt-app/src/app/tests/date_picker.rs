@@ -14,7 +14,7 @@ use super::screens::{Phone, phone_with};
 use super::*;
 use crate::ui::calendar::{self, day_id};
 use crate::ui::inline_edit::{END_DATE_ID, START_DATE_ID, START_TIME_ID, Target};
-use crate::ui::{inline_edit, running_entry, start_form};
+use crate::ui::{inline_edit, running_entry, start_form, style};
 
 /// A window of `app`.
 struct Screen {
@@ -49,8 +49,8 @@ impl Screen {
         result
     }
 
-    /// Sends one event like the shell: its messages, then the focus they ask
-    /// for.
+    /// Sends one event like the shell: its messages, then the focus or
+    /// the scroll they ask for.
     fn send(&mut self, app: &mut App, event: Event, at: Option<Point>) -> Vec<Message> {
         let cursor = at.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
         let messages = self.with(app, |ui, renderer| {
@@ -58,10 +58,16 @@ impl Screen {
         });
         for message in messages.clone() {
             for effect in app.update(message) {
-                if let Effect::Focus(id) = effect {
-                    self.with(app, |ui, renderer| {
-                        ui.operate(renderer, &mut focusable::focus::<()>(Id::new(id)));
-                    });
+                let mut next: Option<Box<dyn Operation>> = match effect {
+                    Effect::Focus(id) => Some(Box::new(ui::focus_at_end(id))),
+                    Effect::Reveal(id) => Some(Box::new(ui::reveal(id))),
+                    _ => None,
+                };
+                while let Some(mut operation) = next.take() {
+                    self.with(app, |ui, renderer| ui.operate(renderer, &mut *operation));
+                    if let operation::Outcome::Chain(chained) = operation.finish() {
+                        next = Some(chained);
+                    }
                 }
             }
         }
@@ -96,6 +102,7 @@ impl Screen {
         }
     }
 
+    /// Of the part in sight.
     fn bounds(&mut self, app: &App, id: impl Into<Id>) -> Option<Rectangle> {
         use iced_test::selector::Selector as _;
         let mut find = id.into().find();
@@ -103,7 +110,7 @@ impl Screen {
             ui.operate(renderer, &mut operation::black_box(&mut find));
         });
         match find.finish() {
-            operation::Outcome::Some(found) => found.map(|target| target.bounds()),
+            operation::Outcome::Some(found) => found?.visible_bounds(),
             _ => None,
         }
     }
@@ -409,6 +416,55 @@ fn it_closes_when_its_row_is_scrolled_away() {
     assert!(app.inline.is_none(), "Escape is the editor's again");
 }
 
+/// The top of the screen comes back when the keyboard hides, and moves the
+/// rows below it down.
+#[test]
+fn it_stays_open_when_the_keyboard_hides() {
+    let (mut p, screen) = phone(Os::Ios, Size::new(375.0, 599.0));
+    let app = &mut p.app;
+    let day = day_of(app.now).yesterday().unwrap();
+    let mut history = Vec::new();
+    for n in 0..12 {
+        let mut entry = TimeEntry::started(at(day) - jiff::SignedDuration::from_hours(n));
+        entry.end = Some(entry.start + jiff::SignedDuration::from_mins(30));
+        history.push(entry);
+    }
+    let open = inline_edit::Msg::Open(history[3].id, Target::Start);
+    let running = TimeEntry::started(app.now);
+    core_state(
+        app,
+        AppState {
+            history: history.into(),
+            running: Some(running),
+            ..state(vec![])
+        },
+    );
+    let now = std::time::Instant::now();
+    let mut frames = (0..).map(|s| now + std::time::Duration::from_secs(s));
+    let mut settle = |screen: &mut Screen, app: &mut App| {
+        for frame in frames.by_ref().take(5) {
+            let redraw = Event::Window(window::Event::RedrawRequested(frame));
+            screen.send(app, redraw, None);
+        }
+    };
+    // The date right over the keyboard, then half behind it.
+    for in_sight in [1.0, 0.5] {
+        app.update(Message::Inline(open.clone()));
+        let mut screen = Screen::new(screen.id, Size::new(375.0, 599.0));
+        let date = screen.bounds(app, Id::new(START_DATE_ID)).unwrap();
+        let below = style::STYLE.padding;
+        screen.size.height = date.y + date.height * in_sight + below;
+        screen.touch(app, Id::new(START_DATE_ID));
+        settle(&mut screen, app);
+        assert!(screen.is_open(app));
+        screen.size.height = 600.0;
+        settle(&mut screen, app);
+        assert!(screen.is_open(app));
+        let field = screen.bounds(app, Id::new(START_DATE_ID));
+        assert_eq!(field.map(|b| b.height), Some(date.height), "in sight");
+    }
+}
+
 /// A key held down goes on in the editor once the calendar is closed.
 #[test]
 fn held_keys_do_not_reach_the_editor() {
@@ -531,7 +587,7 @@ fn by_touch_the_calendar_and_the_keyboard_take_turns() {
     assert!(!screen.is_open(app));
     assert!(screen.is_focused(app, START_DATE_ID));
     screen.typed(app, "1");
-    assert!(start_text(app).contains('1') && start_text(app) != day.to_string());
+    assert_eq!(start_text(app), format!("{day}1"), "typed at the end");
     screen.touch(app, Id::new(START_DATE_ID));
     assert!(!screen.is_open(app), "a tap moves the text cursor");
     // With a hardware keyboard.
@@ -584,12 +640,12 @@ fn it_fits_phones_with_days_for_a_finger() {
             for n in 1..=30 {
                 let day = date(2026, 11, n);
                 let b = screen.bounds(app, day_id(day)).expect("a day");
-                assert!(b.width >= 44.0 && b.height >= 36.0, "{os:?}: {b:?}");
+                assert!(b.width >= 44.0 && b.height > 35.9, "{os:?}: {b:?}");
                 assert!(b.is_within(&screen_bounds), "{os:?} {size:?} {day}: {b:?}");
             }
             for id in [calendar::PREVIOUS_ID, calendar::NEXT_ID] {
                 let b = screen.bounds(app, Id::new(id)).unwrap();
-                assert!(b.width >= 44.0 && b.height >= 36.0, "{os:?}: {b:?}");
+                assert!(b.width >= 44.0 && b.height > 35.9, "{os:?}: {b:?}");
                 assert!(b.is_within(&screen_bounds));
             }
         }

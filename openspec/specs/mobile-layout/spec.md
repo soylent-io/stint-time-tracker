@@ -69,7 +69,7 @@ On mobile the lines of one history entry SHALL be clearly closer to each other t
 - **THEN** its rows have the same spacing as before and no lines between them
 
 ### Requirement: Dates by touch
-On mobile a tap on a date in an in-place editor SHALL open its calendar without the on-screen keyboard, and a further tap on the date SHALL close the calendar and bring up the keyboard for typing. The calendar SHALL fit a 320 px wide screen, clear of the system areas. It MAY cover Save and Cancel while it is open; a tap elsewhere rolls back the edit, as without it.
+On mobile a tap on a date in an in-place editor SHALL open its calendar without the on-screen keyboard, and a further tap on the date SHALL close the calendar and bring up the keyboard for typing. The calendar SHALL fit a 320 px wide screen, clear of the system areas. When the hiding keyboard moves the row out of sight, the calendar SHALL stay open and the row SHALL be scrolled back into view. The calendar MAY cover Save and Cancel while it is open; a tap elsewhere rolls back the edit, as without it.
 
 #### Scenario: Pick a date
 - **WHEN** the user taps a start date on a 320 px wide phone

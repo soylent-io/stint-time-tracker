@@ -31,7 +31,7 @@ use super::TimeFormat;
 use super::calendar::Picker;
 use super::names;
 use super::style::{self, STYLE, one_line, small, small_button};
-use super::time_input::{self, Inline, TimeInput};
+use super::time_input::{self, Inline, Need, TimeInput};
 
 /// Widget ids of the inputs, for focus.
 pub const NAMES_ID: &str = "inline-names";
@@ -114,6 +114,8 @@ pub enum Outcome {
     Send(Command),
     /// Focus this input.
     Focus(&'static str),
+    /// Scroll the input with this id into view.
+    Reveal(&'static str),
     /// Send this change and close; kept until core accepts it.
     Save(Command),
     /// Close without saving.
@@ -575,21 +577,19 @@ impl InlineEdit {
             }
             (Msg::SaveAnyway, Field::Times(t)) => t.save(original, core, now, true),
             (msg, Field::Times(t)) => {
-                let mut focus = None;
+                let mut need = None;
                 match msg {
                     Msg::Start(m) => {
-                        if t.start.input.apply(m, &mut t.start.picker) {
-                            focus = Some(START_DATE_ID);
-                        }
+                        let asked = t.start.input.apply(m, &mut t.start.picker);
+                        need = asked.map(|need| (need, START_DATE_ID));
                         if let Some(end) = &mut t.end {
                             end.picker = Picker::Closed;
                         }
                     }
                     Msg::End(m) => {
-                        if let Some(end) = &mut t.end
-                            && end.input.apply(m, &mut end.picker)
-                        {
-                            focus = Some(END_DATE_ID);
+                        if let Some(end) = &mut t.end {
+                            let asked = end.input.apply(m, &mut end.picker);
+                            need = asked.map(|need| (need, END_DATE_ID));
                         }
                         t.start.picker = Picker::Closed;
                     }
@@ -610,8 +610,10 @@ impl InlineEdit {
                     _ => return Outcome::Stay,
                 }
                 t.accept_pending = false;
-                if let Some(id) = focus {
-                    return Outcome::Focus(id);
+                match need {
+                    Some((Need::Focus, id)) => return Outcome::Focus(id),
+                    Some((Need::Reveal, id)) => return Outcome::Reveal(id),
+                    None => {}
                 }
                 t.ask_preview(original).map_or(Outcome::Stay, Outcome::Send)
             }
@@ -1056,18 +1058,18 @@ pub(super) fn on_keys<'a, M: Clone + 'a>(
 }
 
 /// `content` in an [`area`]: its overlay has the room of the whole [`root`],
-/// not only of the scrolled part around it. Scrolled out of sight it sends
-/// `gone`.
+/// not only of the scrolled part around it. Sends the message of `sight` while
+/// it is in sight (true; on a touch screen wholly) or out of it.
 pub(super) fn in_window<'a, M: Clone + 'a>(
     content: impl iced::widget::Widget<M> + 'a,
     open: &Dismissal,
-    gone: Option<M>,
+    sight: Option<(bool, M)>,
 ) -> Element<'a, M> {
     Wrapper {
         content: content.boxed(),
         role: Role::Within {
             bounds: open.bounds.clone(),
-            gone,
+            sight,
         },
     }
     .boxed()
@@ -1114,7 +1116,7 @@ enum Role<'a, M> {
     /// See [`in_window`].
     Within {
         bounds: Arc<Mutex<Option<Rectangle>>>,
-        gone: Option<M>,
+        sight: Option<(bool, M)>,
     },
     Layer {
         covered: bool,
@@ -1177,6 +1179,15 @@ fn is_press(event: &Event) -> bool {
         Event::Mouse(mouse::Event::ButtonPressed(_))
             | Event::Touch(touch::Event::FingerPressed { .. })
     )
+}
+
+/// On a touch screen wholly.
+fn in_sight(bounds: Rectangle, viewport: &Rectangle) -> bool {
+    if style::is_touch() {
+        bounds.is_within(viewport)
+    } else {
+        bounds.intersects(viewport)
+    }
 }
 
 /// A repeated Enter or Escape.
@@ -1366,12 +1377,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
                     return;
                 }
             }
-            Role::Within { gone, .. } => {
-                if let Some(gone) = gone
+            Role::Within { sight, .. } => {
+                if let Some((wanted, msg)) = sight
                     && matches!(event, Event::Window(window::Event::RedrawRequested(_)))
-                    && !layout.bounds().intersects(viewport)
+                    && in_sight(layout.bounds(), viewport) == *wanted
                 {
-                    shell.publish(gone.clone());
+                    shell.publish(msg.clone());
                 }
             }
             Role::Layer { .. } => {}

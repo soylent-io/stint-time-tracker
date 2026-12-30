@@ -222,6 +222,8 @@ pub enum Effect {
     ExtraTime(bool),
     /// Focus the input with this id (an in-place editor just opened).
     Focus(&'static str),
+    /// Scroll the input with this id into view.
+    Reveal(&'static str),
     /// macOS: show or hide the Dock icon; `activate` brings the app to front.
     SetDockIcon {
         visible: bool,
@@ -697,6 +699,7 @@ impl App {
             Outcome::Stay => {}
             Outcome::Send(command) => self.send(command),
             Outcome::Focus(id) => return vec![Effect::Focus(id)],
+            Outcome::Reveal(id) => return vec![Effect::Reveal(id)],
             Outcome::Close => self.inline = None,
             Outcome::Save(command) => {
                 // Kept until core answers: a refusal reopens it.
@@ -1020,6 +1023,7 @@ impl App {
                         }
                     }
                     ui::start_form::Outcome::Focus(id) => vec![Effect::Focus(id)],
+                    ui::start_form::Outcome::Reveal(id) => vec![Effect::Reveal(id)],
                     ui::start_form::Outcome::Stay => vec![],
                 }
             }
@@ -1671,7 +1675,8 @@ impl App {
                     Task::perform(apply_start_at_login(enabled), Message::StartAtLoginApplied)
                 }
                 Effect::CreateTray => Task::done(Message::CreateTray),
-                Effect::Focus(id) => iced::widget::operation::focus(id),
+                Effect::Focus(id) => iced::advanced::widget::operate(ui::focus_at_end(id)),
+                Effect::Reveal(id) => iced::advanced::widget::operate(ui::reveal(id)),
                 Effect::OpenIdleSource(threshold) => {
                     Task::perform(idle::open_source(threshold), Message::IdleSource)
                 }

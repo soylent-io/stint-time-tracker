@@ -35,6 +35,10 @@ pub enum Msg {
     /// Type the date instead (touch).
     Type,
     Close,
+    /// The field is out of sight, not scrolled away by the user (touch).
+    Hidden,
+    /// It is in sight again.
+    Shown,
     /// Move the marked day.
     Days(i32),
     /// Show another month, taking the marked day along.
@@ -51,6 +55,8 @@ pub struct Calendar {
     day: Date,
     /// The arrow keys move the day.
     marked: bool,
+    /// Its field went out of sight and is being scrolled back.
+    hidden: bool,
 }
 
 /// What a date field has besides its text.
@@ -68,6 +74,18 @@ impl Picker {
         matches!(self, Self::Open(_))
     }
 
+    /// What to send when the open calendar's field is in sight (true) or out
+    /// of it. On a touch screen the keyboard may have hidden and moved the
+    /// rows: ask to scroll back once each time, as there may be no room.
+    pub fn sight(&self) -> Option<(bool, Msg)> {
+        match self {
+            Self::Open(_) if !is_touch() => Some((false, Msg::Close)),
+            Self::Open(c) if c.hidden => Some((true, Msg::Shown)),
+            Self::Open(_) => Some((false, Msg::Hidden)),
+            _ => None,
+        }
+    }
+
     /// Closes the calendar; a field that is typed in stays so.
     pub fn close(&mut self) {
         if self.is_open() {
@@ -78,17 +96,24 @@ impl Picker {
     /// Returns the picked date.
     pub fn update(&mut self, msg: Msg) -> Option<Date> {
         match (msg, &mut *self) {
-            (Msg::Open(day), _) => *self = Self::Open(Calendar { day, marked: false }),
-            (Msg::Mark(day), _) => *self = Self::Open(Calendar { day, marked: true }),
+            (Msg::Open(day), _) => *self = Self::Open(Calendar::new(day, false)),
+            (Msg::Mark(day), _) => *self = Self::Open(Calendar::new(day, true)),
             (Msg::Type, _) => *self = Self::Typing,
             (Msg::Close, _) => self.close(),
+            (Msg::Hidden, Self::Open(c)) => c.hidden = true,
+            (Msg::Shown, Self::Open(c)) => c.hidden = false,
             (Msg::Days(n), Self::Open(c)) => c.step(n, 0),
             (Msg::Months(n), Self::Open(c)) => c.step(0, n),
             (Msg::Pick(day), Self::Open(_)) => {
                 *self = Self::Closed;
                 return Some(day);
             }
-            (Msg::PickMarked, Self::Open(Calendar { day, marked: true })) => {
+            (
+                Msg::PickMarked,
+                Self::Open(Calendar {
+                    day, marked: true, ..
+                }),
+            ) => {
                 let day = *day;
                 *self = Self::Closed;
                 return Some(day);
@@ -101,15 +126,21 @@ impl Picker {
     /// The field's text changed, to this date if it reads.
     pub fn typed(&mut self, date: Option<Date>) {
         if let Self::Open(c) = self {
-            *c = Calendar {
-                day: date.unwrap_or(c.day),
-                marked: false,
-            };
+            c.day = date.unwrap_or(c.day);
+            c.marked = false;
         }
     }
 }
 
 impl Calendar {
+    fn new(day: Date, marked: bool) -> Self {
+        Self {
+            day,
+            marked,
+            hidden: false,
+        }
+    }
+
     /// Its first day.
     fn month(&self) -> Date {
         self.day.first_of_month()
@@ -313,7 +344,7 @@ mod tests {
     use super::*;
 
     fn open(day: Date) -> Calendar {
-        Calendar { day, marked: false }
+        Calendar::new(day, false)
     }
 
     /// The days a month shows, as "first..last", and where its 1st is.
@@ -362,7 +393,7 @@ mod tests {
         picker.update(Msg::Months(-1));
         assert_eq!(picker, Picker::Open(open(date(2026, 12, 29))));
 
-        let marked = |day| Picker::Open(Calendar { day, marked: true });
+        let marked = |day| Picker::Open(Calendar::new(day, true));
         let mut picker = marked(date(2026, 12, 31));
         for (msg, day) in [
             (Msg::Days(1), date(2027, 1, 1)),
@@ -447,10 +478,7 @@ mod tests {
             key(&other, Named::ArrowDown),
             Some(Msg::Mark(date(2027, 3, 1)))
         );
-        let marked = Calendar {
-            day: today,
-            marked: true,
-        };
+        let marked = Calendar::new(today, true);
         for (named, msg) in [
             (Named::ArrowLeft, Msg::Days(-1)),
             (Named::ArrowRight, Msg::Days(1)),

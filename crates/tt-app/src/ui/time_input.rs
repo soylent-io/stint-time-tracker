@@ -62,8 +62,8 @@ impl TimeInput {
     }
 
     /// Applies an edit of one field, or what its calendar (`picker`) did.
-    /// True when the date field should take the focus.
-    pub fn apply(&mut self, msg: Msg, picker: &mut Picker) -> bool {
+    /// Returns what the date field needs.
+    pub fn apply(&mut self, msg: Msg, picker: &mut Picker) -> Option<Need> {
         match msg {
             Msg::Date(d) => {
                 self.date = d;
@@ -74,14 +74,18 @@ impl TimeInput {
                 *picker = Picker::Closed;
             }
             Msg::Calendar(msg) => {
-                let focus = msg == calendar::Msg::Type;
+                let need = match msg {
+                    calendar::Msg::Type => Some(Need::Focus),
+                    calendar::Msg::Hidden => Some(Need::Reveal),
+                    _ => None,
+                };
                 if let Some(day) = picker.update(msg) {
                     self.date = day.to_string();
                 }
-                return focus;
+                return need;
             }
         }
-        false
+        None
     }
 
     /// The instant in the system time zone, or a message naming `what`
@@ -90,6 +94,14 @@ impl TimeInput {
         self.parse_in(&TimeZone::system())
             .ok_or_else(|| format!("Enter the {what} as YYYY-MM-DD and HH:MM."))
     }
+}
+
+/// What a date field needs of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    Focus,
+    /// To be scrolled into view.
+    Reveal,
 }
 
 /// Turns a time input on (showing `now`) or off.
@@ -205,8 +217,8 @@ fn with_calendar<'a, M: Clone + 'a>(
         .capture_scroll(true)
         .gap(style::LINE_GAP)
         .on_close(wrap(Msg::Close));
-    let gone = (!closed).then(|| wrap(Msg::Close));
-    inline_edit::in_window(popover, inline.dismissal, gone)
+    let sight = inline.picker.sight().map(|(seen, msg)| (seen, wrap(msg)));
+    inline_edit::in_window(popover, inline.dismissal, sight)
 }
 
 #[cfg(test)]

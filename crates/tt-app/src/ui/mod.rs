@@ -22,9 +22,13 @@ pub mod testing;
 pub mod time_input;
 pub mod welcome;
 
+use std::ops::DerefMut;
+
+use iced::advanced::widget::operation::{Focusable, Outcome, Scrollable, TextInput, focusable};
+use iced::advanced::widget::{Id, Operation};
 use iced::widget::Widget as _;
 use iced::widget::{column, container, opaque, responsive, row, rule, scrollable, space};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Rectangle, Size, Vector};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use tt_core::model::TimeEntry;
@@ -74,6 +78,97 @@ impl TimeFormat {
         let tz = TimeZone::system();
         let date = t.to_zoned_datetime(tz.clone()).date();
         format!("{date} {}", self.clock_in(t, &tz))
+    }
+}
+
+/// Focuses the field with this id, with the cursor after its text: iced leaves
+/// it before, where Backspace does nothing.
+pub fn focus_at_end<T>(target: &'static str) -> impl Operation<T> {
+    struct FocusAtEnd(Id);
+
+    impl<T> Operation<T> for FocusAtEnd {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+            operate(self);
+        }
+
+        fn focusable(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+            if id == Some(&self.0) {
+                state.focus();
+            } else {
+                state.unfocus();
+            }
+        }
+
+        fn text_input(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn TextInput) {
+            if id == Some(&self.0) {
+                state.move_cursor_to_end();
+            }
+        }
+    }
+
+    FocusAtEnd(Id::new(target))
+}
+
+/// Scrolls the field with this id into view, as iced does with the focused
+/// one when the keyboard opens.
+pub fn reveal<T: Send + 'static>(target: &'static str) -> impl Operation<T> {
+    let everywhere = Rectangle::with_size(Size::INFINITE);
+    AsFocused {
+        target: Id::new(target),
+        operation: Box::new(focusable::ensure_visible(everywhere)),
+    }
+}
+
+/// Runs the operation as if the field `target` had the focus.
+struct AsFocused<O> {
+    target: Id,
+    operation: O,
+}
+
+impl<T, O> Operation<T> for AsFocused<O>
+where
+    O: DerefMut<Target: Operation<T>> + Send,
+{
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        let target = &self.target;
+        self.operation.traverse(&mut |operation| {
+            operate(&mut AsFocused {
+                target: target.clone(),
+                operation,
+            });
+        });
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Size,
+        translation: Vector,
+        state: &mut dyn Scrollable,
+    ) {
+        self.operation
+            .scrollable(id, bounds, content, translation, state);
+    }
+
+    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn Focusable) {
+        struct Focused;
+
+        impl Focusable for Focused {
+            fn is_focused(&self) -> bool {
+                true
+            }
+            fn focus(&mut self) {}
+            fn unfocus(&mut self) {}
+        }
+
+        if id == Some(&self.target) {
+            self.operation.focusable(id, bounds, &mut Focused);
+        }
+    }
+
+    fn finish(&self) -> Outcome<T> {
+        self.operation.finish()
     }
 }
 
