@@ -23,6 +23,7 @@ Not on mobile: tray and Quit, start at login, menu bar options, idle detection (
 
 - **Width**: below 600 px the main screen shows the running entry, its buttons and each history row in lines under each other; wider screens keep the desktop's arrangement. Rows with a label and a control break into two lines where they do not fit.
 - **Sizes**: text follows the system's defaults (17 pt on iOS, 16 sp on Android), not the user's text size setting. Every control is at least 44 px wide. Buttons and inputs are 36 px high on iOS and 40 on Android, the values and icons of a history row 30 and 32.
+- **History**: the lines of an entry are close together, and a thin line is above each entry.
 - **Editing**: a tap on a value opens its editor, with **Save** and **Cancel** below it (names are saved by picking one). A tap elsewhere cancels, as on the desktop; scrolling does not.
 - **Keyboard**: on a low screen (a phone with the keyboard open) only the part with the editor is shown, scrolled so that its buttons are visible too. Turning the device closes the keyboard; the typed text stays.
 - **Instead of tooltips**: a tap on a value or icon that cannot be used shows why at the top; a tap on the sync mark shows the sync state.

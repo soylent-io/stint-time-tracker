@@ -157,6 +157,14 @@ pub fn touchable<'a, M: 'a>(content: impl iced::widget::Widget<M> + 'a) -> iced:
         .boxed()
 }
 
+/// Padding on one side of a value in a list's line: in a touch area higher
+/// than the value, it moves the value as far as it goes to the other side,
+/// so that lines read as a group. 0 with a pointer.
+pub fn lean() -> f32 {
+    // The names' colored background is 1 px higher on both sides.
+    (STYLE.line - line_height(STYLE.text_size) - 2.0).max(0.0)
+}
+
 /// The padding of a button or drop-down with text of `size`.
 fn button_padding(size: f32) -> iced::Padding {
     touch_padding(size, iced::widget::button::DEFAULT_PADDING)

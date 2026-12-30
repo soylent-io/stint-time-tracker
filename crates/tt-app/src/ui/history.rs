@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use iced::widget::Widget as _;
 use iced::widget::scrollable::{Direction, Scrollbar};
-use iced::widget::{Column, column, container, keyed, lazy, row, scrollable, space};
-use iced::{Alignment, Element, Length};
+use iced::widget::{Column, Text, column, container, keyed, lazy, row, rule, scrollable, space};
+use iced::{Alignment, Element, Length, Padding};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -353,6 +353,12 @@ pub struct Editing<'a> {
     pub now: Timestamp,
 }
 
+/// Padding under the times: `compact`, they are the entry's last line, close
+/// to the one above.
+fn times_lean(compact: bool) -> f32 {
+    if compact { style::lean() } else { 0.0 }
+}
+
 /// "09:00 – 10:30 (+1)" over the duration, unless `compact`; each time opens
 /// the times editor (`open`), which replaces them while `editing` is it.
 fn times<'a, M: Clone + 'static>(
@@ -368,21 +374,23 @@ fn times<'a, M: Clone + 'static>(
     }) {
         return editor;
     }
+    let raised =
+        |text: Text<'a>| container(text).padding(Padding::ZERO.bottom(times_lean(compact)));
     let time = |label: &str, target| {
         inline_edit::value(
-            body(label.to_owned()),
+            raised(body(label.to_owned())),
             open.map(|id| inline(inline_edit::Msg::Open(id, target))),
         )
     };
     let mut line = row![
         time(&d.start, Target::Start),
-        body("–"),
+        raised(body("–")),
         time(&d.end, Target::End)
     ]
     .spacing(super::style::LINE_GAP)
     .align_y(Alignment::Center);
     if d.days > 0 {
-        line = line.push(small(format!("(+{})", d.days)).boxed());
+        line = line.push(raised(small(format!("(+{})", d.days))).boxed());
     }
     if compact {
         return line.boxed();
@@ -395,29 +403,24 @@ fn times<'a, M: Clone + 'static>(
 /// The row's sync mark; it shows [`sync_details`] on a click.
 fn sync_mark<'a, M: Clone + 'static>(
     d: &RowData,
+    compact: bool,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
+    let button = |icon, label| {
+        // Level with the times.
+        let up = times_lean(compact) / 2.0;
+        let select = wrap(Msg::Select(d.id));
+        icons::raised_line_button(icon, label, row_id("sync", d.id), select, up)
+    };
     match &d.mark {
         SyncMark::None => iced::widget::Void.boxed(),
         // No hover: a tap says what it is.
-        SyncMark::Synced if style::is_touch() => icons::line_button(
-            Icon::Synced,
-            "Synced",
-            row_id("sync", d.id),
-            wrap(Msg::Select(d.id)),
-            None,
-        ),
+        SyncMark::Synced if style::is_touch() => button(Icon::Synced, "Synced"),
         SyncMark::Synced => container(with_tooltip(icons::icon(Icon::Synced), "Synced"))
             .padding(4)
             .id(row_id("sync", d.id))
             .boxed(),
-        SyncMark::NotSynced { .. } => icons::line_button(
-            Icon::NotSynced,
-            "Not synced (click for details)",
-            row_id("sync", d.id),
-            wrap(Msg::Select(d.id)),
-            None,
-        ),
+        SyncMark::NotSynced { .. } => button(Icon::NotSynced, "Not synced (click for details)"),
     }
 }
 
@@ -459,12 +462,17 @@ fn entry_row<'a, M: Clone + 'static>(
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     let inline = move |m| wrap(Msg::Inline(m));
-    let mark = sync_mark(d, wrap);
+    let mark = sync_mark(d, compact, wrap);
     let open = model.edit_blocked.is_none().then_some(d.id);
     let edit = editing.map(|e| e.edit);
     let explain = move |reason: &str| wrap(Msg::Explain(reason.to_owned()));
     let times = times(d, open, editing, compact, wrap);
-    let names = inline_edit::names(&d.names, d.color, STYLE.text_size, open, edit, inline);
+    // Down in its touch area, close to the line below; its editor fills it.
+    let down = match edit {
+        Some(e) if e.focus_id == inline_edit::NAMES_ID => Padding::ZERO,
+        _ => Padding::ZERO.top(style::lean()),
+    };
+    let names = inline_edit::names(&d.names, d.color, STYLE.text_size, open, edit, down, inline);
     let description =
         inline_edit::description(&d.description, open.filter(|_| !d.is_break), edit, inline);
     let start_again = icons::line_button(
@@ -485,7 +493,7 @@ fn entry_row<'a, M: Clone + 'static>(
         column![
             row![
                 container(names).width(Length::Fill),
-                small(d.duration.clone())
+                container(small(d.duration.clone())).padding(down)
             ]
             .spacing(STYLE.spacing)
             .align_y(Alignment::Center),
@@ -525,6 +533,10 @@ fn entry_row<'a, M: Clone + 'static>(
     }
     if d.selected {
         col = col.push(sync_details(d, wrap).boxed());
+    }
+    if style::is_touch() && (editing.is_some() || d.selected) {
+        // Off the line under the row.
+        col = col.padding(Padding::ZERO.bottom(list_gap()));
     }
     inline_edit::area(col, editing.map(|e| &e.edit.dismissal))
 }
@@ -587,12 +599,22 @@ fn day_rows<'a, M: Clone + 'static>(
     compact: bool,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
+    let gap = if style::is_touch() {
+        list_gap() / 2.0 // above and below the line
+    } else {
+        list_gap()
+    };
     // Keyed, so that a new row on top keeps the focus of an open editor.
     let mut list: keyed::Column<EntryId, Element<'a, M>> =
-        keyed::Column::new().spacing(list_gap()).width(Length::Fill);
+        keyed::Column::new().spacing(gap).width(Length::Fill);
     for data in &model.days[index].rows {
         let here = editing.filter(|e| e.edit.id == data.id);
-        list = list.push(data.id, entry_row(data, model, here, compact, wrap));
+        let mut row = entry_row(data, model, here, compact, wrap);
+        if style::is_touch() {
+            let line = container(rule::horizontal(1)).id(row_id("line", data.id));
+            row = column![line, row].spacing(gap).boxed();
+        }
+        list = list.push(data.id, row);
     }
     list.boxed()
 }
@@ -992,6 +1014,46 @@ mod tests {
         ui.click("homepage").unwrap();
         ui.click(H24.clock(e.start).as_str()).unwrap();
         assert_eq!(ui.into_messages().count(), 0, "read-only");
+    }
+
+    #[test]
+    fn desktop_rows_keep_their_spacing() {
+        use tt_core::os::Os;
+
+        for os in [Os::MacOs, Os::Windows, Os::Linux] {
+            testing::use_style(os);
+            let mut entries = [9, 10].map(|h| finished(&format!("at {h}"), today_at(h, 0), 30));
+            for e in &mut entries {
+                e.project = Some("Web".into());
+            }
+            let mut core = core(entries.to_vec());
+            core.capabilities.edit = true;
+            let state = shown(&core);
+            let mut ui = iced_test::Simulator::with_size(
+                style::iced_settings(),
+                iced::Size::new(600.0, 300.0),
+                view(&state, &core, None, now(), false, |m| m),
+            );
+            let above_id = entries[1].id;
+            let [below, above] = entries.map(|e| ui.find(row_id("row", e.id)).unwrap().bounds());
+            let line = |size| style::line_height(size) + 2.0;
+            let (names, description) = (line(STYLE.text_size), line(STYLE.small_text_size));
+            let height = names + style::LINE_GAP + description + 4.0;
+            let near = |a: f32, b: f32| assert!((a - b).abs() < 0.1, "{os:?}: {a} is not {b}");
+            near(above.height, height);
+            near(below.y - above.y, height + STYLE.spacing / 2.0);
+            let text = ui.find("at 10").unwrap().bounds();
+            near(text.y - above.y, 2.0 + names + style::LINE_GAP + 1.0);
+            drop(ui);
+            // Read-only without names: the description alone, in the middle.
+            core.capabilities.edit = false;
+            Arc::make_mut(&mut core.history)[0].project = None;
+            let state = shown(&core);
+            let mut ui = iced_test::simulator(view(&state, &core, None, now(), false, |m| m));
+            let row = ui.find(row_id("row", above_id)).unwrap().bounds();
+            let text = ui.find("at 10").unwrap().bounds();
+            near(text.center_y(), row.center_y());
+        }
     }
 
     #[test]

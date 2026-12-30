@@ -380,6 +380,143 @@ fn a_width_change_rearranges_the_rows() {
     assert!(row.x > 200.0, "the cached day is redrawn: {row:?}");
 }
 
+/// A phone with yesterday's entries, newest first: names and description, a
+/// break, nothing set, long names and description.
+fn grouped(os: Os, edit: bool) -> (Phone, Vec<tt_core::model::EntryId>) {
+    let mut p = phone_with(os, true);
+    let tz = jiff::tz::TimeZone::system();
+    let yesterday = tz.to_datetime(p.app.now).date().yesterday().unwrap();
+    let entry = |hour: i8, project: &str, description: &str| {
+        let start = tz.to_timestamp(yesterday.at(hour, 0, 0, 0)).unwrap();
+        let mut e = TimeEntry::started(start);
+        e.end = Some(e.start + jiff::SignedDuration::from_mins(50));
+        e.project = (!project.is_empty()).then(|| project.into());
+        e.description = description.into();
+        e
+    };
+    let mut pause = entry(15, "", "");
+    pause.kind = tt_core::model::EntryKind::Break {
+        break_type: Some("Lunch".into()),
+    };
+    let history = vec![
+        entry(16, "Website", "short"),
+        pause,
+        entry(14, "", ""),
+        entry(13, LONG, LONG),
+        entry(12, "Website", "short"),
+    ];
+    let ids = history.iter().map(|e| e.id).collect();
+    let state = AppState {
+        history: history.into(),
+        capabilities: Capabilities {
+            edit,
+            ..Capabilities::default()
+        },
+        ..state(vec![])
+    };
+    core_state(&mut p.app, state);
+    (p, ids)
+}
+
+#[test]
+fn lines_of_an_entry_are_closer_than_entries() {
+    for os in [Os::Ios, Os::Android] {
+        for (width, edit) in [(320.0, true), (390.0, true), (844.0, true), (390.0, false)] {
+            let (p, ids) = grouped(os, edit);
+            let mut ui = screen(&p, width);
+            let mut found = Bounds::default();
+            ui.operate(&mut found);
+            // The lines at the left; wide, the names and description.
+            let column = if width < 600.0 {
+                0.0..40.0
+            } else {
+                200.0..300.0
+            };
+            let lines: Vec<Vec<Rectangle>> = ids
+                .iter()
+                .map(|id| {
+                    let row = ui.find(history::row_id("row", *id)).unwrap().bounds();
+                    let mut lines: Vec<_> = found
+                        .texts
+                        .iter()
+                        .map(|(_, b)| *b)
+                        .filter(|b| column.contains(&b.x) && row.contains(b.center()))
+                        .collect();
+                    lines.sort_by(|a, b| a.y.total_cmp(&b.y));
+                    lines
+                })
+                .collect();
+            let gap = |a: &Rectangle, b: &Rectangle| b.y - (a.y + a.height);
+            // Not where nothing is beside the icons: the break and, read-only,
+            // the entry without a description.
+            let inside = [0, 2, 3, 4]
+                .iter()
+                .filter(|i| edit || **i != 2)
+                .flat_map(|i| lines[*i].windows(2).map(|w| gap(&w[0], &w[1])))
+                .fold(0.0, f32::max);
+            let between = lines
+                .windows(2)
+                .map(|w| gap(w[0].last().unwrap(), &w[1][0]))
+                .fold(f32::INFINITY, f32::min);
+            assert_eq!(lines[0].len(), if width < 600.0 { 3 } else { 2 });
+            assert!(
+                inside > 0.0 && between >= 2.0 * inside,
+                "{os:?} {width}: {inside} inside, {between} between"
+            );
+        }
+    }
+}
+
+#[test]
+fn values_of_an_entry_have_touch_areas_one_below_the_other() {
+    for os in [Os::Ios, Os::Android] {
+        let (p, ids) = grouped(os, true);
+        let mut ui = screen(&p, 320.0);
+        let row = ui.find(history::row_id("row", ids[0])).unwrap().bounds();
+        // What each pixel of a line down the left side opens.
+        let mut opened: Vec<(String, f32)> = Vec::new();
+        let mut y = row.y;
+        while y < row.y + row.height {
+            let message = tap(&mut ui, Point::new(row.x + 10.0, y));
+            match opened.last_mut() {
+                Some((last, height)) if *last == message => *height += 1.0,
+                _ => opened.push((message, 1.0)),
+            }
+            y += 1.0;
+        }
+        opened.retain(|(message, _)| !message.is_empty());
+        assert_eq!(opened.len(), 3, "{os:?}: {opened:?}");
+        let least = crate::ui::style::for_os(os).line;
+        for ((message, height), target) in opened.iter().zip(["Names", "Description", "Start"]) {
+            assert!(
+                message.contains(target) && *height >= least,
+                "{os:?} {target}: {opened:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_line_separates_the_entries_on_mobile_only() {
+    let (p, ids) = grouped(Os::Ios, true);
+    let mut ui = screen(&p, 390.0);
+    let mut bounds = |action, id| ui.find(history::row_id(action, id)).unwrap().bounds();
+    for pair in ids.windows(2) {
+        let (above, line) = (bounds("row", pair[0]), bounds("line", pair[1]));
+        let below = bounds("row", pair[1]);
+        assert!(
+            above.y + above.height <= line.y && line.y + line.height <= below.y,
+            "{above:?} {line:?} {below:?}"
+        );
+        assert_eq!((line.x, line.width), (below.x, below.width));
+    }
+    drop(ui);
+    ui::testing::use_style(Os::MacOs);
+    let mut ui = iced_test::simulator(p.app.view(p.id));
+    assert!(ui.find(history::row_id("row", ids[1])).is_ok());
+    assert!(ui.find(history::row_id("line", ids[1])).is_err());
+}
+
 /// The messages for the open editor, from wherever they come.
 fn editor_messages(ui: Simulator<'_, Message>) -> Vec<inline_edit::Msg> {
     ui.into_messages()

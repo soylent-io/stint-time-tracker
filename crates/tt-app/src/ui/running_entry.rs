@@ -4,7 +4,7 @@
 
 use iced::widget::Widget as _;
 use iced::widget::{column, container, row, text};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Padding};
 use jiff::{SignedDuration, Timestamp};
 use tt_core::breaks;
 use tt_core::model::{BreakType, Rgb, TimeEntry};
@@ -197,7 +197,15 @@ pub fn summary<'a, M: Clone + 'static>(
         });
     let content = layout(
         since,
-        inline_edit::names(&title(entry), color, STYLE.text_size, open, editing, inline),
+        inline_edit::names(
+            &title(entry),
+            color,
+            STYLE.text_size,
+            open,
+            editing,
+            Padding::ZERO,
+            inline,
+        ),
         inline_edit::description(
             &entry.description,
             open.filter(|_| !entry.is_break()),

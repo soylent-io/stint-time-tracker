@@ -7,7 +7,7 @@ use std::f32::consts::PI;
 use iced::widget::Widget as _;
 use iced::widget::canvas::{self, LineCap, LineJoin, Path, Stroke, path::Arc};
 use iced::widget::{self, Id, container};
-use iced::{Color, Element, Point, Rectangle, Renderer, Theme, Vector, mouse};
+use iced::{Color, Element, Padding, Point, Rectangle, Renderer, Theme, Vector, mouse};
 
 use super::style::{STYLE, is_touch, with_tooltip};
 
@@ -242,7 +242,7 @@ pub fn button<'a, M: Clone + 'a>(
     msg: M,
     blocked: Option<(&str, M)>,
 ) -> Element<'a, M> {
-    button_in(STYLE.control, icon, label, id, msg, blocked)
+    button_in(STYLE.control, 0.0, icon, label, id, msg, blocked)
 }
 
 /// A [`button`] in a list's line, which is lower on a touch screen.
@@ -253,11 +253,23 @@ pub fn line_button<'a, M: Clone + 'a>(
     msg: M,
     blocked: Option<(&str, M)>,
 ) -> Element<'a, M> {
-    button_in(STYLE.line, icon, label, id, msg, blocked)
+    button_in(STYLE.line, 0.0, icon, label, id, msg, blocked)
+}
+
+/// A [`line_button`] with its icon `up` from the middle.
+pub fn raised_line_button<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: &str,
+    id: impl Into<Id>,
+    msg: M,
+    up: f32,
+) -> Element<'a, M> {
+    button_in(STYLE.line, up, icon, label, id, msg, None)
 }
 
 fn button_in<'a, M: Clone + 'a>(
     height: f32,
+    up: f32,
     icon: Icon,
     label: &str,
     id: impl Into<Id>,
@@ -269,8 +281,9 @@ fn button_in<'a, M: Clone + 'a>(
         None => (label, Some(msg)),
         Some((reason, explain)) => (reason, is_touch().then_some(explain)),
     };
+    let [y, x] = [height, STYLE.touch].map(|least| ((least - SIZE) / 2.0).max(4.0));
     let b = widget::button(glyph(icon, dim))
-        .padding([height, STYLE.touch].map(|least| ((least - SIZE) / 2.0).max(4.0)))
+        .padding(Padding::from([y, x]).top(y - up).bottom(y + up))
         .style(widget::button::text)
         .on_press_maybe(msg);
     container(with_tooltip(b, tooltip)).id(id).boxed()

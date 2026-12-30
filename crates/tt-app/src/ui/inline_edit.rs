@@ -15,10 +15,10 @@ use iced::advanced::widget::operation::{Focusable, Scrollable, Text, TextInput};
 use iced::advanced::widget::{Id, Meta, Operation, Tree, Widget, tree};
 use iced::advanced::{Layout, Shell, layout, overlay, renderer};
 use iced::widget::Widget as _;
-use iced::widget::{Column, column, combo_box, row, space, text_input};
+use iced::widget::{Column, column, combo_box, container, row, space, text_input};
 use iced::{
-    Alignment, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, keyboard,
-    mouse, touch,
+    Alignment, Element, Event, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector,
+    keyboard, mouse, touch,
 };
 use jiff::Timestamp;
 use tt_core::edit::{self, EditPreview, LinkedChange, Overlap};
@@ -611,13 +611,15 @@ pub fn value<'a, M: Clone + 'a>(
 }
 
 /// The names label (on `color`, one line); with `id` set a click turns it
-/// into the drop-down, shown while `editing` is its editor.
+/// into the drop-down, shown while `editing` is its editor. `lean`: the
+/// label's padding inside its touch area.
 pub fn names<'a, M: Clone + 'static>(
     label: &str,
     color: Option<Rgb>,
     size: f32,
     id: Option<EntryId>,
     editing: Option<&'a InlineEdit>,
+    lean: Padding,
     wrap: impl Fn(Msg) -> M + Copy + 'static,
 ) -> Element<'a, M> {
     if let Some(edit) = id.and_then(|id| open_for(editing, id))
@@ -635,9 +637,14 @@ pub fn names<'a, M: Clone + 'static>(
     }
     let open = id.map(|id| wrap(Msg::Open(id, Target::Names)));
     if label.is_empty() && open.is_some() && style::is_touch() {
-        return value(placeholder(NO_PROJECT), open);
+        return value(container(placeholder(NO_PROJECT)).padding(lean), open);
     }
-    value(one_line(label, color, size), open)
+    let label = match one_line(label, color, size) {
+        // Nothing: takes no line, not even an empty one.
+        nothing if label.is_empty() => nothing,
+        names => container(names).padding(lean).boxed(),
+    };
+    value(label, open)
 }
 
 /// A names drop-down that takes focus by [`NAMES_ID`]: typing filters,
@@ -1621,6 +1628,7 @@ mod tests {
                     16.0,
                     Some(edit.id),
                     Some(edit),
+                    Padding::ZERO,
                     Probe::Inline
                 ),
             ],
