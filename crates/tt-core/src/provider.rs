@@ -203,7 +203,7 @@ pub struct RemoteEntry {
     pub project_id: Option<String>,
     pub activity_id: Option<String>,
     pub description: String,
-    /// Archived/deleted at the provider (reported so foreign deletions can win).
+    /// Archived/deleted at the provider (reported so that the entry is removed locally).
     pub deleted: bool,
     /// Provider person id of whoever changed it last, when known.
     pub modified_by: Option<String>,
@@ -421,10 +421,7 @@ pub trait Provider: Send + Sync {
     /// Creates a completed (or, for catch-up, running) entry.
     async fn create(&self, entry: &TimeEntry, target: &SyncTarget) -> Result<RemoteRef>;
 
-    /// Changes a synced entry from `before` to `after`. When the change
-    /// restores local data after a pull, `before` is the provider's current
-    /// version and its target for this account holds the ids the provider has
-    /// now, so punches or records made elsewhere can be undone.
+    /// Changes a synced entry from `before` to `after`.
     async fn update(
         &self,
         before: &TimeEntry,
@@ -460,7 +457,7 @@ pub trait Provider: Send + Sync {
     }
 
     /// The remote version was made by someone else or is locked, so it wins
-    /// over local data. Default: `false`.
+    /// even over local changes not sent yet. Default: `false`.
     fn is_foreign_change(&self, _remote: &RemoteEntry) -> bool {
         false
     }

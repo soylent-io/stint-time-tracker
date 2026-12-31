@@ -775,6 +775,11 @@ impl Worker {
                 }
             }
             Command::Refresh => {
+                // The status shows that something happens.
+                if self.live.is_some() {
+                    self.tracker.begin_visible_check();
+                    self.spawn_check();
+                }
                 self.pull_all();
                 self.spawn_catalog();
             }
@@ -1739,9 +1744,7 @@ impl Worker {
                     {
                         self.month_pulled = Some(range.start);
                     }
-                    if report.restored > 0 {
-                        self.spawn_push();
-                    }
+                    tracing::debug!(?report, "merged pulled entries");
                 }
                 Err(e) => tracing::error!(error = %e, "merging pulled entries failed"),
             }

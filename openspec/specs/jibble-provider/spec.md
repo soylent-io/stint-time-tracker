@@ -89,7 +89,7 @@ In hour entry mode, a running entry SHALL exist only locally. On stop, the syste
 - **THEN** the hour entry is dated on the start day with a duration of 1 h
 
 ### Requirement: Remote state reconciliation
-The system SHALL pull Jibble punches and hour entries for the visible date range and turn each person's ordered punches into entries: an `In` starts an entry that ends at the next punch, whether `Out` or another `In` (a switch). Entries made entirely outside the app SHALL be imported. Punches made outside the app that end or split an entry the app already has SHALL be undone, because local data is authoritative.
+The system SHALL pull Jibble punches and hour entries for the visible date range and turn each person's ordered punches into entries: an `In` starts an entry that ends at the next punch, whether `Out` or another `In` (a switch). Entries made entirely outside the app SHALL be imported. Punches made outside the app that end or split an entry the app already has SHALL change that entry (see `entry-sync`).
 
 #### Scenario: Clocked in from another device
 - **WHEN** nothing runs locally, the user clocked in from the Jibble mobile app, and the next sync runs
@@ -101,14 +101,14 @@ The system SHALL pull Jibble punches and hour entries for the visible date range
 
 #### Scenario: Clocked out elsewhere while running
 - **WHEN** project A runs locally and the user clocked out in the Jibble mobile app at 11:00
-- **THEN** after the next sync A is still running locally and the foreign `Out` punch is archived in Jibble
+- **THEN** after the next sync A ends at 11:00 locally and the `Out` punch stays in Jibble
 
 #### Scenario: Orphan clock-out
 - **WHEN** an `Out` punch has no preceding `In` on or before its day
 - **THEN** it is ignored for entries and logged as a warning
 
 ### Requirement: Manager corrections win
-Jibble's API does not name who changed a punch or hour entry, so a record Jibble marks as locked, or any entry in an approved or locked pay period, SHALL be reported as a foreign change so it replaces local data instead of being reverted. Other changes made in Jibble, including corrections by another person, SHALL be treated like the user's own changes.
+Jibble's API does not name who changed a punch or hour entry, so a record Jibble marks as locked, or any entry in an approved or locked pay period, SHALL be reported as a foreign change, so it wins even over a local change not sent yet. Other changes made in Jibble, including corrections by another person, SHALL be treated like the user's own changes there (see `entry-sync`).
 
 #### Scenario: Locked record
 - **WHEN** Jibble marks the user's punch or hour entry as locked and its values differ from local data
@@ -120,7 +120,7 @@ Jibble's API does not name who changed a punch or hour entry, so a record Jibble
 
 #### Scenario: Manager moved a clock-out
 - **WHEN** a manager changed the user's `Out` punch from 18:30 to 17:30, the record is not locked and its period is open
-- **THEN** the next sync restores 18:30 in Jibble, as for any change made outside the app
+- **THEN** after the next sync the local entry ends at 17:30
 
 ### Requirement: Jibble edit and delete
 Editing a clock in/out entry SHALL update the punches that bound it. Editing an hour entry SHALL update that hour entry. Deleting SHALL archive the corresponding Jibble records. Changing an entry's sync mode SHALL archive the old records and create new ones.

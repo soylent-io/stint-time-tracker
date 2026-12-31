@@ -884,6 +884,37 @@ async fn pull_imports_remote_entries() {
     assert_eq!(e[0].description, "from web");
 }
 
+/// Started here, stopped on another device, then this app is opened again.
+#[tokio::test(start_paused = true)]
+async fn entry_stopped_elsewhere_stops_when_the_window_opens() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.start_entry("shared");
+    h.wait(|s| s.running.is_some()).await;
+    h.idle(5).await;
+    let mut remote = h.fake.remote().into_values().next().unwrap();
+    let end = h.clock.now();
+    remote.end = Some(end);
+    h.fake.put_remote(remote);
+    h.fake.clear_calls();
+    h.send(Command::WindowOpened);
+    h.wait(|s| s.running.is_none()).await;
+    h.idle(60).await;
+    assert_eq!(store_of(&h).all_entries().unwrap()[0].end, Some(end));
+    let ends: Vec<_> = h.fake.remote().into_values().map(|r| r.end).collect();
+    assert_eq!(ends, [Some(end)], "not started again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn refresh_shows_in_the_status() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.idle(5).await;
+    h.send(Command::Refresh);
+    h.wait(|s| s.connectivity == Connectivity::Checking).await;
+    h.wait(|s| s.connectivity == Connectivity::Online).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn crash_with_pending_changes_resumes_after_restart() {
     let dir = tempfile::tempdir().unwrap();

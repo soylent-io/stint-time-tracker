@@ -54,7 +54,7 @@ Provider and network errors SHALL be reported to the user and logged. Authentica
 - **THEN** the account is marked as needing attention, syncing pauses, and the settings window prompts for new credentials
 
 ### Requirement: Pull and import new remote entries
-The app SHALL fetch the current provider's entries for the date range being viewed. Remote entries not known locally (created in the provider's own apps) MUST be imported. Remote changes or deletions of entries the app already has MUST NOT change local data (see the conflict rule).
+The app SHALL fetch the current provider's entries for the date range being viewed. Remote entries not known locally (created in the provider's own apps) MUST be imported. Remote changes and deletions of entries the app already has MUST be taken into local data (see the conflict rule).
 
 #### Scenario: Entry created in the web app
 - **WHEN** an entry for today was created in the current provider's web app and the list refreshes
@@ -64,16 +64,28 @@ The app SHALL fetch the current provider's entries for the date range being view
 - **WHEN** nothing runs locally and the user started tracking in the provider's mobile app
 - **THEN** after the next sync the app shows that entry running
 
-### Requirement: Local data is authoritative
-For entries the app already has, local data SHALL win over changes the user made in the provider's own apps: the app keeps the local version and queues an update (or re-create). Changes the provider reports as made by someone else, such as a manager's correction, or as locked by approval SHALL win: the app takes them into local data.
+#### Scenario: Stopped on another device
+- **WHEN** an entry runs on the desktop and the phone, the user stops it on the desktop and opens the app on the phone again
+- **THEN** after the sync that follows, the phone shows the entry stopped at the same time and does not start it again at the provider
+
+#### Scenario: Switched on another device
+- **WHEN** entry A runs here and the user stopped it and started B on another device
+- **THEN** after the next sync A has its end and B runs
+
+### Requirement: The provider is authoritative
+For synced entries the current provider's version SHALL win: changes, stops and deletions made on another device or in the provider's own apps are taken into local data, and other providers that have the entry are marked outdated or pending delete. A local change not yet accepted by the provider (queued, failed, or waiting for the catch-up question) MUST NOT be overwritten; it is sent as usual. Changes the provider reports as made by someone else, such as a manager's correction, or as locked by approval SHALL win even over such a change. Where the provider stores times less exactly and they are otherwise equal, the exact local times SHALL be kept.
 
 #### Scenario: Edited in the web app
 - **WHEN** an entry synced to Jibble was edited in Jibble's web app
-- **THEN** after the next sync the local entry is unchanged and Jibble is updated back to the local values
+- **THEN** after the next sync the local entry has the values from Jibble and nothing is sent back
 
 #### Scenario: Deleted in the web app
 - **WHEN** an entry synced to Jibble was deleted in Jibble's web app
-- **THEN** the entry stays in the history and is created in Jibble again
+- **THEN** after the next sync the entry is gone from the history
+
+#### Scenario: Unsent local change
+- **WHEN** an entry was stopped here while offline and the provider still has it running
+- **THEN** it stays stopped and the stop is sent when the connection returns
 
 #### Scenario: Manager correction
 - **WHEN** a manager changed an entry's end from 18:30 to 17:30 in Jibble

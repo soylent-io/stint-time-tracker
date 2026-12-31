@@ -83,10 +83,11 @@ When you edit or delete an entry, the change goes to the current provider.
 Other providers that have the entry remember that it is *outdated* or *pending
 delete* and receive the change when they become current again.
 
-Local data wins: if you change or delete an entry in the provider's own app,
-Stint puts its version back on the next sync. Entries you create there are
-imported. Corrections made by someone else (e.g. a manager) and entries in
-approved or locked periods are taken over instead.
+The provider wins: when you create, stop, change or delete an entry in Stint
+on another device or in the provider's own app, Stint takes that over on the
+next sync. Only a change made in this Stint that is not sent yet (e.g. while
+offline) is kept and sent. Corrections made by someone else (e.g. a manager)
+and entries in approved or locked periods win even over such a change.
 
 ## Catch-up sync ("Sync N entries to <provider>?")
 

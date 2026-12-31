@@ -37,7 +37,7 @@ or create it.
 | Exact start and end in Jibble | Yes | No (kept in Stint only) |
 | Shows you as clocked in (team view, other devices) | Yes | No |
 | Attendance, overtime, auto clock-out, payroll rules | Apply | Do not apply |
-| Stopped from Jibble's phone or web app | Possible; Stint undoes it on the next sync | Not applicable |
+| Stopped from Jibble's phone or web app | Possible; Stint stops the entry on the next sync | Not applicable |
 | Backdated start, entries after the fact | Only if the organization allows offline punches; may need approval; locked periods reject it | Natural fit |
 | Overlapping entries | Not possible (one session per person) | Allowed |
 | Blocked by selfie, location or device rules | Can be | No |
@@ -72,12 +72,11 @@ Stint pulls your punches and hour entries for the days you look at, and every
 5 minutes while an entry runs.
 
 - Entries you create in Jibble's apps appear in Stint.
-- Changes you make to Stint's entries in Jibble's apps are undone: Stint's version is
-  sent again (a clock-out made on your phone while Stint tracks is archived).
+- Changes made to Stint's entries in Jibble's apps, by you or by someone else (e.g. a
+  manager), are taken over: a clock-out made on your phone stops the entry in Stint.
+  A change made in Stint that is not sent yet is kept and sent instead.
 - Entries Jibble has **locked**, or in **approved or locked pay periods**, are taken
-  over into Stint and not changed back. Jibble's API does not say who changed a punch,
-  so corrections by someone else (e.g. a manager) outside such periods are treated like
-  your own changes and undone; ask them to lock or approve the period.
+  over even then.
 
 ## Troubleshooting
 

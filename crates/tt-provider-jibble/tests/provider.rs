@@ -541,7 +541,7 @@ async fn foreign_changes() {
         .await
         .unwrap();
     let find = |k: &str| list.iter().find(|e| e.remote.key == k).unwrap();
-    // Jibble names no editor: an unlocked record is restored like an own edit.
+    // Jibble names no editor: an unlocked record counts as an own edit.
     assert!(!jibble.is_foreign_change(find("h-1")), "own edit");
     assert!(jibble.is_foreign_change(find("h-locked")), "locked record");
     assert!(jibble.is_foreign_change(find("in-a")), "approved period");
