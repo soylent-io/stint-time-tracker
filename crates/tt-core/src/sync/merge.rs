@@ -129,13 +129,16 @@ fn take_deletion(
     store.save_entry(&entry)
 }
 
-/// Merges the provider's entries for `range` into the store.
+/// Merges the provider's entries for `range` into the store. Not `settled`:
+/// a change was sent just before, which the list may still miss, so known
+/// entries are left as they are.
 pub fn merge(
     store: &Store,
     provider: &dyn Provider,
     account: AccountId,
     range: DateRange,
     remote: &[RemoteEntry],
+    settled: bool,
     now: Timestamp,
 ) -> Result<MergeReport, StoreError> {
     store.tx(|s| {
@@ -145,8 +148,9 @@ pub fn merge(
         let queued = s.queued_entries(account)?;
         // Nor are those changed while another provider was current: the
         // catch-up question decides.
-        let unsent = |entry: &TimeEntry| {
-            entry.deleted
+        let keep = |entry: &TimeEntry| {
+            !settled
+                || entry.deleted
                 || queued.contains(&entry.id)
                 || entry
                     .target(account)
@@ -161,7 +165,7 @@ pub fn merge(
                 .target(account)
                 .and_then(|t| t.remote.as_ref())
                 .is_some_and(|r| !listed.contains(r.key.as_str()));
-            if inside && gone && !unsent(&entry) {
+            if inside && gone && !keep(&entry) {
                 take_deletion(s, entry, account, now)?;
                 report.taken += 1;
             }
@@ -188,7 +192,7 @@ pub fn merge(
                     }
                     continue;
                 }
-                if !foreign && unsent(entry) {
+                if !foreign && keep(entry) {
                     continue;
                 }
             }
@@ -318,7 +322,7 @@ mod tests {
     }
 
     fn run(env: &Env, remote: &[RemoteEntry]) -> MergeReport {
-        merge(&env.store, &env.fake, env.a, day(), remote, at(20, 0)).unwrap()
+        merge(&env.store, &env.fake, env.a, day(), remote, true, at(20, 0)).unwrap()
     }
 
     fn ops(env: &Env) -> Vec<Op> {
@@ -438,6 +442,29 @@ mod tests {
         let env = env_with_deleted(false);
         assert!(env.store.all_entries().unwrap()[0].deleted);
         assert_eq!(ops(&env), Vec::new());
+    }
+
+    /// The list may be older than what was just sent.
+    #[test]
+    fn known_entries_are_kept_right_after_a_push() {
+        let env = env();
+        let e = local(&env, "r1", false);
+        let run = |remote: &[RemoteEntry]| {
+            merge(
+                &env.store,
+                &env.fake,
+                env.a,
+                day(),
+                remote,
+                false,
+                at(20, 0),
+            )
+            .unwrap()
+        };
+        run(&[]);
+        run(&[remote("r1", (17, 0), None)]);
+        assert_eq!(env.store.entry(e.id).unwrap().unwrap(), e);
+        assert_eq!(run(&[remote("r2", (9, 0), Some((10, 0)))]).imported, 1);
     }
 
     /// Changed while another provider was current: catch-up asks first.

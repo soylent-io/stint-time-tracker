@@ -905,6 +905,25 @@ async fn entry_stopped_elsewhere_stops_when_the_window_opens() {
     assert_eq!(ends, [Some(end)], "not started again");
 }
 
+/// A provider whose list misses a new entry for a moment.
+#[tokio::test(start_paused = true)]
+async fn started_entry_missing_from_the_next_list_keeps_running() {
+    let mut h = Harness::new().await;
+    h.add_account().await;
+    h.send(Command::WindowOpened);
+    h.start_entry("new");
+    h.wait(|s| s.running.is_some()).await;
+    h.idle(1).await;
+    assert_eq!(h.fake.remote().len(), 1);
+    let late = std::mem::take(&mut h.fake.state.lock().unwrap().remote);
+    h.send(Command::Refresh);
+    h.idle(5).await;
+    assert!(h.state.running.is_some());
+    h.fake.state.lock().unwrap().remote = late;
+    h.idle(60).await;
+    assert!(h.state.running.is_some());
+}
+
 #[tokio::test(start_paused = true)]
 async fn refresh_shows_in_the_status() {
     let mut h = Harness::new().await;

@@ -682,7 +682,7 @@ async fn sync_imports_only_the_newest_running_timesheet() {
     };
     store.insert_account(&account).unwrap();
     let account = account.id;
-    let report = merge(&store, &kimai, account, range, &remote, at(16, 0)).unwrap();
+    let report = merge(&store, &kimai, account, range, &remote, true, at(16, 0)).unwrap();
     assert_eq!(report.imported, 1);
     let running = store.running_entry().unwrap().expect("imported as running");
     assert_eq!(running.description, "multi 2");

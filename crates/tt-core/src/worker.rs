@@ -41,6 +41,8 @@ use crate::timer::{self, RecentProject, StartRequest};
 
 /// Regular pull while a window is open or an entry runs.
 pub const PULL_EVERY: Duration = Duration::from_mins(5);
+/// How long after a push the provider's list may still miss it.
+pub const SETTLE: Duration = Duration::from_secs(30);
 /// Catalog refresh interval.
 pub const CATALOG_EVERY: Duration = Duration::from_hours(1);
 
@@ -401,6 +403,8 @@ enum JobResult {
         range: DateRange,
         /// [`Worker::pushes`] when the pull started.
         pushes: u64,
+        /// No push within [`SETTLE`] before the pull started.
+        settled: bool,
         result: Result<Vec<RemoteEntry>, ProviderError>,
     },
     CatalogFetched(Result<Catalog, ProviderError>),
@@ -533,6 +537,8 @@ struct Worker {
     /// Pushes started so far. A pull that overlapped a push lists a stale
     /// remote state, so its result is dropped and the pull repeated.
     pushes: u64,
+    /// When the provider last accepted a change (see [`SETTLE`]).
+    pushed_at: Option<Instant>,
     timers: Timers,
     /// Active catalog of the current account (or the local one).
     catalog: Arc<Catalog>,
@@ -611,6 +617,7 @@ impl Worker {
             offer_after_catalog: false,
             jobs: Jobs::default(),
             pushes: 0,
+            pushed_at: None,
             timers: Timers::default(),
             catalog: Arc::default(),
             network,
@@ -1476,10 +1483,12 @@ impl Worker {
         self.jobs.pull.running = true;
         self.timers.pull = None;
         let pushes = self.pushes;
+        let settled = self.pushed_at.is_none_or(|at| at.elapsed() >= SETTLE);
         self.spawn_job(async move {
             JobResult::Pulled {
                 range,
                 pushes,
+                settled,
                 result: provider.list(range).await,
             }
         });
@@ -1660,6 +1669,7 @@ impl Worker {
                     self.timers.push = Some(self.deadline(due));
                 }
                 if report.pushed > 0 {
+                    self.pushed_at = Some(Instant::now());
                     self.spawn_pull();
                 } else {
                     // A pull that waited for the push.
@@ -1672,8 +1682,9 @@ impl Worker {
             JobResult::Pulled {
                 range,
                 pushes,
+                settled,
                 result,
-            } => self.on_pulled(range, pushes, result),
+            } => self.on_pulled(range, pushes, settled, result),
             JobResult::CatalogFetched(result) => {
                 let again = self.jobs.catalog.finish();
                 self.timers.catalog = Some(Instant::now() + CATALOG_EVERY);
@@ -1713,11 +1724,14 @@ impl Worker {
         &mut self,
         range: DateRange,
         pushes: u64,
+        settled: bool,
         result: Result<Vec<RemoteEntry>, ProviderError>,
     ) {
         self.jobs.pull.running = false;
         if self.pulls_regularly() {
-            self.timers.pull = Some(Instant::now() + PULL_EVERY);
+            // Soon again when changes made elsewhere had to be left out.
+            let next = if settled { PULL_EVERY } else { SETTLE };
+            self.timers.pull = Some(Instant::now() + next);
         }
         self.observe(result.as_ref().err(), false);
         if result.is_err() {
@@ -1729,9 +1743,9 @@ impl Worker {
         }
         if let (Ok(remote), Some(live)) = (result, &self.live) {
             let (provider, account, now) = (live.provider.clone(), live.account.id, self.now());
-            match self
-                .with_store(|s| merge::merge(s, provider.as_ref(), account, range, &remote, now))
-            {
+            match self.with_store(|s| {
+                merge::merge(s, provider.as_ref(), account, range, &remote, settled, now)
+            }) {
                 Ok(report) => {
                     // Extend the gap-free span pulled up to today's end.
                     let from = self.pulled_from.unwrap_or(self.visible_range().end);

@@ -73,7 +73,7 @@ The app SHALL fetch the current provider's entries for the date range being view
 - **THEN** after the next sync A has its end and B runs
 
 ### Requirement: The provider is authoritative
-For synced entries the current provider's version SHALL win: changes, stops and deletions made on another device or in the provider's own apps are taken into local data, and other providers that have the entry are marked outdated or pending delete. A local change not yet accepted by the provider (queued, failed, or waiting for the catch-up question) MUST NOT be overwritten; it is sent as usual. Changes the provider reports as made by someone else, such as a manager's correction, or as locked by approval SHALL win even over such a change. Where the provider stores times less exactly and they are otherwise equal, the exact local times SHALL be kept.
+For synced entries the current provider's version SHALL win: changes, stops and deletions made on another device or in the provider's own apps are taken into local data, and other providers that have the entry are marked outdated or pending delete. A local change not yet accepted by the provider (queued, failed, or waiting for the catch-up question) MUST NOT be overwritten; it is sent as usual. For 30 seconds after the provider accepted a change, its list may still miss it: known entries MUST NOT be changed or removed by a sync in that time, and another sync follows. Changes the provider reports as made by someone else, such as a manager's correction, or as locked by approval SHALL win even over such a change. Where the provider stores times less exactly and they are otherwise equal, the exact local times SHALL be kept.
 
 #### Scenario: Edited in the web app
 - **WHEN** an entry synced to Jibble was edited in Jibble's web app
@@ -82,6 +82,10 @@ For synced entries the current provider's version SHALL win: changes, stops and 
 #### Scenario: Deleted in the web app
 - **WHEN** an entry synced to Jibble was deleted in Jibble's web app
 - **THEN** after the next sync the entry is gone from the history
+
+#### Scenario: Provider lists a new entry late
+- **WHEN** an entry was just started here and the provider's next list does not contain it yet
+- **THEN** it keeps running
 
 #### Scenario: Unsent local change
 - **WHEN** an entry was stopped here while offline and the provider still has it running
