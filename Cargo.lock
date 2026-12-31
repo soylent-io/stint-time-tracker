@@ -4451,7 +4451,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tt-app"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "futures",
  "iced",
@@ -4476,7 +4476,7 @@ dependencies = [
 
 [[package]]
 name = "tt-core"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "async-trait",
  "directories",
@@ -4501,7 +4501,7 @@ dependencies = [
 
 [[package]]
 name = "tt-mobile"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "iced",
  "tracing",
@@ -4512,7 +4512,7 @@ dependencies = [
 
 [[package]]
 name = "tt-platform"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",
@@ -4550,7 +4550,7 @@ dependencies = [
 
 [[package]]
 name = "tt-provider-clockify"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "async-trait",
  "futures",
@@ -4567,7 +4567,7 @@ dependencies = [
 
 [[package]]
 name = "tt-provider-jibble"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "async-trait",
  "jiff",
@@ -4583,7 +4583,7 @@ dependencies = [
 
 [[package]]
 name = "tt-provider-kimai"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "async-trait",
  "jiff",
@@ -4598,7 +4598,7 @@ dependencies = [
 
 [[package]]
 name = "tt-provider-solidtime"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "async-trait",
  "jiff",
@@ -4613,7 +4613,7 @@ dependencies = [
 
 [[package]]
 name = "tt-provider-toggl"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "async-trait",
  "jiff",
@@ -5737,7 +5737,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "26.12.0-rc10"
+version = "26.12.0-rc11"
 dependencies = [
  "libc",
  "sysinfo",
