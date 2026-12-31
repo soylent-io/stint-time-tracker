@@ -6,10 +6,11 @@ use std::f32::consts::PI;
 
 use iced::widget::Widget as _;
 use iced::widget::canvas::{self, LineCap, LineJoin, Path, Stroke, path::Arc};
+use iced::widget::tooltip::Position;
 use iced::widget::{self, Id, container};
 use iced::{Color, Element, Padding, Point, Rectangle, Renderer, Theme, Vector, mouse};
 
-use super::style::{STYLE, is_touch, with_tooltip};
+use super::style::{STYLE, is_touch, tooltip_at};
 
 /// Icon edge in logical pixels; also the drawing grid.
 const SIZE: f32 = 16.0;
@@ -250,7 +251,36 @@ pub fn button<'a, M: Clone + 'a>(
     msg: M,
     blocked: Option<(&str, M)>,
 ) -> Element<'a, M> {
-    button_in(STYLE.control, 0.0, icon, label, id, msg, blocked)
+    button_in(
+        STYLE.control,
+        0.0,
+        icon,
+        label,
+        id,
+        msg,
+        blocked,
+        Position::Top,
+    )
+}
+
+/// A [`button`] at the window's top edge: its tooltip is below it, as above
+/// there is no room and it would cover the icon.
+pub fn top_button<'a, M: Clone + 'a>(
+    icon: Icon,
+    label: &str,
+    id: impl Into<Id>,
+    msg: M,
+) -> Element<'a, M> {
+    button_in(
+        STYLE.control,
+        0.0,
+        icon,
+        label,
+        id,
+        msg,
+        None,
+        Position::Bottom,
+    )
 }
 
 /// A [`button`] in a list's line, which is lower on a touch screen.
@@ -261,7 +291,16 @@ pub fn line_button<'a, M: Clone + 'a>(
     msg: M,
     blocked: Option<(&str, M)>,
 ) -> Element<'a, M> {
-    button_in(STYLE.line, 0.0, icon, label, id, msg, blocked)
+    button_in(
+        STYLE.line,
+        0.0,
+        icon,
+        label,
+        id,
+        msg,
+        blocked,
+        Position::Top,
+    )
 }
 
 /// A [`line_button`] with its icon `up` from the middle.
@@ -272,9 +311,10 @@ pub fn raised_line_button<'a, M: Clone + 'a>(
     msg: M,
     up: f32,
 ) -> Element<'a, M> {
-    button_in(STYLE.line, up, icon, label, id, msg, None)
+    button_in(STYLE.line, up, icon, label, id, msg, None, Position::Top)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn button_in<'a, M: Clone + 'a>(
     height: f32,
     up: f32,
@@ -283,6 +323,7 @@ fn button_in<'a, M: Clone + 'a>(
     id: impl Into<Id>,
     msg: M,
     blocked: Option<(&str, M)>,
+    position: Position,
 ) -> Element<'a, M> {
     let dim = blocked.is_some();
     let (tooltip, msg) = match blocked {
@@ -294,7 +335,7 @@ fn button_in<'a, M: Clone + 'a>(
         .padding(Padding::from([y, x]).top(y - up).bottom(y + up))
         .style(widget::button::text)
         .on_press_maybe(msg);
-    container(with_tooltip(b, tooltip)).id(id).boxed()
+    container(tooltip_at(b, tooltip, position)).id(id).boxed()
 }
 
 #[cfg(test)]

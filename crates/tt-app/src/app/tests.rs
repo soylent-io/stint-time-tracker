@@ -519,6 +519,31 @@ fn main_window_has_top_row_and_footer_without_app_commands() {
 }
 
 #[test]
+fn refresh_is_clickable_with_its_tooltip_below() {
+    let (mut app, _dir) = app();
+    let id = open(&mut app);
+    let size = window_settings(WindowKind::Main).size;
+    let mut ui =
+        iced_test::Simulator::with_size(crate::ui::style::iced_settings(), size, app.view(id));
+    let refresh = ui
+        .find(iced::widget::Id::new(ui::REFRESH_ID))
+        .unwrap()
+        .bounds();
+    for dy in [-6.0, 0.0, 6.0] {
+        let at = refresh.center() + iced::Vector::new(0.0, dy);
+        ui.point_at(at);
+        let moved = iced::mouse::Event::CursorMoved { position: at };
+        let _ = ui.simulate([iced::Event::Mouse(moved)]);
+        let tooltip = ui.find("Refresh").expect("tooltip shown").bounds();
+        assert!(tooltip.y >= refresh.y + refresh.height, "icon not covered");
+        let _ = ui.simulate([iced::Event::Mouse(moved)]);
+        let _ = ui.simulate(iced_test::simulator::click());
+        let sent: Vec<_> = ui.drain().collect();
+        assert!(matches!(sent[..], [Message::Refresh]), "{dy}: {sent:?}");
+    }
+}
+
+#[test]
 fn start_view_opens_cancels_and_closes_on_start() {
     let (mut app, _dir) = app();
     let mut rx = with_core(&mut app);

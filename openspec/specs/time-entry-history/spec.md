@@ -97,7 +97,7 @@ The history SHALL first show recent entries and load older ones as the user scro
 - **THEN** the list ends with "No older entries"
 
 ### Requirement: Refresh
-The user SHALL be able to refresh the history with the reload icon at the far left of the main window's top row, which re-fetches all loaded date ranges from the provider and reloads the catalog. The history list has no heading of its own.
+The user SHALL be able to refresh the history with the reload icon at the far left of the main window's top row, which re-fetches all loaded date ranges from the provider and reloads the catalog. Meanwhile the connection status SHALL show "Checking…". The icon's tooltip SHALL be below it, so that it does not cover the icon. The history list has no heading of its own.
 
 #### Scenario: Manual refresh
 - **WHEN** the user presses the reload icon after adding an entry in the provider's web app

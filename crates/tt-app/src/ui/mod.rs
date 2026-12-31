@@ -306,12 +306,11 @@ fn top_row<'a>(
     view: &MainView<'a>,
     compact: bool,
 ) -> (Element<'a, Message>, Option<Element<'a, Message>>) {
-    let refresh = icons::button(
+    let refresh = icons::top_button(
         icons::Icon::Refresh,
         "Refresh",
         REFRESH_ID,
         Message::Refresh,
-        None,
     );
     let (middle, actions, under) = match (view.start_form, &view.core.running) {
         (Some(form), _) => start_form::top(

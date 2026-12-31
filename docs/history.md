@@ -76,6 +76,6 @@ After you scroll back to the top, the app drops the oldest periods beyond about 
 
 ## Refresh and Start again
 
-**Refresh** (the reload icon at the far left of the top row) fetches every loaded period and the catalog from the provider again, e.g. after you changed something in the provider's web app. The list also refreshes when the window opens and every 5 minutes while it is open.
+**Refresh** (the reload icon at the far left of the top row) fetches every loaded period and the catalog from the provider again, e.g. after you changed something in the provider's web app. The status at the bottom shows "Checking…" meanwhile. The list also refreshes when the window opens and every 5 minutes while it is open.
 
 **Start again** on a row starts a new entry now, with that row's client, project, activity and description.
