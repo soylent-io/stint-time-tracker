@@ -43,11 +43,15 @@ On mobile an in-place editor SHALL show Save and Cancel. Save SHALL do what Ente
 - **THEN** digits, the colon and AM or PM can all be typed
 
 ### Requirement: System areas and keyboard
-On mobile, controls SHALL stay clear of notches, rounded corners and system bars in every orientation, while the background fills the screen. The focused field and its Save and Cancel SHALL stay visible above the on-screen keyboard.
+On mobile, controls SHALL stay clear of notches, rounded corners and system bars in every orientation, while the background fills the screen. The focused field and its Save and Cancel SHALL stay visible above the on-screen keyboard. Turning the phone SHALL keep the open field, its text and focus, and the keyboard.
 
 #### Scenario: Edit near the bottom
 - **WHEN** the user edits the last visible history row and the keyboard opens
 - **THEN** the field with Save and Cancel is visible above the keyboard
+
+#### Scenario: Phone turned while typing
+- **WHEN** the user types a description and turns the phone
+- **THEN** the keyboard stays open and what is typed next goes on after the text
 
 #### Scenario: Rotate
 - **WHEN** the user turns the phone to landscape during an edit

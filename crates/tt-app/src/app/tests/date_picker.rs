@@ -651,3 +651,40 @@ fn it_fits_phones_with_days_for_a_finger() {
         }
     }
 }
+
+/// The narrow and the wide arrangement have different widgets.
+#[test]
+fn turning_the_phone_keeps_the_focus() {
+    let (portrait, landscape) = (Size::new(390.0, 800.0), Size::new(800.0, 390.0));
+    let (mut p, mut screen) = phone(Os::Ios, portrait);
+    let app = &mut p.app;
+    let mut entry = TimeEntry::started(at(day_of(app.now).yesterday().unwrap()));
+    entry.end = Some(entry.start + jiff::SignedDuration::from_mins(30));
+    entry.description = "a".into();
+    core_state(
+        app,
+        AppState {
+            history: vec![entry.clone()].into(),
+            ..state(vec![])
+        },
+    );
+    app.update(Message::Inline(inline_edit::Msg::Open(
+        entry.id,
+        Target::Description,
+    )));
+    let id = inline_edit::DESCRIPTION_ID;
+    screen.touch(app, Id::new(id));
+    for (size, text) in [(landscape, "b"), (portrait, "c"), (landscape, "d")] {
+        assert!(screen.is_focused(app, id));
+        screen.size = size;
+        assert!(screen.is_focused(app, id), "{size:?}");
+        screen.typed(app, text);
+    }
+    screen.key(app, Named::Enter);
+    assert!(app.inline.is_none());
+    let sent = commands(&mut p.rx);
+    assert!(format!("{sent:?}").contains("abcd"), "{sent:?}");
+    // Without a focus none appears.
+    screen.size = portrait;
+    assert!(!screen.is_focused(&p.app, id));
+}

@@ -1,6 +1,7 @@
 //! Views.
 
 pub mod about;
+pub mod adaptive;
 pub mod calendar;
 pub mod catch_up;
 pub mod connect;
@@ -83,7 +84,7 @@ impl TimeFormat {
 
 /// Focuses the field with this id, with the cursor after its text: iced leaves
 /// it before, where Backspace does nothing.
-pub fn focus_at_end<T>(target: &'static str) -> impl Operation<T> {
+pub fn focus_at_end<T>(target: impl Into<Id>) -> impl Operation<T> {
     struct FocusAtEnd(Id);
 
     impl<T> Operation<T> for FocusAtEnd {
@@ -106,7 +107,7 @@ pub fn focus_at_end<T>(target: &'static str) -> impl Operation<T> {
         }
     }
 
-    FocusAtEnd(Id::new(target))
+    FocusAtEnd(target.into())
 }
 
 /// Scrolls the field with this id into view, as iced does with the focused
@@ -489,7 +490,8 @@ pub fn main_window(view: MainView<'_>) -> Element<'_, Message> {
     if !style::is_touch() {
         return arrange(&view, f32::INFINITY, Show::All);
     }
-    responsive(move |size| {
+    let compact = |size: Size| size.width < style::COMPACT_BELOW;
+    adaptive::adaptive(compact, move |size| {
         let in_history = view.inline.is_some() && !view.edits_running();
         let in_top = view.start_form.is_some()
             || view.running_view.stop_at.is_some()
