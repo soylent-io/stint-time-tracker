@@ -26,8 +26,8 @@ directories = "6"
 fastrand = "2"
 futures = "0.3"
 # The renderer and window systems are chosen per target in crates/tt-app/Cargo.toml.
-iced = { git = "https://github.com/soylent-io/iced", tag = "v26.12.0-rc3", default-features = false, features = ["tokio", "canvas", "advanced", "crisp"] }
-iced_test = { git = "https://github.com/soylent-io/iced", tag = "v26.12.0-rc3" }
+iced = { git = "https://github.com/soylent-io/iced", tag = "v26.12.0-rc4", default-features = false, features = ["tokio", "canvas", "advanced", "crisp"] }
+iced_test = { git = "https://github.com/soylent-io/iced", tag = "v26.12.0-rc4" }
 if-watch = { version = "3", features = ["tokio"] }
 interprocess = "2"
 keyring-core = "1"
