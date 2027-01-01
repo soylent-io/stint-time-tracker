@@ -1921,7 +1921,11 @@ impl App {
                 self.now,
             ),
             WindowKind::Update => {
-                ui::update::window(&self.update.phase, self.core_state.running.is_some())
+                let pomodoro = self
+                    .pomodoro_view()
+                    .is_some_and(|(phase, _)| phase.is_some());
+                let running = self.core_state.running.is_some();
+                ui::update::window(&self.update.phase, running, pomodoro)
             }
             WindowKind::Main => ui::main_window(ui::MainView {
                 core: &self.core_state,

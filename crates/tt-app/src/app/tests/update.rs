@@ -118,6 +118,10 @@ fn first_automatic_check_then_one_a_day() {
     );
     assert_eq!(checked(&mut app, Ok(Checked::UpToDate)), []);
     assert_eq!(app.update(Message::UpdateTick), [], "not due");
+    // The tick after 24 hours, with an answer that took a minute.
+    let ago = jiff::SignedDuration::from_mins(24 * 60 - 1);
+    app.update.checked = Some(jiff::Timestamp::now() - ago);
+    assert_eq!(app.update(Message::UpdateTick), [Effect::CheckForUpdates]);
 }
 
 #[test]
@@ -210,6 +214,15 @@ fn manual_check_shows_every_result() {
 }
 
 #[test]
+fn open_window_shows_what_a_later_check_found() {
+    let (mut app, _dir) = updating();
+    let id = window_with(&mut app, Ok(Checked::UpToDate));
+    let notice = ui::update::notice(version("99.1.0"), true);
+    assert_eq!(checked(&mut app, Ok(newer("99.1.0"))), [notice.into()]);
+    assert!(find(&app, id, "Stint 99.1.0 is available"));
+}
+
+#[test]
 fn packages_offer_the_release_page() {
     let (mut app, _dir) = updating();
     let update = Checked::Newer(update("99.1.0", InstallKind::Deb));
@@ -233,6 +246,11 @@ fn running_entry_is_mentioned() {
     assert!(!find(&app, id, ui::update::KEEPS_RUNNING));
     core_state(&mut app, running_since(jiff::Timestamp::now(), "Website"));
     assert!(find(&app, id, ui::update::KEEPS_RUNNING));
+
+    assert!(!find(&app, id, ui::update::ENDS_POMODORO));
+    app.update(Message::Pomodoro(crate::ui::pomodoro::Msg::Enabled(true)));
+    app.update(Message::Pomodoro(crate::ui::pomodoro::Msg::Start));
+    assert!(find(&app, id, ui::update::ENDS_POMODORO));
 }
 
 #[test]

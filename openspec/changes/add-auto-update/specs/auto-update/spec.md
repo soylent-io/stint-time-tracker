@@ -93,7 +93,7 @@ The application SHALL install an update only after the user confirms. A running 
 - **THEN** the application does not start again by itself
 
 ### Requirement: macOS install
-On macOS the application SHALL download the verified `.dmg`, replace its own `.app` bundle and relaunch. If its bundle location is not writable, it SHALL open the disk image for manual installation instead.
+On macOS the application SHALL download the verified `.dmg`, replace its own `.app` bundle and relaunch. If its bundle location is not writable or the bundle belongs to another user, it SHALL open the disk image for manual installation instead.
 
 #### Scenario: In-place update
 - **WHEN** the user confirms an update and the app bundle location is writable

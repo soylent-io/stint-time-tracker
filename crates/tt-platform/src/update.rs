@@ -90,6 +90,8 @@ pub trait Host {
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String>;
     /// New files can be created in this folder.
     fn can_write(&self, folder: &Path) -> bool;
+    /// The folder belongs to this user, who can therefore remove it.
+    fn owns(&self, folder: &Path) -> bool;
     /// Exchanges two folders in one step.
     fn exchange(&self, a: &Path, b: &Path) -> io::Result<()>;
     /// Removes a folder, if it exists; `false` if some of it is left.
@@ -117,6 +119,17 @@ impl Host for ThisComputer {
 
     fn can_write(&self, folder: &Path) -> bool {
         tempfile::tempfile_in(folder).is_ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn owns(&self, folder: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(folder).is_ok_and(|m| m.uid() == rustix::process::geteuid().as_raw())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn owns(&self, _: &Path) -> bool {
+        false
     }
 
     #[cfg(target_os = "macos")]
@@ -335,7 +348,8 @@ fn install_bundle(
     let folder = bundle.parent().unwrap_or(bundle);
     let beside = staged(bundle);
     // Leftovers of an earlier install must not mix with the new copy.
-    let replaceable = host.can_write(folder) && host.remove(&beside);
+    // Another user's app could be exchanged, but then not removed.
+    let replaceable = host.can_write(folder) && host.owns(bundle) && host.remove(&beside);
     // Otherwise the copy is only for the check of its signature.
     let copy = if replaceable {
         beside
@@ -425,6 +439,7 @@ mod tests {
         steps: RefCell<Vec<String>>,
         fails: Vec<&'static str>,
         read_only: bool,
+        other_owner: bool,
         team: &'static str,
         owners: Vec<(&'static str, &'static str)>,
     }
@@ -452,6 +467,10 @@ mod tests {
 
         fn can_write(&self, _: &Path) -> bool {
             !self.read_only
+        }
+
+        fn owns(&self, _: &Path) -> bool {
+            !self.other_owner
         }
 
         fn exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
@@ -549,10 +568,15 @@ mod tests {
 
     #[test]
     fn unwritable_or_unreplaceable_bundle_opens_the_checked_image() {
-        for (read_only, fails) in [(true, vec![]), (false, vec!["remove"])] {
+        for (fails, read_only, other_owner) in [
+            (vec![], true, false),
+            (vec![], false, true),
+            (vec!["remove"], false, false),
+        ] {
             let host = Fake {
                 fails,
                 read_only,
+                other_owner,
                 ..Fake::default()
             };
             let (result, steps) = mac(&host);
@@ -761,6 +785,7 @@ mod tests {
             std::fs::create_dir(folder).unwrap();
             std::fs::write(folder.join(file), "").unwrap();
         }
+        assert!(ThisComputer.owns(&a) && !ThisComputer.owns(Path::new("/usr")));
         ThisComputer.exchange(&a, &b).unwrap();
         assert!(a.join("old").exists() && b.join("new").exists());
     }

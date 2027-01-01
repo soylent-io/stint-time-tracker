@@ -23,7 +23,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "objc2-core-foundation", "NSApplication", "NSButton", "NSControl", "NSFont", "NSFontDescriptor", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
 # Exchanges the app bundle with its update.
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # Same versions as winit and tray-icon, so nothing is built twice.

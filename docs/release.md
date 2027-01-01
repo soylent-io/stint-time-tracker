@@ -94,7 +94,7 @@ If the key is stolen, whoever has it can sign an update that installed apps acce
 
 ### Testing an update between release candidates
 
-Start the older candidate with `STINT_UPDATE_URL` set to the newer one's `latest.json`. It has to be reachable without signing in, so publish the pre-release, or serve its files yourself.
+Start the older candidate with `STINT_UPDATE_URL` set to the newer one's `latest.json`. It has to be reachable without signing in, so publish the pre-release, or serve its files yourself. On Windows the installer starts the new version, which may then run without `STINT_UPDATE_URL` and a `STINT_PROFILE_DIR` you set.
 
 ## Mobile versions
 

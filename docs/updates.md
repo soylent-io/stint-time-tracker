@@ -19,7 +19,7 @@ Settings → **Check for updates automatically** (on by default) turns the daily
 
 | System | How |
 |---|---|
-| macOS | Replaces the app where it is installed. If your user may not change that folder, Stint opens the disk image: quit Stint and drag the new version onto Applications |
+| macOS | Replaces the app where it is installed. If your user may not change that folder, or another user installed the app, Stint opens the disk image: quit Stint and drag the new version onto Applications |
 | Windows | Runs the new `.msi` with a progress bar, without administrator rights |
 | Linux | Opens the release page: install the new `.deb` or `.rpm` with your package manager, see [Install](install.md#linux-x86_64) |
 | iOS, Android | No check in the app; see [Install](install.md) |

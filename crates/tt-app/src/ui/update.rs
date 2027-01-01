@@ -24,6 +24,7 @@ pub const SKIP: &str = "Skip this version";
 pub const CLOSE: &str = "Close";
 pub const CANCEL: &str = "Cancel";
 pub const KEEPS_RUNNING: &str = "The running entry keeps running while Stint restarts.";
+pub const ENDS_POMODORO: &str = "The restart ends the Pomodoro cycle.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Msg {
@@ -99,8 +100,8 @@ fn body_height() -> f32 {
     f32::from(LINES) * (line_height(STYLE.small_text_size) + LINE_GAP)
 }
 
-/// `running`: an entry is running.
-pub fn window(phase: &Phase, running: bool) -> Element<'_, Message> {
+/// `running`: an entry is running; `pomodoro`: a cycle is.
+pub fn window(phase: &Phase, running: bool, pomodoro: bool) -> Element<'_, Message> {
     let button = |label, msg| dialog_button(label, Some(Message::Update(msg)));
     let leave = |label| dialog_button(label, Some(Message::CloseKind(WindowKind::Update)));
     let close = || vec![leave(CLOSE)];
@@ -124,21 +125,24 @@ pub fn window(phase: &Phase, running: bool) -> Element<'_, Message> {
         Phase::Unavailable => (
             "Updates are not available".to_owned(),
             vec![format!(
-                "This is a development build, or a copy that was not made by {MENU_NAME}'s installer."
+                "This copy was not installed by {MENU_NAME}'s installer, or was built without updates."
             )],
             close(),
         ),
         Phase::Offer(update) => {
             let version = update.offer.version;
-            let (hint, act) = if update.kind.is_package() {
+            let (hints, act) = if update.kind.is_package() {
                 let hint = "Download the new package from the release page.";
-                (Some(hint), button(OPEN_PAGE, Msg::OpenPage))
+                ([Some(hint), None], button(OPEN_PAGE, Msg::OpenPage))
             } else {
-                let hint = running.then_some(KEEPS_RUNNING);
-                (hint, button(INSTALL, Msg::Install))
+                let hints = [
+                    running.then_some(KEEPS_RUNNING),
+                    pomodoro.then_some(ENDS_POMODORO),
+                ];
+                (hints, button(INSTALL, Msg::Install))
             };
             let mut lines = vec![format!("You have {VERSION}.")];
-            lines.extend(hint.map(str::to_owned));
+            lines.extend(hints.into_iter().flatten().map(str::to_owned));
             (
                 available(version),
                 lines,
@@ -231,7 +235,7 @@ mod tests {
                 &[CLOSE],
             ),
         ] {
-            let content = window(&phase, true);
+            let content = window(&phase, true, true);
             let mut ui = iced_test::Simulator::with_size(
                 super::super::style::iced_settings(),
                 size,

@@ -22,8 +22,9 @@ pub const FIRST_CHECK: Duration = Duration::from_secs(30);
 /// How often to look whether a check is due. Timers stand still while a
 /// laptop sleeps, so this is not [`CHECK_EVERY`] itself.
 const LOOK_EVERY: Duration = Duration::from_hours(1);
-/// Between automatic checks.
-const CHECK_EVERY: SignedDuration = SignedDuration::from_hours(24);
+/// Between automatic checks: a day, less a little, as the tick after 24 hours
+/// comes just before the last answer is a day old.
+const CHECK_EVERY: SignedDuration = SignedDuration::from_mins(24 * 60 - 30);
 
 /// A newer version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +256,12 @@ impl App {
         if !in_menu {
             self.update.phase = phase;
             effects.extend(self.show(WindowKind::Update));
+        } else if matches!(
+            self.update.phase,
+            Phase::UpToDate | Phase::CheckFailed(_) | Phase::Replaced
+        ) {
+            // A window left open since an earlier check.
+            self.update.phase = phase;
         }
         effects
     }
