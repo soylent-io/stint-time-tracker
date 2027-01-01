@@ -1210,7 +1210,8 @@ fn tap(
     field: Option<&'static str>,
 ) -> Option<Press> {
     let Event::Touch(
-        touch::Event::FingerLifted { id, position } | touch::Event::FingerLost { id, position },
+        touch::Event::FingerLifted { id, position, .. }
+        | touch::Event::FingerLost { id, position, .. },
     ) = event
     else {
         return None;
@@ -1230,7 +1231,7 @@ fn is_click(
 ) -> bool {
     match event {
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => is_over,
-        Event::Touch(touch::Event::FingerPressed { id, position }) => {
+        Event::Touch(touch::Event::FingerPressed { id, position, .. }) => {
             if is_over {
                 *lock(pressed) = Some(Press::new(Some(field), *id, *position));
             }
@@ -1404,7 +1405,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Wrapper<'_, M> {
             && press
         {
             let away = (!inside.load(Ordering::Relaxed)).then_some(away);
-            if let Event::Touch(touch::Event::FingerPressed { id, position }) = event {
+            if let Event::Touch(touch::Event::FingerPressed { id, position, .. }) = event {
                 *lock(outside) = away.map(|_| Press::new(None, *id, *position));
             } else if let Some(away) = away {
                 shell.publish(away.clone());

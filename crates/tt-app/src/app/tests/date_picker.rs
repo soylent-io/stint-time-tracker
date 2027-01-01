@@ -83,8 +83,16 @@ impl Screen {
     fn tap(&mut self, app: &mut App, position: Point) {
         let id = touch::Finger(0);
         for event in [
-            touch::Event::FingerPressed { id, position },
-            touch::Event::FingerLifted { id, position },
+            touch::Event::FingerPressed {
+                id,
+                position,
+                time: None,
+            },
+            touch::Event::FingerLifted {
+                id,
+                position,
+                time: None,
+            },
         ] {
             self.send(app, Event::Touch(event), Some(position));
         }
@@ -354,9 +362,30 @@ fn only_a_tap_of_a_finger_opens_it_on_a_desktop() {
     let id = touch::Finger(0);
     let drag = |from| {
         [
-            (touch::Event::FingerPressed { id, position: from }, from),
-            (touch::Event::FingerMoved { id, position: date }, date),
-            (touch::Event::FingerLifted { id, position: date }, date),
+            (
+                touch::Event::FingerPressed {
+                    id,
+                    position: from,
+                    time: None,
+                },
+                from,
+            ),
+            (
+                touch::Event::FingerMoved {
+                    id,
+                    position: date,
+                    time: None,
+                },
+                date,
+            ),
+            (
+                touch::Event::FingerLifted {
+                    id,
+                    position: date,
+                    time: None,
+                },
+                date,
+            ),
         ]
     };
     for (event, at) in drag(date + iced::Vector::new(0.0, 60.0)) {
@@ -366,8 +395,16 @@ fn only_a_tap_of_a_finger_opens_it_on_a_desktop() {
     // Pressed there and lifted elsewhere: forgotten.
     let away = date + iced::Vector::new(0.0, 60.0);
     let (press, lift) = (
-        touch::Event::FingerPressed { id, position: date },
-        |position| touch::Event::FingerLifted { id, position },
+        touch::Event::FingerPressed {
+            id,
+            position: date,
+            time: None,
+        },
+        |position| touch::Event::FingerLifted {
+            id,
+            position,
+            time: None,
+        },
     );
     screen.send(app, Event::Touch(press), Some(date));
     screen.send(app, Event::Touch(lift(away)), Some(away));
