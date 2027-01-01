@@ -1,6 +1,8 @@
 //! Update window: the result of a check, the offer, and the progress of an
 //! update.
 
+use std::fmt::Write as _;
+
 use iced::widget::{Widget as _, column, container, text};
 use iced::{Element, Length, Size};
 use tt_core::Notice;
@@ -56,11 +58,18 @@ fn available(version: Version) -> String {
     format!("{MENU_NAME} {version} is available")
 }
 
-/// The notification for a newer version.
-pub fn notice(version: Version) -> Notice {
+/// The notification for a newer version. `in_menu`: the tray menu offers it.
+pub fn notice(version: Version, in_menu: bool) -> Notice {
+    let mut body = format!("You have {VERSION}.");
+    if in_menu {
+        let _ = write!(
+            body,
+            " Choose “Update to {version}…” in the {MENU_NAME} menu."
+        );
+    }
     Notice {
         title: available(version),
-        body: format!("You have {VERSION}. Choose “Update to {version}…” in the Stint menu."),
+        body,
     }
 }
 

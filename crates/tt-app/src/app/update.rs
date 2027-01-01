@@ -248,9 +248,9 @@ impl App {
         if self.update.phase.is_busy() || self.lifecycle != Lifecycle::Running {
             return vec![];
         }
-        let mut effects = vec![ui::update::notice(update.offer.version).into()];
-        // No menu to point to.
-        if matches!(self.tray, TrayState::Absent(_)) {
+        let in_menu = !matches!(self.tray, TrayState::Absent(_));
+        let mut effects = vec![ui::update::notice(update.offer.version, in_menu).into()];
+        if !in_menu {
             self.update.phase = phase;
             effects.extend(self.show(WindowKind::Update));
         }

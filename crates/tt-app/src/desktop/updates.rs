@@ -83,9 +83,9 @@ impl Updates for Desktop {
             let dir = this.dir.clone();
             // Off the async threads: on Linux it asks the package manager.
             let kind = tokio::task::spawn_blocking(move || {
-                // The installer of the update that led to this version.
+                // Of the update that led to this version, or of one cut off.
                 fetch::clean(&dir);
-                install_kind(&NAMES)
+                install_kind(&NAMES).inspect(|kind| update::clean(&ThisComputer, kind))
             });
             this.check_for(kind.await.ok().flatten()).await
         }

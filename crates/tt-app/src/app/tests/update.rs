@@ -140,7 +140,7 @@ fn automatic_check_notifies_and_the_menu_opens_the_offer() {
     let (mut app, _dir) = updating();
     app.update(Message::UpdateTick);
     let effects = checked(&mut app, Ok(newer("99.1.0")));
-    let notice = ui::update::notice(version("99.1.0"));
+    let notice = ui::update::notice(version("99.1.0"), true);
     assert_eq!(effects, [notice.into()], "no window by itself");
     assert_eq!(
         app.update.tray_item(),
@@ -165,8 +165,11 @@ fn without_a_tray_the_offer_opens_by_itself() {
     let (mut app, _dir) = updating();
     app.tray = TrayState::Absent(Unavailable::NoHost(String::new()));
     app.update(Message::UpdateTick);
-    assert!(
-        checked(&mut app, Ok(newer("99.1.0"))).contains(&Effect::OpenWindow(WindowKind::Update))
+    let notice = ui::update::notice(version("99.1.0"), false);
+    assert!(!notice.body.contains("menu"));
+    assert_eq!(
+        checked(&mut app, Ok(newer("99.1.0"))),
+        [notice.into(), Effect::OpenWindow(WindowKind::Update)]
     );
     let id = open_kind(&mut app, WindowKind::Update);
     assert!(find(&app, id, ui::update::INSTALL));

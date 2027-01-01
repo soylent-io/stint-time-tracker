@@ -221,6 +221,19 @@ fn package_of(host: &impl Host, exe: &Path, package: &str) -> Option<InstallKind
         .then_some(InstallKind::Rpm)
 }
 
+/// Where the new bundle is prepared, and the old one is after the exchange.
+fn staged(bundle: &Path) -> PathBuf {
+    bundle.with_file_name(".stint-update.app")
+}
+
+/// Removes what an install left that was cut off by a quit. Not while an
+/// install runs. Blocking.
+pub fn clean(host: &impl Host, kind: &InstallKind) {
+    if let InstallKind::MacBundle(bundle) = kind {
+        host.remove(&staged(bundle));
+    }
+}
+
 /// Installs the verified `file`. Blocking.
 pub fn install(
     host: &impl Host,
@@ -294,7 +307,7 @@ fn install_bundle(
     names: &AppNames,
 ) -> Result<Installed, InstallError> {
     let folder = bundle.parent().unwrap_or(bundle);
-    let staged = folder.join(".stint-update.app");
+    let staged = staged(bundle);
     // An interrupted update may have left a copy; the new one must not mix
     // with it.
     if host.can_write(folder) && host.remove(&staged) {
@@ -564,6 +577,19 @@ mod tests {
                 "hdiutil detach -force /data/new.mount",
                 "remove /Apps/.stint-update.app"
             ]
+        );
+    }
+
+    #[test]
+    fn leftovers_of_an_install_are_removed() {
+        let host = Fake::default();
+        clean(&host, &InstallKind::Msi);
+        assert!(host.steps.borrow().is_empty());
+        clean(&host, &InstallKind::MacBundle("/Apps/Mine.app".into()));
+        let steps = host.steps.take();
+        assert_eq!(
+            steps[0].replace('\\', "/"),
+            "remove /Apps/.stint-update.app"
         );
     }
 
