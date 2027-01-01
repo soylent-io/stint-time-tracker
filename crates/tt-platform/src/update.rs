@@ -745,19 +745,29 @@ mod tests {
     #[test]
     fn failed_msi_starts_the_old_version() {
         let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("with space & more");
-        std::fs::create_dir(&folder).unwrap();
-        let old = folder.join("old.cmd");
+        // `start` runs a script through another `cmd`, which fails on `&`; an
+        // exe has no such limit.
+        let old = dir.path().join("with space").join("old.cmd");
+        std::fs::create_dir(old.parent().unwrap()).unwrap();
         std::fs::write(&old, "@echo started> \"%~dp0started\"\r\n@exit\r\n").unwrap();
-        msiexec(&folder.join("missing.msi"), &old).spawn().unwrap();
-        let started = folder.join("started");
-        for _ in 0..600 {
+        let mut after = msiexec(&dir.path().join("this & that").join("missing.msi"), &old);
+        // No error dialog, which would wait for a click.
+        let line = after.args.last_mut().unwrap();
+        *line = line.replace("/passive", "/quiet");
+        after.spawn().unwrap();
+        let started = old.with_file_name("started");
+        for _ in 0..300 {
             if started.exists() {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        panic!("the old version was not started");
+        let running = ThisComputer.run("tasklist", &["/v", "/fo", "csv"]).unwrap();
+        let running: Vec<_> = running
+            .lines()
+            .filter(|l| l.contains("msiexec") || l.contains("cmd.exe"))
+            .collect();
+        panic!("the old version was not started; {after:?}; {running:#?}");
     }
 
     #[test]
