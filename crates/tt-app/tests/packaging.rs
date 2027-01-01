@@ -88,8 +88,13 @@ fn macos_and_windows_templates_take_identity_from_cargo() {
     for key in ["@NAME@", "@SHORT_NAME@", "@ID@", "@VERSION@"] {
         assert!(plist.contains(key), "Info.plist lacks {key}");
     }
-    let name = format!("<key>CFBundleName</key>\n\t<string>{MENU_NAME}</string>");
-    assert!(plist.contains(&name), "Info.plist lacks {name}");
+    // By lines: Windows checks the file out with CRLF.
+    let mut lines = plist.lines().map(str::trim);
+    assert!(lines.any(|l| l == "<key>CFBundleName</key>"));
+    assert_eq!(
+        lines.next(),
+        Some(&*format!("<string>{MENU_NAME}</string>"))
+    );
     let wxs = repo_file("packaging/windows/main.wxs");
     for var in ["Name", "ShortName", "Version", "Binary", "Icon"] {
         assert!(
