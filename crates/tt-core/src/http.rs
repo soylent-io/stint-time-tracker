@@ -29,8 +29,9 @@ pub fn client() -> reqwest::Client {
 }
 
 /// A client for files: follows redirects, but never from https to http, and
-/// limits only the wait for the connection and the next bytes.
-pub fn download_client() -> reqwest::Client {
+/// limits only the wait for the connection and the next bytes. Fails on a
+/// Linux system without root certificates.
+pub fn download_client() -> reqwest::Result<reqwest::Client> {
     let redirects = reqwest::redirect::Policy::custom(|attempt| {
         let was_secure = attempt
             .previous()
@@ -47,7 +48,6 @@ pub fn download_client() -> reqwest::Client {
         .read_timeout(TIMEOUT)
         .redirect(redirects)
         .build()
-        .expect("HTTP client")
 }
 
 fn builder() -> reqwest::ClientBuilder {

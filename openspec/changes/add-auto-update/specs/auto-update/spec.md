@@ -112,11 +112,15 @@ On macOS the application SHALL download the verified `.dmg`, replace its own `.a
 - **THEN** the downloaded disk image is opened in Finder
 
 ### Requirement: Windows install
-On Windows the application SHALL download the verified `.msi`, quit and start the installer; the new version SHALL start after installation.
+On Windows the application SHALL download the verified `.msi`, quit and start the installer; the new version SHALL start after installation. If the installation fails or is cancelled, the old version SHALL start again.
 
 #### Scenario: MSI update
 - **WHEN** the user confirms an update on Windows
 - **THEN** the installer upgrades the app without administrator rights and the new version starts
+
+#### Scenario: Installation cancelled
+- **WHEN** the user cancels the installer
+- **THEN** the old version starts again
 
 ### Requirement: Linux notification only
 For Linux `.deb` and `.rpm` installations the application SHALL notify the user of a new version and offer to open the release page, and MUST NOT download or install packages itself.

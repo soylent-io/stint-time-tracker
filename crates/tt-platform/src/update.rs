@@ -47,6 +47,7 @@ impl InstallKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AfterQuit {
     pub program: String,
+    /// On Windows passed on as they are, with their own quotes.
     pub args: Vec<String>,
 }
 
@@ -55,10 +56,20 @@ impl AfterQuit {
     pub fn spawn(&self) -> io::Result<()> {
         let mut command = Command::new(&self.program);
         command
-            .args(&self.args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+            for arg in &self.args {
+                command.raw_arg(arg);
+            }
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        #[cfg(not(windows))]
+        command.args(&self.args);
         // launchd, which starts the app at login, ends the app's process group
         // with the app.
         #[cfg(unix)]
@@ -284,22 +295,29 @@ pub fn install(
 ) -> Result<Installed, InstallError> {
     match kind {
         InstallKind::MacBundle(bundle) => install_bundle(host, bundle, file, names),
-        InstallKind::Msi => Ok(Installed::Quit(msiexec(file))),
+        InstallKind::Msi => {
+            let exe = std::env::current_exe().map_err(|e| InstallError::Failed(e.to_string()))?;
+            Ok(Installed::Quit(msiexec(file, &exe)))
+        }
         InstallKind::Deb | InstallKind::Rpm => Err(InstallError::Failed(
             "Packages are updated by the package manager".into(),
         )),
     }
 }
 
-fn msiexec(file: &Path) -> AfterQuit {
+/// The installer starts the new version. If it fails or is cancelled, the old
+/// one at `exe` is started again; `cmd /c` waits for the result.
+fn msiexec(file: &Path, exe: &Path) -> AfterQuit {
     AfterQuit {
-        program: "msiexec".into(),
+        program: "cmd".into(),
         args: vec![
-            "/i".into(),
-            file.display().to_string(),
-            "/passive".into(),
-            "/norestart".into(),
-            format!("{MSI_RELAUNCH}=1"),
+            "/d".into(),
+            "/c".into(),
+            format!(
+                r#"msiexec /i "{}" /passive /norestart {MSI_RELAUNCH}=1 || start "" "{}""#,
+                file.display(),
+                exe.display()
+            ),
         ],
     }
 }
@@ -713,12 +731,33 @@ mod tests {
         let Ok(Installed::Quit(after)) = result else {
             panic!("{result:?}")
         };
-        assert_eq!(after.program, "msiexec");
-        assert_eq!(
-            after.args,
-            ["/i", "new.msi", "/passive", "/norestart", "RELAUNCH=1"]
+        assert_eq!(after.program, "cmd");
+        let exe = std::env::current_exe().unwrap();
+        let line = format!(
+            r#"msiexec /i "new.msi" /passive /norestart RELAUNCH=1 || start "" "{}""#,
+            exe.display()
         );
+        assert_eq!(after.args, ["/d", "/c", &line]);
         assert!(host.steps.borrow().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_msi_starts_the_old_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("with space & more");
+        std::fs::create_dir(&folder).unwrap();
+        let old = folder.join("old.cmd");
+        std::fs::write(&old, "@echo started> \"%~dp0started\"\r\n@exit\r\n").unwrap();
+        msiexec(&folder.join("missing.msi"), &old).spawn().unwrap();
+        let started = folder.join("started");
+        for _ in 0..600 {
+            if started.exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("the old version was not started");
     }
 
     #[test]

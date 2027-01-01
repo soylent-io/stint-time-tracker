@@ -80,8 +80,9 @@ pub fn run() -> ExitCode {
 
     let idle_tick_file = dirs.data_dir.join("idle-tick");
     let updates = Arc::new(updates::Desktop::new(&dirs, launch.update_url.clone()));
-    // Another instance may still be installing an update.
-    if is_primary {
+    // Another instance may still be installing an update; one with its own
+    // profile is primary next to it.
+    if is_primary && launch.profile_dir.is_none() {
         let cleaner = updates.clone();
         std::thread::spawn(move || cleaner.clean());
     }

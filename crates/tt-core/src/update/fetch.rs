@@ -40,6 +40,14 @@ fn network(e: &reqwest::Error) -> Error {
     Error::Failed("The update server could not be reached".into())
 }
 
+/// The client for [`manifest`] and [`download`].
+pub fn client() -> Result<Client, Error> {
+    crate::http::download_client().map_err(|e| {
+        tracing::warn!(error = ?e, "no HTTP client");
+        Error::Failed("A secure connection cannot be set up on this system".into())
+    })
+}
+
 fn file_error(e: &std::io::Error) -> Error {
     Error::Failed(format!("Saving the update failed: {e}"))
 }
@@ -235,12 +243,7 @@ mod tests {
 
     async fn fetch(server: &MockServer, key: &PublicKey) -> Result<Option<Manifest>, Error> {
         let url = format!("{}/latest.json", server.uri());
-        manifest(
-            &crate::http::download_client(),
-            &url,
-            std::slice::from_ref(key),
-        )
-        .await
+        manifest(&client().unwrap(), &url, std::slice::from_ref(key)).await
     }
 
     #[test]
@@ -375,7 +378,7 @@ mod tests {
         std::fs::create_dir(&updates).unwrap();
         std::fs::write(updates.join("stint-1.9.0.dmg"), "old").unwrap();
         let mut seen = vec![];
-        let client = crate::http::download_client();
+        let client = client().unwrap();
         let result = download(&client, &offer, keys, &updates, "dmg", |n| seen.push(n)).await;
         (result, seen, dir)
     }

@@ -83,7 +83,7 @@ license-file = ["../../LICENSE", "0"]
 changelog = "../../target/packaging/changelog"
 extended-description = "Small native time tracker for the desktop and system tray, syncing with Jibble and Clockify."
 # `$auto` finds linked libraries; the rest are loaded by winit at runtime.
-depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcursor1, libxrandr2, libxi6, libxcb1"
+depends = "$auto, ca-certificates, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcursor1, libxrandr2, libxi6, libxcb1"
 assets = [
   ["target/release/stint", "usr/bin/", "755"],
   ["../../packaging/linux/io.soylent.stint.desktop", "usr/share/applications/", "644"],
@@ -103,6 +103,7 @@ assets = [
 
 # Fedora names; libc etc. come from auto-req.
 [package.metadata.generate-rpm.requires]
+ca-certificates = "*"
 libxkbcommon = "*"
 libxkbcommon-x11 = "*"
 libwayland-client = "*"

@@ -6,7 +6,6 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use tt_core::dirs::{APP_ID, AppDirs};
-use tt_core::http::download_client;
 use tt_core::update::{MANIFEST, Version, fetch};
 use tt_platform::update::{
     self, AppNames, InstallError, InstallKind, Installed, ThisComputer, install_kind,
@@ -67,7 +66,8 @@ impl Desktop {
         let Some(kind) = kind.filter(|_| !self.keys.is_empty()) else {
             return Ok(Checked::Unavailable);
         };
-        let manifest = fetch::manifest(&download_client(), &self.url, &self.keys)
+        let client = fetch::client().map_err(|e| logged(&e))?;
+        let manifest = fetch::manifest(&client, &self.url, &self.keys)
             .await
             .map_err(|e| {
                 let text = logged(&e);
@@ -120,6 +120,7 @@ impl Updates for Desktop {
     ) -> BoxFuture<'static, Result<PathBuf, String>> {
         let this = self.clone();
         async move {
+            let client = fetch::client().map_err(|e| logged(&e))?;
             let size = offer.artifact.size.max(1);
             let mut shown = 0;
             let progress = move |bytes: u64| {
@@ -130,7 +131,7 @@ impl Updates for Desktop {
                 }
             };
             fetch::download(
-                &download_client(),
+                &client,
                 &offer,
                 &this.keys,
                 &this.dir,
