@@ -6,8 +6,8 @@
 # - Secret key stays outside the repo (default ~/.config/stint-dev/update-key); back it up in a
 #   password manager. Without it, published apps can never be updated again (docs/release.md).
 # - Public key is written to packaging/update-signing.pub (committed; embedded in the app).
-# - Unless --no-upload: uploads the secret key and its password as GitHub Actions secrets
-#   UPDATE_SIGNING_KEY and UPDATE_SIGNING_KEY_PASSWORD (gh prompts for the password; nothing is printed).
+# - Unless --no-upload: uploads the secret key and its password, if not empty, as GitHub Actions
+#   secrets UPDATE_SIGNING_KEY and UPDATE_SIGNING_KEY_PASSWORD (asks for the password; nothing is printed).
 # - The key is Ed25519; minisign 2 makes SLH-DSA keys by default.
 # Requires: minisign 2 (brew install minisign, or https://github.com/jedisct1/minisign/releases),
 # gh (authenticated).
@@ -57,9 +57,13 @@ echo "Public key written to ${REPO_PUBLIC#"$ROOT"/} (commit it)."
 
 if [[ $UPLOAD -eq 1 ]]; then
   gh secret set UPDATE_SIGNING_KEY --repo "$REPO" < "$SECRET"
-  echo "Enter the same key password for UPDATE_SIGNING_KEY_PASSWORD:"
-  gh secret set UPDATE_SIGNING_KEY_PASSWORD --repo "$REPO"
-  echo "Uploaded UPDATE_SIGNING_KEY and UPDATE_SIGNING_KEY_PASSWORD to $REPO."
+  IFS= read -rsp "Same key password, for UPDATE_SIGNING_KEY_PASSWORD (Enter if empty): " PASSWORD
+  echo
+  # A missing secret reads as empty in workflows.
+  if [[ -n "$PASSWORD" ]]; then
+    printf '%s' "$PASSWORD" | gh secret set UPDATE_SIGNING_KEY_PASSWORD --repo "$REPO"
+  fi
+  echo "Uploaded to $REPO."
 fi
 
 echo "Back up $SECRET and its password in your password manager."

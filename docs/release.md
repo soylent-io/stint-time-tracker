@@ -98,7 +98,7 @@ Make the key once, with minisign 2:
 scripts/gen-update-key.sh
 ```
 
-It asks for a password, keeps the secret key in `~/.config/stint-dev/update-key`, writes `packaging/update-signing.pub` (commit it) and uploads the secrets `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_PASSWORD`. Keep the secret key file and its password in two safe places outside this repository (a password manager, an offline copy): when the key is lost, every user has to install the next version by hand.
+It asks for a password, keeps the secret key in `~/.config/stint-dev/update-key`, writes `packaging/update-signing.pub` (commit it) and uploads the secrets `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_PASSWORD` (not set when the password is empty). Keep the secret key file and its password in two safe places outside this repository (a password manager, an offline copy): when the key is lost, every user has to install the next version by hand.
 
 To check a release by hand: `minisign -V -p packaging/update-signing.pub -m latest.json -x latest.json.minisig` (minisign 2; during a [key change](#update-signing) with `update-signing-old.pub`).
 
@@ -106,7 +106,7 @@ To check a release by hand: `minisign -V -p packaging/update-signing.pub -m late
 
 1. Move the old key folder away and keep the old public key next to the new one: `git mv packaging/update-signing.pub packaging/update-signing-old.pub`. Run `scripts/gen-update-key.sh --no-upload` and commit both files.
 2. Make a final release. Its apps accept both keys, but it is still signed with the old one, the only one installed apps know; the workflow sees this from `update-signing-old.pub`.
-3. Delete `update-signing-old.pub` and upload the new key and its password as the secrets (`gh secret set UPDATE_SIGNING_KEY < <key file>`, `gh secret set UPDATE_SIGNING_KEY_PASSWORD`). Later releases are signed with the new key and accept only that one. An app that skipped the release of step 2 has to be updated by hand.
+3. Delete `update-signing-old.pub` and upload the new key and its password as the secrets (`gh secret set UPDATE_SIGNING_KEY < <key file>`, `gh secret set UPDATE_SIGNING_KEY_PASSWORD`, or `gh secret delete` it when the new password is empty). Later releases are signed with the new key and accept only that one. An app that skipped the release of step 2 has to be updated by hand.
 
 If the key is stolen, whoever has it can sign an update that installed apps accept. Make a new key at once, without step 2, and tell users to install the new version by hand.
 
