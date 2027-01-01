@@ -1,4 +1,4 @@
-//! macOS application hooks: Dock reopen, app-menu Quit, focus hand-back and
+//! macOS application hooks: Dock reopen, the app menu, focus hand-back and
 //! the Dock icon (activation policy).
 //!
 //! winit owns the `NSApplicationDelegate` and does not expose the reopen and
@@ -15,10 +15,10 @@ use objc2::ffi;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::sel;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSMenuItem,
     NSRunningApplication, NSWorkspace,
 };
-use objc2_foundation::{NSProcessInfo, NSString};
+use objc2_foundation::{NSProcessInfo, NSString, ns_string};
 
 /// Events forwarded from the application delegate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,10 @@ pub enum AppEvent {
     /// Quit was requested by the app menu, Dock or logout (`applicationShouldTerminate:`).
     /// Answer with [`reply_to_terminate`] once shutdown work is done.
     TerminateRequested,
+    /// "About" in the app menu.
+    About,
+    /// "Settings…" in the app menu.
+    Settings,
 }
 
 /// `NSTerminateLater`
@@ -51,6 +55,14 @@ extern "C-unwind" fn should_handle_reopen(_: &AnyObject, _: Sel, _: &AnyObject, 
 extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &AnyObject) -> usize {
     emit(AppEvent::TerminateRequested);
     TERMINATE_LATER
+}
+
+extern "C-unwind" fn show_about(_: &AnyObject, _: Sel, _: &AnyObject) {
+    emit(AppEvent::About);
+}
+
+extern "C-unwind" fn show_settings(_: &AnyObject, _: Sel, _: &AnyObject) {
+    emit(AppEvent::Settings);
 }
 
 /// Adds `imp` for `sel` to `class`. `types` is the Objective-C type encoding.
@@ -113,7 +125,56 @@ pub fn install_app_hooks(handler: impl Fn(AppEvent) + Send + Sync + 'static) {
             ),
             &format!("{usize_}{obj}{sel_}{obj}"),
         );
+        for (action, imp) in [
+            (
+                sel!(stintShowAbout:),
+                show_about as extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
+            ),
+            (sel!(stintShowSettings:), show_settings),
+        ] {
+            add_method(
+                class,
+                action,
+                std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, &AnyObject), Imp>(imp),
+                &format!("v{obj}{sel_}{obj}"),
+            );
+        }
     }
+}
+
+/// Adds "Settings…" to winit's app menu and lets "About" send
+/// [`AppEvent::About`]. Call once the event loop runs, after
+/// [`install_app_hooks`].
+pub fn extend_app_menu() {
+    let menu = MainThreadMarker::new().and_then(|mtm| {
+        let bar = NSApplication::sharedApplication(mtm).mainMenu()?;
+        Some((mtm, bar.itemAtIndex(0)?.submenu()?))
+    });
+    let Some((mtm, menu)) = menu else {
+        tracing::warn!("app menu not found; it has no Settings");
+        return;
+    };
+    // SAFETY: only compares the actions.
+    let about = unsafe {
+        menu.indexOfItemWithTarget_andAction(None, Some(sel!(orderFrontStandardAboutPanel:)))
+    };
+    let Some(item) = (about >= 0).then(|| menu.itemAtIndex(about)).flatten() else {
+        tracing::warn!("About not found in the app menu; it has no Settings");
+        return;
+    };
+    // Without a target, actions reach the application delegate.
+    // SAFETY: both selectors are added to it, with the sender as argument.
+    let settings = unsafe {
+        item.setAction(Some(sel!(stintShowAbout:)));
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            ns_string!("Settings…"),
+            Some(sel!(stintShowSettings:)),
+            ns_string!(","),
+        )
+    };
+    menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), about + 1);
+    menu.insertItem_atIndex(&settings, about + 2);
 }
 
 /// Lets a pending [`AppEvent::TerminateRequested`] proceed; the process then exits.

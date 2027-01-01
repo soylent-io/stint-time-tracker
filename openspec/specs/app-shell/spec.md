@@ -33,7 +33,11 @@ The application SHALL provide a Quit action (application menu on macOS, window m
 
 #### Scenario: App menu on macOS
 - **WHEN** a window of the app is in front on macOS
-- **THEN** the app menu is titled "Stint" and offers "About Stint", "Hide Stint" and "Quit Stint"
+- **THEN** the app menu is titled "Stint" and offers "About Stint", "Settings…" (⌘,), "Hide Stint" and "Quit Stint"
+
+#### Scenario: About and Settings from the app menu
+- **WHEN** the user chooses "About Stint" or "Settings…" in the app menu
+- **THEN** the same window opens as from the tray menu
 
 ### Requirement: Single instance
 Only one instance SHALL run per user session. A second launch SHALL activate the running instance and exit.

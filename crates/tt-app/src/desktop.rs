@@ -101,6 +101,9 @@ fn watch_session(tx: UnboundedSender<Message>) -> Option<tt_platform::idle::Sess
 /// The platform tray, with its events sent into the OS event channel.
 fn tray_factory(tx: UnboundedSender<Message>) -> app::TrayFactory {
     Box::new(move || {
+        // The first call in the running event loop.
+        #[cfg(target_os = "macos")]
+        tt_platform::macos::extend_app_menu();
         let config = tt_platform::tray::Config {
             id: ui::SHORT_NAME.to_owned(),
             tooltip: ui::APP_NAME.to_owned(),
@@ -119,6 +122,8 @@ fn install_macos_hooks(tx: UnboundedSender<Message>) {
         let message = match event {
             AppEvent::Reopen => Message::Reopen,
             AppEvent::TerminateRequested => Message::TerminateRequested,
+            AppEvent::About => Message::OpenAbout,
+            AppEvent::Settings => Message::OpenSettings,
         };
         let _ = tx.unbounded_send(message);
     });
