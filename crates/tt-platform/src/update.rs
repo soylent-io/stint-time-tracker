@@ -1,0 +1,662 @@
+//! Installing an update, and how this copy of the app was installed. The
+//! steps go through a [`Host`], so they are tested on any OS.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// How the running app was installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallKind {
+    /// The `.app` bundle at this path.
+    MacBundle(PathBuf),
+    /// The per-user MSI.
+    Msi,
+    Deb,
+    Rpm,
+}
+
+impl InstallKind {
+    /// The package manager owns the files: the app only points to the release.
+    pub fn is_package(&self) -> bool {
+        matches!(self, Self::Deb | Self::Rpm)
+    }
+
+    /// File extension of the installer.
+    pub fn extension(&self) -> &'static str {
+        match self {
+            Self::MacBundle(_) => "dmg",
+            Self::Msi => "msi",
+            Self::Deb => "deb",
+            Self::Rpm => "rpm",
+        }
+    }
+
+    /// The installer's name in the update manifest, for a CPU as in
+    /// [`std::env::consts::ARCH`].
+    pub fn manifest_key(&self, arch: &str) -> String {
+        match self {
+            Self::MacBundle(_) => format!("darwin-{arch}"),
+            Self::Msi => format!("windows-{arch}"),
+            Self::Deb | Self::Rpm => format!("linux-{arch}-{}", self.extension()),
+        }
+    }
+}
+
+/// What to start once the app has ended its work, as the last thing it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AfterQuit {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl AfterQuit {
+    /// Starts it without waiting; it outlives this process.
+    pub fn spawn(&self) -> io::Result<()> {
+        Command::new(&self.program)
+            .args(&self.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(drop)
+    }
+}
+
+/// How an install went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Installed {
+    /// Quit, then start this; it starts the new version.
+    Quit(AfterQuit),
+    /// macOS: the app cannot replace itself, so the disk image was opened.
+    OpenedImage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallError {
+    Failed(String),
+    /// The new app is not signed like this one; for the log.
+    Unverified(String),
+}
+
+/// What installing needs from the OS.
+pub trait Host {
+    /// Runs a program to its end; its output (stdout and stderr), or why it
+    /// failed.
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, String>;
+    /// New files can be created in this folder.
+    fn can_write(&self, folder: &Path) -> bool;
+    /// Exchanges two folders in one step.
+    fn exchange(&self, a: &Path, b: &Path) -> io::Result<()>;
+    /// Removes a folder, if it exists.
+    fn remove(&self, folder: &Path);
+}
+
+/// This computer.
+pub struct ThisComputer;
+
+impl Host for ThisComputer {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+        let output = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("{program}: {e}"))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        if output.status.success() {
+            Ok(text)
+        } else {
+            Err(format!("{program}: {}: {}", output.status, text.trim()))
+        }
+    }
+
+    fn can_write(&self, folder: &Path) -> bool {
+        tempfile::tempfile_in(folder).is_ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        Ok(renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE)?)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn exchange(&self, _: &Path, _: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn remove(&self, folder: &Path) {
+        if let Err(e) = std::fs::remove_dir_all(folder)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!(folder = %folder.display(), error = %e, "not removed");
+        }
+    }
+}
+
+/// The names the app is installed under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppNames {
+    /// The bundle is `<name>.app`.
+    pub name: &'static str,
+    /// Linux package name.
+    pub package: &'static str,
+    /// macOS bundle id.
+    pub id: &'static str,
+}
+
+/// How the running executable was installed; `None` for a development build
+/// or a copy made otherwise. Blocking: on Linux it asks the package manager.
+pub fn install_kind(names: &AppNames) -> Option<InstallKind> {
+    // Canonical on Linux, so that `/bin` (a link) matches the package's path.
+    let exe = std::env::current_exe().ok()?;
+    if cfg!(target_os = "macos") {
+        bundle_of(&exe).map(InstallKind::MacBundle)
+    } else if cfg!(windows) {
+        is_msi(&exe, msi_folder()?.as_ref()).then_some(InstallKind::Msi)
+    } else {
+        package_of(&ThisComputer, &exe, names.package)
+    }
+}
+
+/// `<x>.app` of `<x>.app/Contents/MacOS/<exe>`.
+fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let bundle = macos.parent()?.parent()?;
+    (macos.ends_with("Contents/MacOS") && bundle.extension()? == "app")
+        .then(|| bundle.to_path_buf())
+}
+
+/// Names shared with packaging/windows/main.wxs: the key under
+/// `HKEY_CURRENT_USER`, its value with the install folder, and the property
+/// that starts the new version.
+pub const MSI_KEY: &str = r"Software\soylent\Stint";
+pub const MSI_FOLDER: &str = "InstallDir";
+pub const MSI_RELAUNCH: &str = "RELAUNCH";
+
+/// The folder the MSI installed to.
+#[cfg(windows)]
+fn msi_folder() -> Option<String> {
+    windows_registry::CURRENT_USER
+        .open(MSI_KEY)
+        .and_then(|key| key.get_string(MSI_FOLDER))
+        .ok()
+}
+
+#[cfg(not(windows))]
+fn msi_folder() -> Option<String> {
+    None
+}
+
+/// `folder` may end with a separator; Windows paths ignore case.
+fn is_msi(exe: &Path, folder: &Path) -> bool {
+    let parts = |path: &Path| -> Vec<_> {
+        path.components()
+            .map(|c| c.as_os_str().to_ascii_lowercase())
+            .collect()
+    };
+    exe.parent().is_some_and(|p| parts(p) == parts(folder))
+}
+
+fn package_of(host: &impl Host, exe: &Path, package: &str) -> Option<InstallKind> {
+    let exe = exe.to_str()?;
+    // `stint: /usr/bin/stint`; on multiarch `stint:amd64: …`.
+    if let Ok(owner) = host.run("dpkg", &["-S", exe])
+        && owner.lines().any(|line| {
+            line.strip_suffix(exe)
+                .and_then(|l| l.split(':').next())
+                .is_some_and(|name| name == package)
+        })
+    {
+        return Some(InstallKind::Deb);
+    }
+    let owner = host.run("rpm", &["-qf", "--queryformat", "%{NAME}", exe]);
+    owner
+        .is_ok_and(|name| name.trim() == package)
+        .then_some(InstallKind::Rpm)
+}
+
+/// Installs the verified `file`. Blocking.
+pub fn install(
+    host: &impl Host,
+    kind: &InstallKind,
+    file: &Path,
+    names: &AppNames,
+) -> Result<Installed, InstallError> {
+    match kind {
+        InstallKind::MacBundle(bundle) => install_bundle(host, bundle, file, names),
+        InstallKind::Msi => Ok(Installed::Quit(msiexec(file))),
+        InstallKind::Deb | InstallKind::Rpm => Err(InstallError::Failed(
+            "Packages are updated by the package manager".into(),
+        )),
+    }
+}
+
+fn msiexec(file: &Path) -> AfterQuit {
+    AfterQuit {
+        program: "msiexec".into(),
+        args: vec![
+            "/i".into(),
+            file.display().to_string(),
+            "/passive".into(),
+            "/norestart".into(),
+            format!("{MSI_RELAUNCH}=1"),
+        ],
+    }
+}
+
+/// Waits up to a minute for the process `$1` to end, removes the old bundle
+/// `$2` and opens the new one `$3`.
+const RELAUNCH: &str = r#"n=0
+while /bin/kill -0 "$1" 2>/dev/null; do
+  n=$((n + 1)); [ "$n" -lt 300 ] || exit 1
+  sleep 0.2
+done
+rm -rf "$2"
+exec /usr/bin/open -n "$3""#;
+
+fn relaunch(pid: u32, old: &Path, bundle: &Path) -> AfterQuit {
+    AfterQuit {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            RELAUNCH.into(),
+            "stint-relaunch".into(),
+            pid.to_string(),
+            old.display().to_string(),
+            bundle.display().to_string(),
+        ],
+    }
+}
+
+/// The Team ID in the output of `codesign -dv`; `None` for an ad-hoc signature.
+fn team_id(codesign: &str) -> Option<&str> {
+    codesign
+        .lines()
+        .find_map(|l| l.strip_prefix("TeamIdentifier="))
+        .filter(|team| *team != "not set")
+}
+
+fn text(path: &Path) -> Result<&str, InstallError> {
+    path.to_str()
+        .ok_or_else(|| InstallError::Failed(format!("Unreadable path {}", path.display())))
+}
+
+fn install_bundle(
+    host: &impl Host,
+    bundle: &Path,
+    image: &Path,
+    names: &AppNames,
+) -> Result<Installed, InstallError> {
+    let folder = bundle.parent().unwrap_or(bundle);
+    let staged = folder.join(".stint-update.app");
+    if host.can_write(folder) {
+        // Left by an update that was interrupted.
+        host.remove(&staged);
+        let replaced = replace(host, bundle, image, &staged, names);
+        if matches!(replaced, Ok(true)) {
+            let pid = std::process::id();
+            return Ok(Installed::Quit(relaunch(pid, &staged, bundle)));
+        }
+        host.remove(&staged);
+        replaced?;
+    } else {
+        tracing::info!(folder = %folder.display(), "the app's folder is not writable");
+    }
+    host.run("/usr/bin/open", &[text(image)?])
+        .map_err(InstallError::Failed)?;
+    Ok(Installed::OpenedImage)
+}
+
+/// Puts the app from the disk image in the place of `bundle`, which is then
+/// at `staged`. `false`: the OS refused the exchange.
+fn replace(
+    host: &impl Host,
+    bundle: &Path,
+    image: &Path,
+    staged: &Path,
+    names: &AppNames,
+) -> Result<bool, InstallError> {
+    stage(host, bundle, image, staged, names)?;
+    Ok(host
+        .exchange(staged, bundle)
+        .inspect_err(|e| tracing::warn!(error = %e, "the app bundle was not replaced"))
+        .is_ok())
+}
+
+/// Copies the app out of the disk image to `staged` and checks the copy.
+fn stage(
+    host: &impl Host,
+    bundle: &Path,
+    image: &Path,
+    staged: &Path,
+    names: &AppNames,
+) -> Result<(), InstallError> {
+    let failed = InstallError::Failed;
+    let current = host
+        .run("/usr/bin/codesign", &["-dv", text(bundle)?])
+        .map_err(failed)?;
+    let mount = image.with_extension("mount");
+    let mounted = text(&mount)?;
+    let app = mount.join(format!("{}.app", names.name));
+    let (app, staged) = (text(&app)?, text(staged)?);
+    host.run(
+        "/usr/bin/hdiutil",
+        &[
+            "attach",
+            "-nobrowse",
+            "-readonly",
+            "-noautoopen",
+            "-mountpoint",
+            mounted,
+            text(image)?,
+        ],
+    )
+    .map_err(failed)?;
+    let copied = host.run("/usr/bin/ditto", &[app, staged]);
+    if let Err(e) = host.run("/usr/bin/hdiutil", &["detach", "-force", mounted]) {
+        tracing::warn!(error = %e, "the disk image stays mounted");
+    }
+    copied.map_err(failed)?;
+
+    let requirement = team_id(&current).map(|team| {
+        format!(
+            "-R=anchor apple generic and certificate leaf[subject.OU] = \"{team}\" and identifier \"{}\"",
+            names.id
+        )
+    });
+    let mut args = vec!["--verify", "--deep", "--strict"];
+    args.extend(requirement.as_deref());
+    args.push(staged);
+    host.run("/usr/bin/codesign", &args)
+        .map(drop)
+        .map_err(InstallError::Unverified)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    const NAMES: AppNames = AppNames {
+        name: "My App",
+        package: "stint",
+        id: "com.example.app",
+    };
+
+    /// Records the steps; `fails` are the programs' first words that fail.
+    #[derive(Default)]
+    struct Fake {
+        steps: RefCell<Vec<String>>,
+        fails: Vec<&'static str>,
+        read_only: bool,
+        team: &'static str,
+        owners: Vec<(&'static str, &'static str)>,
+    }
+
+    impl Host for Fake {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            let program = program.rsplit('/').next().unwrap();
+            let step = format!("{program} {}", args.join(" "));
+            let failed = self.fails.iter().any(|f| step.starts_with(f));
+            let output = if step.starts_with("codesign -dv") {
+                format!("Identifier=x\nTeamIdentifier={}\n", self.team)
+            } else {
+                self.owners
+                    .iter()
+                    .find(|(p, _)| *p == program)
+                    .map_or_default(|(_, o)| (*o).to_owned())
+            };
+            self.steps.borrow_mut().push(step);
+            if failed {
+                Err("failed".into())
+            } else {
+                Ok(output)
+            }
+        }
+
+        fn can_write(&self, _: &Path) -> bool {
+            !self.read_only
+        }
+
+        fn exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
+            let step = format!("exchange {} {}", a.display(), b.display());
+            self.steps.borrow_mut().push(step);
+            if self.fails.contains(&"exchange") {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(())
+        }
+
+        fn remove(&self, folder: &Path) {
+            let step = format!("remove {}", folder.display());
+            self.steps.borrow_mut().push(step);
+        }
+    }
+
+    /// Steps with the paths below shortened.
+    fn mac(host: &Fake) -> (Result<Installed, InstallError>, Vec<String>) {
+        let kind = InstallKind::MacBundle("/Apps/Mine.app".into());
+        let result = install(host, &kind, Path::new("/data/new.dmg"), &NAMES);
+        // Joined paths have backslashes when the tests run on Windows.
+        let steps = host.steps.take();
+        (result, steps.iter().map(|s| s.replace('\\', "/")).collect())
+    }
+
+    const ATTACH: &str =
+        "hdiutil attach -nobrowse -readonly -noautoopen -mountpoint /data/new.mount /data/new.dmg";
+
+    #[test]
+    fn mac_replaces_the_bundle_and_relaunches() {
+        let host = Fake {
+            team: "ABCDE12345",
+            ..Fake::default()
+        };
+        let (result, steps) = mac(&host);
+        assert_eq!(
+            steps,
+            [
+                "remove /Apps/.stint-update.app",
+                "codesign -dv /Apps/Mine.app",
+                ATTACH,
+                "ditto /data/new.mount/My App.app /Apps/.stint-update.app",
+                "hdiutil detach -force /data/new.mount",
+                "codesign --verify --deep --strict -R=anchor apple generic and certificate \
+                 leaf[subject.OU] = \"ABCDE12345\" and identifier \"com.example.app\" \
+                 /Apps/.stint-update.app",
+                "exchange /Apps/.stint-update.app /Apps/Mine.app",
+            ]
+        );
+        let Ok(Installed::Quit(after)) = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(after.program, "/bin/sh");
+        assert_eq!(after.args[3], std::process::id().to_string());
+        assert_eq!(after.args[4].replace('\\', "/"), "/Apps/.stint-update.app");
+        assert_eq!(after.args[5], "/Apps/Mine.app");
+    }
+
+    #[test]
+    fn ad_hoc_build_has_no_team_to_compare() {
+        let host = Fake {
+            team: "not set",
+            ..Fake::default()
+        };
+        let (result, steps) = mac(&host);
+        assert!(matches!(result, Ok(Installed::Quit(_))));
+        assert!(
+            steps.contains(&"codesign --verify --deep --strict /Apps/.stint-update.app".to_owned())
+        );
+    }
+
+    #[test]
+    fn other_signature_stops_the_update() {
+        let host = Fake {
+            team: "ABCDE12345",
+            fails: vec!["codesign --verify"],
+            ..Fake::default()
+        };
+        let (result, steps) = mac(&host);
+        assert!(matches!(result, Err(InstallError::Unverified(_))));
+        assert_eq!(steps.last().unwrap(), "remove /Apps/.stint-update.app");
+        assert!(
+            !steps
+                .iter()
+                .any(|s| s.starts_with("exchange") || s.starts_with("open"))
+        );
+    }
+
+    #[test]
+    fn unwritable_or_unreplaceable_bundle_opens_the_image() {
+        let read_only = Fake {
+            read_only: true,
+            ..Fake::default()
+        };
+        let (result, steps) = mac(&read_only);
+        assert_eq!(result, Ok(Installed::OpenedImage));
+        assert_eq!(steps, ["open /data/new.dmg"]);
+
+        let refused = Fake {
+            fails: vec!["exchange"],
+            ..Fake::default()
+        };
+        let (result, steps) = mac(&refused);
+        assert_eq!(result, Ok(Installed::OpenedImage));
+        assert_eq!(
+            steps[steps.len() - 2..],
+            ["remove /Apps/.stint-update.app", "open /data/new.dmg"]
+        );
+    }
+
+    #[test]
+    fn failed_copy_detaches_the_image() {
+        let host = Fake {
+            fails: vec!["ditto"],
+            ..Fake::default()
+        };
+        let (result, steps) = mac(&host);
+        assert!(matches!(result, Err(InstallError::Failed(_))));
+        assert_eq!(
+            steps[steps.len() - 2..],
+            [
+                "hdiutil detach -force /data/new.mount",
+                "remove /Apps/.stint-update.app"
+            ]
+        );
+    }
+
+    #[test]
+    fn msi_runs_after_quitting() {
+        let host = Fake::default();
+        let result = install(&host, &InstallKind::Msi, Path::new("new.msi"), &NAMES);
+        let Ok(Installed::Quit(after)) = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(after.program, "msiexec");
+        assert_eq!(
+            after.args,
+            ["/i", "new.msi", "/passive", "/norestart", "RELAUNCH=1"]
+        );
+        assert!(host.steps.borrow().is_empty());
+    }
+
+    #[test]
+    fn packages_are_never_installed() {
+        for kind in [InstallKind::Deb, InstallKind::Rpm] {
+            let host = Fake::default();
+            assert!(install(&host, &kind, Path::new("x"), &NAMES).is_err());
+            assert!(host.steps.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn manifest_keys() {
+        let arch = std::env::consts::ARCH;
+        for (kind, key) in [
+            (
+                InstallKind::MacBundle("/A.app".into()),
+                format!("darwin-{arch}"),
+            ),
+            (InstallKind::Msi, format!("windows-{arch}")),
+            (InstallKind::Deb, format!("linux-{arch}-deb")),
+            (InstallKind::Rpm, format!("linux-{arch}-rpm")),
+        ] {
+            assert_eq!(kind.manifest_key(std::env::consts::ARCH), key);
+        }
+    }
+
+    #[test]
+    fn bundle_from_the_executable() {
+        let bundle = |exe: &str| bundle_of(Path::new(exe));
+        assert_eq!(
+            bundle("/Applications/My App.app/Contents/MacOS/stint"),
+            Some("/Applications/My App.app".into())
+        );
+        assert_eq!(bundle("/src/target/debug/stint"), None);
+        assert_eq!(bundle("/x/Contents/MacOS/stint"), None);
+        assert_eq!(bundle("stint"), None);
+    }
+
+    #[test]
+    fn msi_from_its_folder() {
+        let msi = |exe: &str, folder: &str| is_msi(Path::new(exe), Path::new(folder));
+        assert!(msi("/u/Programs/Stint/stint.exe", "/u/programs/stint/"));
+        assert!(!msi("/u/scoop/apps/stint/stint.exe", "/u/Programs/Stint/"));
+    }
+
+    #[test]
+    fn package_from_its_owner() {
+        let kind = |owners: &[(&'static str, &'static str)], fails: &[&'static str]| {
+            let host = Fake {
+                owners: owners.to_vec(),
+                fails: fails.to_vec(),
+                ..Fake::default()
+            };
+            package_of(&host, Path::new("/usr/bin/stint"), "stint")
+        };
+        let deb = ("dpkg", "stint: /usr/bin/stint\n");
+        assert_eq!(kind(&[deb], &["rpm"]), Some(InstallKind::Deb));
+        let multiarch = ("dpkg", "stint:amd64: /usr/bin/stint\n");
+        assert_eq!(kind(&[multiarch], &["rpm"]), Some(InstallKind::Deb));
+        assert_eq!(kind(&[("rpm", "stint")], &["dpkg"]), Some(InstallKind::Rpm));
+        assert_eq!(kind(&[], &["dpkg", "rpm"]), None);
+        let other = ("dpkg", "other: /usr/bin/stint\n");
+        assert_eq!(kind(&[other], &["rpm"]), None);
+    }
+
+    /// The real script, with a process that ends and `open` replaced.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn relaunch_waits_then_removes_and_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("o ld"), dir.path().join("n ew"));
+        std::fs::create_dir(&old).unwrap();
+        let mut running = Command::new("/bin/sleep").arg("0.5").spawn().unwrap();
+        let mut after = relaunch(running.id(), &old, &new);
+        after.args[1] = after.args[1].replace("/usr/bin/open -n", "/bin/mkdir");
+        let waiter = std::thread::spawn(move || running.wait());
+        after.spawn().unwrap();
+        assert!(old.exists(), "waits");
+        waiter.join().unwrap().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !new.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(new.exists() && !old.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn folders_are_exchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        for (folder, file) in [(&a, "new"), (&b, "old")] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join(file), "").unwrap();
+        }
+        ThisComputer.exchange(&a, &b).unwrap();
+        assert!(a.join("old").exists() && b.join("new").exists());
+    }
+}

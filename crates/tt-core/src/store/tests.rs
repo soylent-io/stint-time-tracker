@@ -91,6 +91,19 @@ fn reopening_file_keeps_data() {
     assert_eq!(store.entry(entry.id).unwrap(), Some(entry));
 }
 
+/// An update restarts the app while an entry runs.
+#[test]
+fn running_entry_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stint.db");
+    let entry = TimeEntry::started(at(9, 0));
+    Store::open(&path).unwrap().save_entry(&entry).unwrap();
+    let store = Store::open(&path).unwrap();
+    let running = store.running_entry().unwrap().unwrap();
+    assert_eq!((running.id, running.start), (entry.id, at(9, 0)));
+    assert_eq!(running.end, None);
+}
+
 #[test]
 fn newer_schema_is_refused_and_file_unchanged() {
     let dir = tempfile::tempdir().unwrap();

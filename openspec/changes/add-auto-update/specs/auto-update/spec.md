@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Keeps installed copies of the application current by discovering new releases, verifying their authenticity and installing them in a way appropriate to each platform without losing a running timer.
+Keeps installed copies of the application current by discovering new releases, verifying their authenticity and installing them in a way appropriate to each desktop platform without losing a running timer.
 
 ## ADDED Requirements
 
@@ -21,6 +21,18 @@ When automatic checks are enabled (default), the application SHALL check for a n
 - **WHEN** an automatic check fails due to a network error
 - **THEN** the error is logged, nothing is shown, and the next scheduled check runs normally
 
+#### Scenario: No release published
+- **WHEN** no published release carries an update manifest (only pre-releases exist)
+- **THEN** it counts as "no newer version": an automatic check shows nothing and a manual check reports that the app is up to date
+
+#### Scenario: Pre-release
+- **WHEN** the latest manifest names a pre-release version
+- **THEN** it is not offered
+
+#### Scenario: Finding an update takes no focus
+- **WHEN** an automatic check finds a newer version and a tray icon exists
+- **THEN** a notification names the version, the tray's update item reads "Update to <version>…", and no window opens by itself; without a tray icon the update window opens
+
 ### Requirement: Disable automatic checks
 The application SHALL provide a setting to turn automatic update checks off.
 
@@ -29,7 +41,7 @@ The application SHALL provide a setting to turn automatic update checks off.
 - **THEN** the application makes no update requests unless the user checks manually
 
 ### Requirement: Manual check
-The application SHALL offer a "Check for Updates…" action that reports the result to the user, including "up to date" and errors.
+The application SHALL offer a "Check for Updates…" action in the macOS app menu, the tray menu and Settings that reports the result to the user, including "up to date" and errors.
 
 #### Scenario: Manual check up to date
 - **WHEN** the user chooses "Check for Updates…" and no newer version exists
@@ -51,7 +63,7 @@ The user SHALL be able to skip an offered version; automatic checks SHALL NOT of
 - **THEN** 1.4.0 is offered
 
 ### Requirement: Signature verification
-The application SHALL verify the update manifest and every downloaded artifact against the Ed25519 public key built into the application, and MUST discard and not install anything that fails verification.
+The application SHALL verify the update manifest and every downloaded artifact against the minisign public key built into the application, and MUST discard and not install anything that fails verification.
 
 #### Scenario: Tampered artifact
 - **WHEN** a downloaded artifact's signature or size does not match the manifest
@@ -68,6 +80,10 @@ The application SHALL install an update only after the user confirms. A running 
 - **WHEN** the user chooses "Later"
 - **THEN** nothing is installed and the update is offered again at the next check
 
+#### Scenario: Closing the window while downloading
+- **WHEN** the user closes the update window during the download
+- **THEN** the download stops and nothing is installed
+
 #### Scenario: Running timer survives update
 - **WHEN** a time entry is running and the user confirms installing an update
 - **THEN** after the application restarts the same entry is still running with its original start time
@@ -79,12 +95,16 @@ On macOS the application SHALL download the verified `.dmg`, replace its own `.a
 - **WHEN** the user confirms an update and the app bundle location is writable
 - **THEN** the new version replaces the old bundle and starts
 
+#### Scenario: Other developer
+- **WHEN** the running app is signed with a Team ID and the downloaded app is not validly signed with the same one
+- **THEN** nothing is replaced or opened and the user is told the update could not be verified
+
 #### Scenario: Bundle not writable
 - **WHEN** the user confirms an update and the bundle location is not writable
 - **THEN** the downloaded disk image is opened in Finder
 
 ### Requirement: Windows install
-On Windows the application SHALL download the verified `.msi`, start the installer and quit; the new version SHALL start after installation.
+On Windows the application SHALL download the verified `.msi`, quit and start the installer; the new version SHALL start after installation.
 
 #### Scenario: MSI update
 - **WHEN** the user confirms an update on Windows
@@ -95,11 +115,18 @@ For Linux `.deb` and `.rpm` installations the application SHALL notify the user 
 
 #### Scenario: Linux update available
 - **WHEN** a newer version is found on a deb or rpm installation
-- **THEN** a notification offers to open the release page in the browser
+- **THEN** a notification names the new version, and the update window offers to open the release page in the browser
 
 ### Requirement: Development builds
-Builds not installed from a release artifact SHALL NOT offer or install updates.
+Builds not installed from a release artifact, or built without an update key, SHALL NOT offer or install updates.
 
 #### Scenario: Dev build manual check
 - **WHEN** the user runs a development build and chooses "Check for Updates…"
 - **THEN** the application reports that updates are unavailable for development builds
+
+### Requirement: Mobile apps have no updater
+The iOS and Android apps SHALL NOT check for, offer or install updates and SHALL NOT show update settings.
+
+#### Scenario: Settings on a phone
+- **WHEN** the user opens Settings on iOS or Android
+- **THEN** there is no update setting or "Check for Updates…"

@@ -4,6 +4,8 @@ use iced::keyboard::{Key, Modifiers};
 
 use super::*;
 
+mod update;
+
 /// Boot checks whether idle time can be read (default 5-minute threshold).
 const PROBE: Effect = Effect::OpenIdleSource(std::time::Duration::from_mins(5));
 
@@ -24,6 +26,7 @@ fn every_window_uses_the_desktop_entry_id() {
         WindowKind::Welcome,
         WindowKind::Idle,
         WindowKind::Month,
+        WindowKind::Update,
     ] {
         assert_eq!(
             window_settings(kind).platform_specific.application_id,

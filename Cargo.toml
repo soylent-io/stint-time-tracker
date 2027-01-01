@@ -8,6 +8,7 @@ authors = ["Maxim Khon, soylent.io"]
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
+repository = "https://github.com/soylent-io/stint-time-tracker"
 publish = false
 
 [workspace.dependencies]
@@ -31,6 +32,9 @@ iced_test = { git = "https://github.com/soylent-io/iced", tag = "v26.12.0-rc5" }
 if-watch = { version = "3", features = ["tokio"] }
 interprocess = "2"
 keyring-core = "1"
+# App updates: the app only verifies; `minisign` signs (xtask and tests).
+minisign = "0.11"
+minisign-verify = "0.3.2"
 # rustls with the ring provider (no C/CMake toolchain beyond cc; installed by `tt_core::http::client`).
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form", "query", "http2", "charset"] }
 rusqlite = { version = "0.43", features = ["bundled"] }

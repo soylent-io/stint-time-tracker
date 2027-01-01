@@ -108,6 +108,27 @@ fn macos_and_windows_templates_take_identity_from_cargo() {
     );
 }
 
+#[test]
+fn msi_supports_the_updater() {
+    use tt_platform::update::{MSI_FOLDER, MSI_KEY, MSI_RELAUNCH};
+    let wxs = repo_file("packaging/windows/main.wxs");
+    let line = |id: &str| {
+        wxs.lines()
+            .find(|l| l.contains(id))
+            .unwrap_or_else(|| panic!("main.wxs lacks {id}"))
+    };
+    let folder = line(&format!("Name=\"{MSI_FOLDER}\""));
+    assert!(folder.contains(&format!("Root=\"HKCU\" Key=\"{MSI_KEY}\"")));
+    assert!(folder.contains("Value=\"[INSTALLFOLDER]\""));
+    line(&format!(
+        "<Property Id=\"{MSI_RELAUNCH}\" Secure=\"yes\" />"
+    ));
+    let relaunch = line("<Custom Action=\"Relaunch\"");
+    assert!(relaunch.contains(&format!(
+        "After=\"InstallFinalize\" Condition=\"{MSI_RELAUNCH} AND NOT REMOVE\""
+    )));
+}
+
 /// Both take the version from the workspace when they are built.
 #[test]
 fn mobile_projects_use_identity() {

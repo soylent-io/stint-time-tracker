@@ -1,9 +1,11 @@
 //! Developer tasks. `cargo xtask footprint` measures the release build against
 //! the footprint targets in `openspec/config.yaml`; `cargo xtask size-report`
-//! checks only a binary's size (CI).
+//! checks only a binary's size (CI); `cargo xtask update-manifest` signs a
+//! release's installers for the app's updater.
 
 mod size_report;
 mod targets;
+mod update_manifest;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode};
@@ -19,6 +21,7 @@ use targets::{Measurements, Targets, fmt_mb};
 const USAGE: &str =
     "usage: cargo xtask footprint [--no-build] [--bin PATH] [--settle-secs N] [--cpu-secs N]
        cargo xtask size-report [--installer] FILE [LABEL]
+       cargo xtask update-manifest DIR TAG
 
 Builds the release binary, launches it in the background with a throwaway
 profile, and reports against the targets in openspec/config.yaml:
@@ -29,7 +32,11 @@ profile, and reports against the targets in openspec/config.yaml:
 
 size-report writes FILE's size against the binary target (installer target with
 --installer) as Markdown to $GITHUB_STEP_SUMMARY (stdout without it) and warns
-above the target.";
+above the target.
+
+update-manifest signs the desktop installers in DIR and writes latest.json and
+its signature there. The key is in $UPDATE_SIGNING_KEY, its password in
+$UPDATE_SIGNING_KEY_PASSWORD (empty for a key without one).";
 
 struct Options {
     build: bool,
@@ -80,6 +87,9 @@ fn main() -> ExitCode {
                 }
                 _ => Err(USAGE.to_owned()),
             }
+        }
+        Some((task, [dir, tag])) if task == "update-manifest" => {
+            update_manifest::run(Path::new(dir), tag, &workspace_root())
         }
         _ => {
             eprintln!("{USAGE}");

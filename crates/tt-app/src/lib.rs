@@ -71,6 +71,7 @@ fn run_ui(
                 idle_tick_file: None,
                 phone_state_file: None,
                 session_watch: None,
+                updates: None,
             };
             platform(&mut deps);
             let (mut app, effects) = App::boot(deps);

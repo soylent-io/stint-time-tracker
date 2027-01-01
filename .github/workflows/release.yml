@@ -28,6 +28,16 @@ jobs:
       - name: Install toolchain
         run: rustup toolchain install
       - run: scripts/check-version-tag.sh "$GITHUB_REF_NAME"
+      - name: Update key
+        env:
+          HAS_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
+        run: |
+          if [[ ! -f packaging/update-signing.pub ]]; then
+            echo "::warning::No packaging/update-signing.pub: this release offers no app updates (docs/release.md)"
+          elif [[ "$HAS_KEY" != true ]]; then
+            echo "::error::packaging/update-signing.pub needs the secret UPDATE_SIGNING_KEY (docs/release.md)"
+            exit 1
+          fi
 
   build:
     needs: verify-version
@@ -155,6 +165,20 @@ jobs:
           path: dist
           pattern: installer-*
           merge-multiple: true
+      - if: hashFiles('packaging/update-signing.pub') != ''
+        uses: ./.github/actions/linux-deps
+      # Built before the step that has the secrets; signing in a debug build takes a minute.
+      - name: Build the update signer
+        if: hashFiles('packaging/update-signing.pub') != ''
+        run: |
+          rustup toolchain install
+          cargo build --release --locked -p xtask
+      - name: Update manifest
+        if: hashFiles('packaging/update-signing.pub') != ''
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.UPDATE_SIGNING_KEY_PASSWORD }}
+        run: target/release/xtask update-manifest dist "$GITHUB_REF_NAME"
       - name: Checksums
         working-directory: dist
         run: |

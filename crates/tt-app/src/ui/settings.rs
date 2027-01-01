@@ -24,6 +24,7 @@ pub const SHOW_SECONDS: &str = "Show seconds";
 pub const SHOW_PROJECT: &str = "Show project name in menu bar";
 /// Label of the working day's length (with the experimental goal).
 pub const WORK_DAY: &str = "Working day";
+pub const AUTO_UPDATE_CHECK: &str = "Check for updates automatically";
 pub const USE_BREAKS: &str = "Use breaks";
 pub const ON_RETURN: &str = "On return";
 /// Before the idle threshold.
@@ -57,6 +58,7 @@ pub const NOTIFICATIONS_OFF: &str = "Notifications are off for Stint: it does no
 pub const IDLE_AS_BREAK: &str =
     "Record idle time as break (Stop, then Ask to continue or Continue)";
 
+#[allow(clippy::struct_excessive_bools)] // independent flags
 pub struct SettingsView<'a> {
     pub settings: &'a Settings,
     /// Mobile has no start at login and no "Away from the computer"; only
@@ -72,6 +74,8 @@ pub struct SettingsView<'a> {
     pub breaks_supported: bool,
     /// No tray icon: why, and how to get one.
     pub tray_hint: Option<String>,
+    /// The app updates itself (not on mobile).
+    pub updates: bool,
     pub start_at_login_error: Option<&'a str>,
     pub save_error: Option<&'a str>,
     pub core: &'a AppState,
@@ -156,6 +160,22 @@ fn general<'a>(view: &SettingsView<'a>) -> Element<'a, Message> {
                     StatusSetting::ShowProject,
                 ));
         }
+    }
+    if view.updates {
+        col = col.push(
+            row![
+                check(
+                    view.settings.auto_update_check,
+                    AUTO_UPDATE_CHECK,
+                    STYLE.text_size,
+                    Message::AutoUpdateCheck,
+                ),
+                small_button(super::update::CHECK).on_press(Message::CheckForUpdates),
+            ]
+            .spacing(STYLE.spacing)
+            .align_y(Alignment::Center)
+            .boxed(),
+        );
     }
     if view.notifications_off {
         col = col.push(warning(NOTIFICATIONS_OFF, STYLE.small_text_size));

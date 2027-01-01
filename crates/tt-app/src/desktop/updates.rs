@@ -1,0 +1,183 @@
+//! [`Updates`] on macOS, Windows and Linux.
+
+use std::path::PathBuf;
+
+use futures::FutureExt;
+use futures::future::BoxFuture;
+use tt_core::dirs::{APP_ID, AppDirs};
+use tt_core::http::download_client;
+use tt_core::update::{MANIFEST, Version, fetch};
+use tt_platform::update::{
+    self, AppNames, InstallError, InstallKind, Installed, ThisComputer, install_kind,
+};
+
+use crate::app::{Checked, Update, Updates};
+use crate::ui::{APP_NAME, SHORT_NAME};
+
+/// From `packaging/update-signing.pub` (build.rs); empty without the file.
+const KEY: &str = env!("STINT_UPDATE_KEY");
+/// The newest release that is not a pre-release.
+const RELEASE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest/download/");
+const NAMES: AppNames = AppNames {
+    name: APP_NAME,
+    package: SHORT_NAME,
+    id: APP_ID,
+};
+const NOT_INSTALLED: &str = "The update could not be installed. The log has the details.";
+
+#[derive(Debug, Clone)]
+pub struct Desktop {
+    url: String,
+    /// Set with another `url`: for tests between release candidates.
+    prereleases: bool,
+    key: Option<fetch::PublicKey>,
+    /// Emptied before each check and download.
+    dir: PathBuf,
+}
+
+impl Desktop {
+    /// `url`: a manifest to use instead of the newest release's.
+    pub fn new(dirs: &AppDirs, url: Option<String>) -> Self {
+        Self {
+            prereleases: url.is_some(),
+            url: url.unwrap_or_else(|| format!("{RELEASE}{MANIFEST}")),
+            key: (!KEY.is_empty()).then(|| fetch::public_key(KEY).expect("checked by build.rs")),
+            dir: dirs.data_dir.join("updates"),
+        }
+    }
+
+    /// Checks for the app installed as `kind`; `None`: not by an installer.
+    async fn check_for(self, kind: Option<InstallKind>) -> Result<Checked, String> {
+        let (Some(kind), Some(key)) = (kind, self.key) else {
+            return Ok(Checked::Unavailable);
+        };
+        let manifest = fetch::manifest(&download_client(), &self.url, &key)
+            .await
+            .map_err(|e| logged(&e))?;
+        let Some(manifest) = manifest else {
+            tracing::info!(url = self.url, "no update manifest published");
+            return Ok(Checked::UpToDate);
+        };
+        let offer = manifest
+            .offer(
+                Version::current(),
+                &kind.manifest_key(std::env::consts::ARCH),
+                self.prereleases,
+            )
+            .inspect_err(|e| tracing::warn!(error = e, "update"))?;
+        Ok(offer.map_or(Checked::UpToDate, |offer| {
+            Checked::Newer(Update { offer, kind })
+        }))
+    }
+}
+
+fn logged(e: &fetch::Error) -> String {
+    tracing::warn!(error = ?e, "update");
+    e.to_string()
+}
+
+impl Updates for Desktop {
+    fn check(&self) -> BoxFuture<'static, Result<Checked, String>> {
+        let this = self.clone();
+        async move {
+            let dir = this.dir.clone();
+            // Off the async threads: on Linux it asks the package manager.
+            let kind = tokio::task::spawn_blocking(move || {
+                // The installer of the update that led to this version.
+                fetch::clean(&dir);
+                install_kind(&NAMES)
+            });
+            this.check_for(kind.await.ok().flatten()).await
+        }
+        .boxed()
+    }
+
+    fn download(
+        &self,
+        Update { offer, kind }: Update,
+        mut progress: Box<dyn FnMut(u8) + Send>,
+    ) -> BoxFuture<'static, Result<PathBuf, String>> {
+        let this = self.clone();
+        async move {
+            let key = this.key.ok_or(NOT_INSTALLED)?;
+            let size = offer.artifact.size.max(1);
+            let mut shown = 0;
+            let progress = move |bytes: u64| {
+                let percent = u8::try_from(bytes * 100 / size).unwrap_or(100);
+                if percent != shown {
+                    shown = percent;
+                    progress(percent);
+                }
+            };
+            fetch::download(
+                &download_client(),
+                &offer,
+                &key,
+                &this.dir,
+                kind.extension(),
+                progress,
+            )
+            .await
+            .map_err(|e| logged(&e))
+        }
+        .boxed()
+    }
+
+    fn install(
+        &self,
+        kind: InstallKind,
+        file: PathBuf,
+    ) -> BoxFuture<'static, Result<Installed, String>> {
+        async move {
+            tokio::task::spawn_blocking(move || {
+                update::install(&ThisComputer, &kind, &file, &NAMES).map_err(|e| {
+                    tracing::error!(error = ?e, "installing the update failed");
+                    match e {
+                        InstallError::Failed(_) => NOT_INSTALLED.to_owned(),
+                        InstallError::Unverified(_) => fetch::UNVERIFIED.to_owned(),
+                    }
+                })
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        .boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn releases_are_on_github() {
+        let desktop = Desktop::new(&AppDirs::in_profile("/p".as_ref()), None);
+        assert_eq!(
+            desktop.url,
+            "https://github.com/soylent-io/stint-time-tracker/releases/latest/download/latest.json"
+        );
+        assert!(!desktop.prereleases);
+    }
+
+    #[tokio::test]
+    async fn builds_without_installer_or_key_make_no_request() {
+        let key = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        let check = |key: Option<&str>, kind| {
+            Desktop {
+                key: key.map(|key| fetch::public_key(key).unwrap()),
+                // Port 9 (discard): any request fails.
+                ..Desktop::new(
+                    &AppDirs::in_profile("/nowhere".as_ref()),
+                    Some("http://127.0.0.1:9/latest.json".into()),
+                )
+            }
+            .check_for(kind)
+        };
+        assert_eq!(check(Some(key), None).await, Ok(Checked::Unavailable));
+        assert_eq!(
+            check(None, Some(InstallKind::Msi)).await,
+            Ok(Checked::Unavailable)
+        );
+        assert!(check(Some(key), Some(InstallKind::Msi)).await.is_err());
+    }
+}

@@ -10,14 +10,14 @@
    git tag v<version> && git push origin v<version>
    ```
 3. The workflow runs:
-   - `verify-version`: the tag must equal `v` + the app version (`scripts/check-version-tag.sh`), otherwise nothing is built.
+   - `verify-version`: the tag must equal `v` + the app version (`scripts/check-version-tag.sh`), and the [update key](#update-signing) must have its secret, otherwise nothing is built.
    - `build`: GitHub-hosted runners build `stint_<version>_macos_arm64.dmg`, `…_macos_x86_64.dmg`, `…_windows_x86_64.msi`, `…_linux_x86_64.deb` and `…_linux_x86_64.rpm` (`-unsigned` added where signing credentials are missing). Both `.dmg` files are built on Apple Silicon (`macos-latest`), x86_64 cross-compiled; `package-macos.sh` checks the binary's architecture.
    - `android`: builds `stint_<version>_android_universal.apk` (`-debug-signed` added without credentials). The app bundle for Google Play (`.aab`) is the workflow artifact `android-bundle`, not a release asset.
    - `ios`: builds the app, not yet signed.
-   - `publish`: writes `SHA256SUMS`, checks it, and creates the draft release with generated notes. It runs only when every build succeeded.
+   - `publish`: signs the desktop installers for the app's updater (`latest.json` and `latest.json.minisig`), writes `SHA256SUMS`, checks it, and creates the draft release with generated notes. It runs only when every build succeeded.
    - `testflight`: signs and uploads the iOS app. Without `APPLE_TESTFLIGHT` it does not run, and the `ios` job says "TestFlight upload skipped".
    - Release candidates: the draft is marked **pre-release**. The macOS bundle and the MSI carry `X.Y.Z` (they accept only numbers), so the final `X.Y.Z` MSI installs over the candidate (and, the other way round, a candidate MSI also installs over the final without a downgrade warning); `.deb` and `.rpm` use `X.Y.Z~rcN`, which sorts before `X.Y.Z`. File names keep `X.Y.Z-rcN`.
-4. Open the draft under Releases and check the assets and notes. Start the TestFlight build on a phone: CI builds the iOS app but never starts it. Then click **Publish**.
+4. Open the draft under Releases and check the assets and notes. Start the TestFlight build on a phone: CI builds the iOS app but never starts it. Then click **Publish**. Installed apps find a final release from then on; they ignore pre-releases.
 
 A run that fails before `testflight` leaves no release. Fix the cause, delete the tag (`git push --delete origin v<version>`, `git tag -d v<version>`) and tag again. If only `testflight` failed, re-run that job. TestFlight takes each version only once: after an upload, a change of the code needs a new version.
 
@@ -69,6 +69,32 @@ Put `openssl base64 -A -in stint.p12`, the password and the alias `stint` into `
 For Google Play, Google makes its own key for a new app, and then the Play version and the APK cannot update each other. Before the first release to open testing or production, use **Manage Play app signing → Change key** in the Play Console to give it this key. Google Play also has to accept the permission `USE_EXACT_ALARM`, which it allows only for apps such as timers and calendars.
 
 A `-debug-signed` APK has a key made on the build machine. It cannot be updated by another build, so don't give it to users.
+
+## Update signing
+
+Installed desktop apps take an update only if it is signed with the key whose public half, `packaging/update-signing.pub`, was built into them ([Updates](updates.md)). This is separate from the signatures above. Without that file, builds offer no updates and releases get no `latest.json`.
+
+Make the key once, with minisign 2:
+
+```bash
+scripts/gen-update-key.sh
+```
+
+It asks for a password, keeps the secret key in `~/.config/stint-dev/update-key`, writes `packaging/update-signing.pub` (commit it) and uploads the secrets `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_PASSWORD`. Keep the secret key file and its password in two safe places outside this repository (a password manager, an offline copy): when the key is lost, every user has to install the next version by hand.
+
+To check a release by hand: `minisign -V -p packaging/update-signing.pub -m latest.json -x latest.json.minisig` (minisign 2).
+
+**Changing the key**, while you still have the old one:
+
+1. Move the old key folder away and keep the old public key next to the new one: `git mv packaging/update-signing.pub packaging/update-signing-old.pub`. Run `scripts/gen-update-key.sh --no-upload` and commit both files.
+2. Make a final release. It contains the new key but is still signed with the old one, the only one installed apps know; the workflow sees this from `update-signing-old.pub`.
+3. Delete `update-signing-old.pub` and upload the new key and its password as the secrets (`gh secret set UPDATE_SIGNING_KEY < <key file>`, `gh secret set UPDATE_SIGNING_KEY_PASSWORD`). Later releases use them. An app that skipped the release of step 2 has to be updated by hand.
+
+If the key is stolen, whoever has it can sign an update that installed apps accept. Make a new key at once, without step 2, and tell users to install the new version by hand.
+
+### Testing an update between release candidates
+
+Start the older candidate with `STINT_UPDATE_URL` set to the newer one's `latest.json`. It has to be reachable without signing in, so publish the pre-release, or serve its files yourself.
 
 ## Mobile versions
 

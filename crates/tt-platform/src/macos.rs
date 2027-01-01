@@ -30,6 +30,8 @@ pub enum AppEvent {
     TerminateRequested,
     /// "About" in the app menu.
     About,
+    /// "Check for Updates…" in the app menu.
+    CheckForUpdates,
     /// "Settings…" in the app menu.
     Settings,
 }
@@ -59,6 +61,10 @@ extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &AnyObject) -> u
 
 extern "C-unwind" fn show_about(_: &AnyObject, _: Sel, _: &AnyObject) {
     emit(AppEvent::About);
+}
+
+extern "C-unwind" fn check_for_updates(_: &AnyObject, _: Sel, _: &AnyObject) {
+    emit(AppEvent::CheckForUpdates);
 }
 
 extern "C-unwind" fn show_settings(_: &AnyObject, _: Sel, _: &AnyObject) {
@@ -130,6 +136,7 @@ pub fn install_app_hooks(handler: impl Fn(AppEvent) + Send + Sync + 'static) {
                 sel!(stintShowAbout:),
                 show_about as extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
             ),
+            (sel!(stintCheckForUpdates:), check_for_updates),
             (sel!(stintShowSettings:), show_settings),
         ] {
             add_method(
@@ -142,8 +149,8 @@ pub fn install_app_hooks(handler: impl Fn(AppEvent) + Send + Sync + 'static) {
     }
 }
 
-/// Adds "Settings…" to winit's app menu and lets "About" send
-/// [`AppEvent::About`]. Call once the event loop runs, after
+/// Adds "Check for Updates…" and "Settings…" to winit's app menu and lets
+/// "About" send [`AppEvent::About`]. Call once the event loop runs, after
 /// [`install_app_hooks`].
 pub fn extend_app_menu() {
     let menu = MainThreadMarker::new().and_then(|mtm| {
@@ -163,18 +170,24 @@ pub fn extend_app_menu() {
         return;
     };
     // Without a target, actions reach the application delegate.
-    // SAFETY: both selectors are added to it, with the sender as argument.
-    let settings = unsafe {
-        item.setAction(Some(sel!(stintShowAbout:)));
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            mtm.alloc(),
-            ns_string!("Settings…"),
-            Some(sel!(stintShowSettings:)),
-            ns_string!(","),
-        )
+    // SAFETY: the selectors are added to it, with the sender as argument.
+    unsafe { item.setAction(Some(sel!(stintShowAbout:))) };
+    let item = |title, action, key| unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), title, Some(action), key)
     };
-    menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), about + 1);
-    menu.insertItem_atIndex(&settings, about + 2);
+    let updates = item(
+        ns_string!("Check for Updates…"),
+        sel!(stintCheckForUpdates:),
+        ns_string!(""),
+    );
+    let settings = item(
+        ns_string!("Settings…"),
+        sel!(stintShowSettings:),
+        ns_string!(","),
+    );
+    menu.insertItem_atIndex(&updates, about + 1);
+    menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), about + 2);
+    menu.insertItem_atIndex(&settings, about + 3);
 }
 
 /// Lets a pending [`AppEvent::TerminateRequested`] proceed; the process then exits.

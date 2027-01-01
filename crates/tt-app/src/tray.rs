@@ -3,6 +3,7 @@
 use tt_core::breaks;
 use tt_core::model::{BreakType, TimeEntry};
 use tt_core::timer::RecentProject;
+use tt_core::update::Version;
 use tt_core::worker::AppState;
 use tt_platform::tray::{MenuItem, TrayMenu, Unavailable};
 
@@ -25,7 +26,19 @@ pub enum MenuAction {
     Month,
     Settings,
     About,
+    /// Check for updates, or show the one that was found.
+    Update,
     Quit,
+}
+
+/// The menu item for updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateItem {
+    /// This app does not update itself.
+    Hidden,
+    Check,
+    /// This version was found.
+    Install(Version),
 }
 
 const SUMMARY: &str = "summary";
@@ -44,7 +57,7 @@ const POMODORO: &str = "pomodoro";
 const POMODORO_START: &str = "pomodoro-start";
 const POMODORO_SKIP: &str = "pomodoro-skip";
 const POMODORO_STOP: &str = "pomodoro-stop";
-const CHECK_UPDATES: &str = "check-updates";
+const UPDATE: &str = "update";
 const QUIT: &str = "quit";
 
 impl MenuAction {
@@ -56,6 +69,7 @@ impl MenuAction {
             MONTH => Self::Month,
             SETTINGS => Self::Settings,
             ABOUT => Self::About,
+            UPDATE => Self::Update,
             QUIT => Self::Quit,
             END_BREAK => Self::EndBreak,
             POMODORO_START => Self::Pomodoro(ui::pomodoro::Msg::Start),
@@ -175,15 +189,23 @@ fn pomodoro_item(pomodoro: Option<bool>) -> MenuItem {
     }
 }
 
+fn update_item(update: UpdateItem) -> MenuItem {
+    match update {
+        UpdateItem::Hidden => MenuItem::action(UPDATE, ui::update::CHECK, false).hidden(),
+        UpdateItem::Check => MenuItem::action(UPDATE, ui::update::CHECK, true),
+        UpdateItem::Install(v) => MenuItem::action(UPDATE, format!("Update to {v}…"), true),
+    }
+}
+
 /// The tray menu: Open Stint and the summary, then Start…, Start recent ▸, Stop, the
 /// break item (with `breaks`), the Pomodoro item, This month, Settings,
-/// About, Quit.
-/// Check for updates stays hidden until its feature exists.
+/// About, the update item, Quit.
 pub fn menu(
     state: &AppState,
     time: ui::TimeFormat,
     breaks: &[BreakType],
     pomodoro: Option<bool>,
+    update: UpdateItem,
 ) -> TrayMenu {
     let mut start_items: Vec<_> = state
         .recent
@@ -211,7 +233,7 @@ pub fn menu(
         MenuItem::action(MONTH, ui::month::NAME, true),
         MenuItem::action(SETTINGS, "Settings…", true),
         MenuItem::action(ABOUT, "About Stint", true),
-        MenuItem::action(CHECK_UPDATES, "Check for updates…", false).hidden(),
+        update_item(update),
         MenuItem::separator(),
         MenuItem::action(QUIT, "Quit", true),
     ]);
@@ -258,6 +280,16 @@ mod tests {
 
     use super::*;
 
+    /// Without an update item.
+    fn menu(
+        state: &AppState,
+        time: ui::TimeFormat,
+        breaks: &[BreakType],
+        pomodoro: Option<bool>,
+    ) -> TrayMenu {
+        super::menu(state, time, breaks, pomodoro, UpdateItem::Hidden)
+    }
+
     const SUMMARY_INDEX: usize = 1;
     const START_INDEX: usize = 4;
     const STOP_INDEX: usize = 5;
@@ -294,7 +326,7 @@ mod tests {
                 ("This month", true, true),
                 ("Settings…", true, true),
                 ("About Stint", true, true),
-                ("Check for updates…", false, false),
+                ("Check for Updates…", false, false),
                 ("Quit", true, true),
             ]
         );
@@ -499,5 +531,30 @@ mod tests {
             MenuAction::parse(POMODORO_START),
             Some(MenuAction::Pomodoro(ui::pomodoro::Msg::Start))
         );
+    }
+
+    #[test]
+    fn update_item_after_about() {
+        for (update, label) in [
+            (UpdateItem::Check, "Check for Updates…"),
+            (
+                UpdateItem::Install("26.12.1".parse().unwrap()),
+                "Update to 26.12.1…",
+            ),
+        ] {
+            let time = ui::TimeFormat::default();
+            let menu = super::menu(&AppState::default(), time, &[], None, update);
+            let labels = labels(&menu);
+            assert_eq!(
+                labels[labels.len() - 3..],
+                [
+                    ("About Stint", true, true),
+                    (label, true, true),
+                    ("Quit", true, true)
+                ]
+            );
+            let item = menu.items.iter().find(|i| i.label == label).unwrap();
+            assert_eq!(MenuAction::parse(&item.id), Some(MenuAction::Update));
+        }
     }
 }

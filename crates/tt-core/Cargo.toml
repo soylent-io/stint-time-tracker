@@ -12,6 +12,8 @@ license.workspace = true
 test-support = []
 # HTTP helpers for provider crates (`tt_core::http`).
 http = ["dep:reqwest", "dep:rustls", "dep:webpki-root-certs"]
+# Fetching and verifying app updates (desktop).
+update = ["http", "dep:minisign-verify"]
 
 [dependencies]
 async-trait.workspace = true
@@ -21,6 +23,7 @@ fastrand.workspace = true
 futures.workspace = true
 if-watch.workspace = true
 keyring-core.workspace = true
+minisign-verify = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rusqlite.workspace = true
@@ -37,8 +40,10 @@ uuid.workspace = true
 webpki-root-certs = { version = "1", optional = true }
 
 [dev-dependencies]
+minisign.workspace = true
 tokio = { workspace = true, features = ["test-util", "rt-multi-thread"] }
 tracing-subscriber.workspace = true
+wiremock.workspace = true
 
 [lints]
 workspace = true

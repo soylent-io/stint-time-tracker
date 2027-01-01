@@ -16,7 +16,7 @@ Settings and logs live in your user data folders and are kept on uninstall, exce
 
 1. Download `stint_<version>_macos_arm64.dmg` (Apple silicon) or `…_macos_x86_64.dmg` (Intel).
 2. Open the `.dmg` and drag **Stint - Time Tracker** onto **Applications**.
-3. Start it from Applications or Launchpad.
+3. Start it from Applications or Launchpad. From then on it [updates itself](updates.md).
 
 **Unsigned build (`-unsigned.dmg`):** macOS blocks the first launch ("cannot be opened because Apple cannot check it for malicious software"). In Finder, right-click (or Control-click) the app in Applications, choose **Open**, then **Open** again. On macOS 15 and later, if there is no Open button: try to open the app once, then go to **System Settings → Privacy & Security**, click **Open Anyway** next to the message about Stint, and confirm. This is needed only once.
 
@@ -28,7 +28,7 @@ Settings and logs live in your user data folders and are kept on uninstall, exce
 2. Run it. It installs for your user only, to `%LOCALAPPDATA%\Programs\Stint`, and needs no administrator rights.
 3. Start **Stint - Time Tracker** from the Start menu.
 
-A newer `.msi` replaces the installed version; Installed apps keeps one entry.
+Stint [updates itself](updates.md). A newer `.msi` also replaces the installed version; Installed apps keeps one entry.
 
 **Unsigned build (`-unsigned.msi`):** Microsoft Defender SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**.
 
@@ -74,5 +74,7 @@ sudo dnf install ./stint_<version>_linux_x86_64.rpm
 The package installs `/usr/bin/stint`, the desktop entry (**Stint - Time Tracker** in the application launcher), icons and AppStream metadata, and pulls in the runtime libraries.
 
 Remove it with `sudo apt remove stint` or `sudo dnf remove stint`.
+
+Stint tells you about [new versions](updates.md); install them the same way.
 
 Packages are not signed yet; they will be once there is a package repository.

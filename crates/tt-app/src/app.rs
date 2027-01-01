@@ -21,6 +21,7 @@ use tt_platform::background::ExtraTime;
 use tt_platform::notify::{self, Permission};
 use tt_platform::single_instance::InstanceHandle;
 use tt_platform::tray::{Recorder, Status, StatusChange, Tray, TrayEvent, TrayMenu, Unavailable};
+use tt_platform::update::{AfterQuit, InstallKind, Installed};
 
 use crate::tray::MenuAction;
 use crate::ui::connect::{self, Flow};
@@ -48,16 +49,19 @@ pub enum WindowKind {
     About,
     /// Month summary.
     Month,
+    /// App updates (desktop).
+    Update,
 }
 
 impl WindowKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Main,
         Self::Settings,
         Self::Welcome,
         Self::Idle,
         Self::About,
         Self::Month,
+        Self::Update,
     ];
 
     /// For window titles and the header of a mobile screen.
@@ -69,6 +73,7 @@ impl WindowKind {
             Self::Idle => "Away",
             Self::About => "About",
             Self::Month => ui::month::NAME,
+            Self::Update => "Update",
         }
     }
 }
@@ -152,6 +157,17 @@ pub enum Message {
     OpenMonth,
     /// Open (or focus) the About window.
     OpenAbout,
+    /// "Check for Updates…" in the macOS app menu and Settings.
+    CheckForUpdates,
+    /// An automatic check may be due.
+    UpdateTick,
+    UpdateChecked(Box<Result<Checked, String>>),
+    Update(ui::update::Msg),
+    /// Percent of the download.
+    UpdateProgress(u8),
+    UpdateDownloaded(Result<std::path::PathBuf, String>),
+    UpdateInstalled(Result<Installed, String>),
+    AutoUpdateCheck(bool),
     /// Connection status clicked: check now and push pending changes.
     RetryNow,
     DismissNotice,
@@ -199,6 +215,12 @@ pub enum Effect {
     ReplyTerminate,
     ApplyStartAtLogin(bool),
     OpenUrl(String),
+    CheckForUpdates,
+    DownloadUpdate(Update),
+    /// Install the downloaded file.
+    InstallUpdate(InstallKind, std::path::PathBuf),
+    /// Start the installer or the new version; the process ends next.
+    StartAfterQuit(AfterQuit),
     /// Deliver [`Message::CreateTray`] once the event loop runs.
     CreateTray,
     /// Open the input idle source for this threshold.
@@ -264,6 +286,7 @@ struct Windows {
     idle: WindowState,
     about: WindowState,
     month: WindowState,
+    update: WindowState,
 }
 
 impl Windows {
@@ -275,6 +298,7 @@ impl Windows {
             WindowKind::Idle => self.idle,
             WindowKind::About => self.about,
             WindowKind::Month => self.month,
+            WindowKind::Update => self.update,
         }
     }
 
@@ -286,6 +310,7 @@ impl Windows {
             WindowKind::Idle => self.idle = state,
             WindowKind::About => self.about = state,
             WindowKind::Month => self.month = state,
+            WindowKind::Update => self.update = state,
         }
     }
 
@@ -365,6 +390,8 @@ pub struct Deps {
     pub phone_state_file: Option<std::path::PathBuf>,
     /// Keeps sleep/lock events coming.
     pub session_watch: Option<tt_platform::idle::SessionWatch>,
+    /// `None` on mobile.
+    pub updates: Option<Arc<dyn Updates>>,
 }
 
 impl Deps {
@@ -389,6 +416,7 @@ impl Deps {
             idle_tick_file: None,
             phone_state_file: None,
             session_watch: None,
+            updates: None,
         }
     }
 }
@@ -466,6 +494,7 @@ pub struct App {
     /// Ends with the app, except on mobile (see [`background::Background`]).
     pomodoro: tt_core::pomodoro::Pomodoro,
     background: background::Background,
+    update: update::State,
 }
 
 impl App {
@@ -479,6 +508,7 @@ impl App {
                 idle: WindowState::Closed,
                 about: WindowState::Closed,
                 month: WindowState::Closed,
+                update: WindowState::Closed,
             },
             screens: vec![],
             lifecycle: Lifecycle::Running,
@@ -529,6 +559,7 @@ impl App {
             overrun: tt_core::breaks::Overrun::default(),
             pomodoro: background.pomodoro(),
             background,
+            update: update::State::new(deps.updates),
         }
     }
 
@@ -903,6 +934,21 @@ impl App {
             Message::OpenSettings => self.show(WindowKind::Settings),
             Message::OpenMonth => self.show(WindowKind::Month),
             Message::OpenAbout => self.show(WindowKind::About),
+            Message::CheckForUpdates => self.check_for_updates(),
+            Message::UpdateTick => self.on_update_tick(),
+            Message::UpdateChecked(checked) => self.on_update_checked(*checked),
+            Message::Update(msg) => self.on_update(msg),
+            Message::UpdateProgress(percent) => {
+                self.on_update_progress(percent);
+                vec![]
+            }
+            Message::UpdateDownloaded(file) => self.on_update_downloaded(file),
+            Message::UpdateInstalled(installed) => self.on_update_installed(installed),
+            Message::AutoUpdateCheck(on) => {
+                self.settings.auto_update_check = on;
+                self.save_settings();
+                vec![]
+            }
             Message::RetryNow => {
                 self.send(Command::RetryNow);
                 vec![]
@@ -1312,12 +1358,14 @@ impl App {
     fn refresh_tray(&mut self) {
         let breaks = self.break_types();
         let pomodoro = self.pomodoro_view().map(|(phase, _)| phase.is_some());
+        let update = self.update.tray_item();
         if let TrayState::Present(tray) = &mut self.tray {
             let menu = tray::menu(
                 &self.core_state,
                 self.options.time_format,
                 &breaks,
                 pomodoro,
+                update,
             );
             if self.tray_menu.as_ref() != Some(&menu) {
                 tray.set_menu(&menu);
@@ -1434,6 +1482,7 @@ impl App {
             MenuAction::StartForm => self.open_start(),
             MenuAction::Month => self.show(WindowKind::Month),
             MenuAction::About => self.show(WindowKind::About),
+            MenuAction::Update => self.show_update(),
             MenuAction::OpenWindow => self.show(WindowKind::Main),
             MenuAction::Settings => self.show(WindowKind::Settings),
             MenuAction::Quit => self.quit(),
@@ -1541,6 +1590,7 @@ impl App {
                 }
             }
             WindowKind::About => {}
+            WindowKind::Update => self.update.leave(),
             WindowKind::Month => self.send(Command::MonthClosed),
             // Closing the prompt without an answer leaves the entry ended.
             WindowKind::Idle => {
@@ -1609,11 +1659,13 @@ impl App {
         self.lifecycle = Lifecycle::Done;
         // Removes the icon before the process exits.
         self.tray = TrayState::None;
-        if self.terminate_pending {
-            vec![Effect::ReplyTerminate]
+        let mut effects: Vec<_> = self.update.after_quit().into_iter().collect();
+        effects.push(if self.terminate_pending {
+            Effect::ReplyTerminate
         } else {
-            vec![Effect::Exit]
-        }
+            Effect::Exit
+        });
+        effects
     }
 
     /// A window of `kind` is being created with `id`.
@@ -1624,6 +1676,7 @@ impl App {
     }
 
     /// Turns effects into iced tasks.
+    #[allow(clippy::too_many_lines)] // one arm per effect
     pub fn perform(&mut self, effects: Vec<Effect>) -> Task<Message> {
         Task::batch(effects.into_iter().map(|effect| {
             match effect {
@@ -1717,6 +1770,15 @@ impl App {
                     let _ = (visible, activate);
                     Task::none()
                 }
+                Effect::CheckForUpdates => self.update.check_task(),
+                Effect::DownloadUpdate(update) => self.update.download_task(update),
+                Effect::InstallUpdate(kind, file) => self.update.install_task(kind, file),
+                Effect::StartAfterQuit(after_quit) => {
+                    if let Err(e) = after_quit.spawn() {
+                        tracing::error!(error = %e, "starting the new version failed");
+                    }
+                    Task::none()
+                }
                 Effect::OpenUrl(url) => {
                     if let Err(e) = tt_platform::links::open(&url) {
                         tracing::warn!(%url, error = %e, "opening link failed");
@@ -1793,6 +1855,9 @@ impl App {
             };
             iced::time::every(every).map(|_| Message::Tick)
         });
+        let updates = self
+            .checks_for_updates()
+            .then(|| Subscription::run(update::ticks));
         Subscription::batch(
             [core]
                 .into_iter()
@@ -1803,7 +1868,8 @@ impl App {
                 .chain(idle_poll)
                 .chain(break_due)
                 .chain(pomodoro_due)
-                .chain(tick),
+                .chain(tick)
+                .chain(updates),
         )
     }
 
@@ -1830,6 +1896,7 @@ impl App {
                     TrayState::Absent(reason) => Some(tray::no_tray_hint(reason)),
                     _ => None,
                 },
+                updates: self.update.is_offered(),
                 start_at_login_error: self.start_at_login_error.as_deref(),
                 save_error: self.save_error.as_deref(),
                 core: &self.core_state,
@@ -1853,6 +1920,9 @@ impl App {
                 self.settings.experimental.goal(),
                 self.now,
             ),
+            WindowKind::Update => {
+                ui::update::window(&self.update.phase, self.core_state.running.is_some())
+            }
             WindowKind::Main => ui::main_window(ui::MainView {
                 core: &self.core_state,
                 app_commands: match self.tray {
@@ -1919,6 +1989,7 @@ fn window_settings(kind: WindowKind) -> window::Settings {
         WindowKind::Idle => (ui::idle_prompt::size(false), None),
         WindowKind::About => (ui::about::size(), None),
         WindowKind::Month => (ui::month::size(false), None),
+        WindowKind::Update => (ui::update::size(), None),
     };
     window::Settings {
         size,
@@ -2018,3 +2089,6 @@ mod pomodoro;
 mod screens;
 #[cfg(test)]
 mod tests;
+mod update;
+
+pub use update::{Checked, Update, Updates};

@@ -21,13 +21,44 @@ pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// it would turn writes into GETs). Android trusts the certificates shipped
 /// with the app, other systems their own.
 pub fn client() -> reqwest::Client {
+    builder()
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("HTTP client")
+}
+
+/// A client for files: follows redirects, but never from https to http, and
+/// limits only the wait for the connection and the next bytes.
+pub fn download_client() -> reqwest::Client {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        let was_secure = attempt
+            .previous()
+            .last()
+            .is_some_and(|u| u.scheme() == "https");
+        if was_secure && attempt.url().scheme() != "https" {
+            attempt.error("redirect to an unencrypted address")
+        } else {
+            reqwest::redirect::Policy::default().redirect(attempt)
+        }
+    });
+    builder()
+        .connect_timeout(TIMEOUT)
+        .read_timeout(TIMEOUT)
+        .redirect(redirects)
+        .build()
+        .expect("HTTP client")
+}
+
+fn builder() -> reqwest::ClientBuilder {
     // Process-wide rustls provider; a second install is a no-op error.
     // Deprecated for lacking post-quantum key exchange; kept because aws-lc-rs
     // needs a C/CMake toolchain.
     #[expect(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let _ = provider.install_default();
-    let builder = reqwest::Client::builder();
+    let builder =
+        reqwest::Client::builder().user_agent(concat!("stint/", env!("CARGO_PKG_VERSION")));
     #[cfg(target_os = "android")]
     let builder = builder.tls_certs_only(
         webpki_root_certs::TLS_SERVER_ROOT_CERTS
@@ -35,11 +66,6 @@ pub fn client() -> reqwest::Client {
             .filter_map(|der| reqwest::Certificate::from_der(der).ok()),
     );
     builder
-        .timeout(TIMEOUT)
-        .user_agent(concat!("stint/", env!("CARGO_PKG_VERSION")))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("HTTP client")
 }
 
 /// No HTTP response from `service`: DNS, connect, TLS, timeout.

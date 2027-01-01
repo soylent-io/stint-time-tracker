@@ -8,11 +8,14 @@ use std::path::PathBuf;
 pub const PROFILE_DIR_ENV: &str = "STINT_PROFILE_DIR";
 /// `1` opens the main window without taking focus (macOS only).
 pub const BACKGROUND_ENV: &str = "STINT_BACKGROUND";
+/// Address of another update manifest; also takes pre-releases.
+pub const UPDATE_URL_ENV: &str = "STINT_UPDATE_URL";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
     pub profile_dir: Option<PathBuf>,
     pub background: bool,
+    pub update_url: Option<String>,
 }
 
 impl LaunchOptions {
@@ -28,6 +31,9 @@ impl LaunchOptions {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             background: var(BACKGROUND_ENV).is_some_and(|v| v == "1"),
+            update_url: var(UPDATE_URL_ENV)
+                .and_then(|v| v.into_string().ok())
+                .filter(|v| !v.is_empty()),
         }
     }
 }
@@ -54,6 +60,16 @@ mod tests {
         assert!(options(&[(BACKGROUND_ENV, "1")]).background);
         assert!(!options(&[(BACKGROUND_ENV, "0")]).background);
         assert!(!options(&[(BACKGROUND_ENV, "")]).background);
+    }
+
+    #[test]
+    fn update_url_ignores_empty() {
+        let url = |v| options(&[(UPDATE_URL_ENV, v)]).update_url;
+        assert_eq!(
+            url("http://x/latest.json").as_deref(),
+            Some("http://x/latest.json")
+        );
+        assert_eq!(url(""), None);
     }
 
     #[test]

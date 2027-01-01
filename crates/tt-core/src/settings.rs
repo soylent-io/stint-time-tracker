@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::month::WorkDay;
+use crate::update::Version;
 
 /// Non-secret user settings. Missing keys take their default; unknown keys are ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +31,12 @@ pub struct Settings {
     /// Break controls, idle time as break and Pomodoro breaks as provider
     /// breaks (imported breaks show either way).
     pub use_breaks: bool,
+    /// Desktop: look for a new version once a day.
+    pub auto_update_check: bool,
+    /// Not offered by automatic checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient")]
+    pub skipped_version: Option<Version>,
     pub idle: crate::idle::IdleSettings,
     pub pomodoro: crate::pomodoro::PomodoroSettings,
     pub experimental: ExperimentalSettings,
@@ -66,6 +73,8 @@ impl Default for Settings {
             show_seconds: true,
             show_project: false,
             use_breaks: false,
+            auto_update_check: true,
+            skipped_version: None,
             idle: crate::idle::IdleSettings::default(),
             pomodoro: crate::pomodoro::PomodoroSettings::default(),
             experimental: ExperimentalSettings::default(),
@@ -238,6 +247,7 @@ mod tests {
         assert!(loaded.menu_bar_only);
         assert!(loaded.show_time && loaded.show_seconds && !loaded.show_project);
         assert!(!loaded.use_breaks, "breaks are off by default");
+        assert!(loaded.auto_update_check, "on by default");
         assert!(!loaded.idle.record_as_break);
         assert_eq!(
             loaded.pomodoro,
@@ -265,6 +275,8 @@ mod tests {
             show_seconds: false,
             show_project: true,
             use_breaks: true,
+            auto_update_check: false,
+            skipped_version: Some("26.12.1-rc2".parse().unwrap()),
             idle: crate::idle::IdleSettings {
                 threshold_minutes: 12,
                 record_as_break: true,
@@ -388,7 +400,7 @@ mod tests {
         let text = std::fs::read_to_string(store.path()).unwrap();
         assert_eq!(
             text,
-            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\n\n[idle]\nthreshold_minutes = 5\nrecord_as_break = false\n\n[idle.inactivity]\nat_event = \"nothing\"\non_return = \"ask\"\n\n[idle.sleep]\nat_event = \"stop\"\non_return = \"ask\"\n\n[idle.lock]\nat_event = \"stop\"\non_return = \"ask\"\n\n[pomodoro]\nenabled = false\nwork_minutes = 25\nshort_break_minutes = 5\nlong_break_minutes = 15\nlong_break_every = 4\nbreak_behavior = \"keep_tracking\"\n\n[experimental]\nthis_month_goal = false\nwork_day_hours = 8\n"
+            "start_at_login = true\ntheme = \"system\"\nonboarding_done = false\nmenu_bar_only = true\nshow_time = true\nshow_seconds = true\nshow_project = false\nuse_breaks = false\nauto_update_check = true\n\n[idle]\nthreshold_minutes = 5\nrecord_as_break = false\n\n[idle.inactivity]\nat_event = \"nothing\"\non_return = \"ask\"\n\n[idle.sleep]\nat_event = \"stop\"\non_return = \"ask\"\n\n[idle.lock]\nat_event = \"stop\"\non_return = \"ask\"\n\n[pomodoro]\nenabled = false\nwork_minutes = 25\nshort_break_minutes = 5\nlong_break_minutes = 15\nlong_break_every = 4\nbreak_behavior = \"keep_tracking\"\n\n[experimental]\nthis_month_goal = false\nwork_day_hours = 8\n"
         );
     }
 

@@ -2,6 +2,7 @@
 //! detection.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use tt_core::dirs::{APP_ID, AppDirs};
@@ -11,6 +12,8 @@ use tt_platform::single_instance::{self, Instance, InstanceKey, Request};
 
 use crate::app::{self, Message};
 use crate::{logging, run_ui, status, ui};
+
+mod updates;
 
 pub fn run() -> ExitCode {
     let launch = LaunchOptions::from_env();
@@ -75,6 +78,7 @@ pub fn run() -> ExitCode {
     }
 
     let idle_tick_file = dirs.data_dir.join("idle-tick");
+    let updates = Arc::new(updates::Desktop::new(&dirs, launch.update_url.clone()));
     let status = run_ui(&dirs, Some(rx), move |deps| {
         #[cfg(target_os = "macos")]
         install_macos_hooks(tx.clone());
@@ -84,6 +88,7 @@ pub fn run() -> ExitCode {
         deps.tray = Some(tray_factory(tx.clone()));
         deps.idle_tick_file = Some(idle_tick_file.clone());
         deps.session_watch = watch_session(tx.clone());
+        deps.updates = Some(updates.clone());
     });
     logging::flush();
     status
@@ -123,6 +128,7 @@ fn install_macos_hooks(tx: UnboundedSender<Message>) {
             AppEvent::Reopen => Message::Reopen,
             AppEvent::TerminateRequested => Message::TerminateRequested,
             AppEvent::About => Message::OpenAbout,
+            AppEvent::CheckForUpdates => Message::CheckForUpdates,
             AppEvent::Settings => Message::OpenSettings,
         };
         let _ = tx.unbounded_send(message);

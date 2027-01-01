@@ -7,7 +7,7 @@ publish.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Native desktop time tracker with Jibble and Clockify sync"
-repository = "https://github.com/soylent-io/stint-time-tracker"
+repository.workspace = true
 
 [[bin]]
 name = "stint"
@@ -35,6 +35,7 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 iced = { workspace = true, features = ["vello-cpu", "x11", "wayland"] }
+tt-core = { workspace = true, features = ["update"] }
 
 # The software renderer does not exist on mobile.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
@@ -43,6 +44,7 @@ iced = { workspace = true, features = ["wgpu"] }
 # Embeds the app icon and version info in stint.exe (Start-menu and Explorer icons).
 # Not host-gated: scripts/dist.sh cross-builds the Windows exe on Linux (cargo xwin).
 [build-dependencies]
+minisign-verify.workspace = true
 winresource = "0.1"
 
 # Searches the built exe for the embedded icon (tests/packaging.rs).

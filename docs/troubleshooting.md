@@ -74,5 +74,6 @@ For tests and measurements only.
 |---|---|
 | `STINT_PROFILE_DIR=<dir>` | Keeps settings (`<dir>/config`), logs (`<dir>/data/logs`) and the single-instance socket (`<dir>/instance.sock`; a pipe named after the dir on Windows) inside `<dir>`, and leaves OS login items untouched. Lets a test instance run next to your real one. |
 | `STINT_BACKGROUND=1` | Opens the main window without taking focus: on macOS the app hands focus back to the previously active app once the window is shown. Not supported on Windows and Linux (iced does not expose winit's `active` flag; on Wayland the compositor decides anyway). |
+| `STINT_UPDATE_URL=<url>` | Looks for [updates](updates.md) in the `latest.json` at this address instead of the newest release, also for pre-releases. Signatures are checked as always. |
 
-`cargo xtask footprint` sets both; the integration tests use `STINT_PROFILE_DIR`. A running instance also accepts `close-window` on its socket (Unix: `echo close-window | nc -U <socket>`), which `cargo xtask footprint` uses to close the window.
+`cargo xtask footprint` sets the first two; the integration tests use `STINT_PROFILE_DIR`. A running instance also accepts `close-window` on its socket (Unix: `echo close-window | nc -U <socket>`), which `cargo xtask footprint` uses to close the window.

@@ -29,6 +29,7 @@ pub mod test_env;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod timer;
+pub mod update;
 pub mod worker;
 
 /// A desktop notification's text.

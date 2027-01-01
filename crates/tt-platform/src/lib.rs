@@ -14,5 +14,6 @@ pub mod macos;
 pub mod notify;
 pub mod single_instance;
 pub mod tray;
+pub mod update;
 #[cfg(windows)]
 pub mod windows;

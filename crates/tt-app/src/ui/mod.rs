@@ -21,6 +21,7 @@ pub mod style;
 #[cfg(test)]
 pub mod testing;
 pub mod time_input;
+pub mod update;
 pub mod welcome;
 
 use std::ops::DerefMut;
