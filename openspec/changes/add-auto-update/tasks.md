@@ -39,5 +39,5 @@
 ## 7. Manual checks between two test releases (maintainer)
 
 - [ ] 7.1 macOS: `/Applications` and `~/Applications`, and as a non-admin user (dmg opens); a running entry keeps its start time
-- [ ] 7.2 Windows, without admin rights: the new version replaces the old one and starts; a running entry keeps its start time
+- [ ] 7.2 Windows, without admin rights: the new version replaces the old one and starts; a running entry keeps its start time; a cancelled or failed upgrade leaves the old version installed
 - [ ] 7.3 Linux: Ubuntu (deb) and Fedora (rpm) offer the release page

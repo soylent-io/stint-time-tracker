@@ -23,6 +23,7 @@ const NAMES: AppNames = AppNames {
     package: SHORT_NAME,
     id: APP_ID,
 };
+const UNVERIFIED_CHECK: &str = "The answer of the update server could not be verified.";
 const NOT_INSTALLED: &str = "The update could not be installed. The log has the details.";
 
 #[derive(Debug, Clone)]
@@ -32,7 +33,7 @@ pub struct Desktop {
     prereleases: bool,
     /// A signature by any of them counts.
     keys: Vec<fetch::PublicKey>,
-    /// Emptied before each check and download.
+    /// Emptied at the start and before each download.
     dir: PathBuf,
 }
 
@@ -50,6 +51,16 @@ impl Desktop {
         }
     }
 
+    /// Removes what an earlier update left. Before any download; blocking.
+    pub fn clean(&self) {
+        if cfg!(target_os = "macos")
+            && let Some(kind) = install_kind(&NAMES)
+        {
+            update::clean(&ThisComputer, &kind, &self.dir);
+        }
+        fetch::clean(&self.dir);
+    }
+
     /// Checks for the app installed as `kind`; `None`: not by an installer.
     async fn check_for(self, kind: Option<InstallKind>) -> Result<Checked, String> {
         let Some(kind) = kind.filter(|_| !self.keys.is_empty()) else {
@@ -57,7 +68,13 @@ impl Desktop {
         };
         let manifest = fetch::manifest(&download_client(), &self.url, &self.keys)
             .await
-            .map_err(|e| logged(&e))?;
+            .map_err(|e| {
+                let text = logged(&e);
+                match e {
+                    fetch::Error::Failed(_) => text,
+                    fetch::Error::Unverified(_) => UNVERIFIED_CHECK.to_owned(),
+                }
+            })?;
         let Some(manifest) = manifest else {
             tracing::info!(url = self.url, "no update manifest published");
             return Ok(Checked::UpToDate);
@@ -84,14 +101,13 @@ impl Updates for Desktop {
     fn check(&self) -> BoxFuture<'static, Result<Checked, String>> {
         let this = self.clone();
         async move {
-            let dir = this.dir.clone();
             // Off the async threads: on Linux it asks the package manager.
-            let kind = tokio::task::spawn_blocking(move || {
-                // Of the update that led to this version, or of one cut off.
-                fetch::clean(&dir);
-                install_kind(&NAMES).inspect(|kind| update::clean(&ThisComputer, kind))
-            });
-            this.check_for(kind.await.ok().flatten()).await
+            let kind = tokio::task::spawn_blocking(|| install_kind(&NAMES));
+            let kind = kind.await.ok().flatten();
+            if kind.as_ref().is_some_and(InstallKind::is_package) && update::is_replaced() {
+                return Ok(Checked::Replaced);
+            }
+            this.check_for(kind).await
         }
         .boxed()
     }

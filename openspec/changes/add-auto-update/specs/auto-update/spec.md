@@ -88,6 +88,10 @@ The application SHALL install an update only after the user confirms. A running 
 - **WHEN** a time entry is running and the user confirms installing an update
 - **THEN** after the application restarts the same entry is still running with its original start time
 
+#### Scenario: Quit during the install
+- **WHEN** the user quits the application while the update is being installed
+- **THEN** the application does not start again by itself
+
 ### Requirement: macOS install
 On macOS the application SHALL download the verified `.dmg`, replace its own `.app` bundle and relaunch. If its bundle location is not writable, it SHALL open the disk image for manual installation instead.
 
@@ -116,6 +120,10 @@ For Linux `.deb` and `.rpm` installations the application SHALL notify the user 
 #### Scenario: Linux update available
 - **WHEN** a newer version is found on a deb or rpm installation
 - **THEN** a notification names the new version, and the update window offers to open the release page in the browser
+
+#### Scenario: Package upgraded while running
+- **WHEN** the package was upgraded while the application runs and a check is made
+- **THEN** no update is offered, and a manual check asks the user to restart the application
 
 ### Requirement: Development builds
 Builds not installed from a release artifact, or built without an update key, SHALL NOT offer or install updates.

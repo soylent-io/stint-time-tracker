@@ -79,6 +79,9 @@ pub fn run() -> ExitCode {
 
     let idle_tick_file = dirs.data_dir.join("idle-tick");
     let updates = Arc::new(updates::Desktop::new(&dirs, launch.update_url.clone()));
+    // Only here: another instance must not remove this one's download.
+    let cleaner = updates.clone();
+    std::thread::spawn(move || cleaner.clean());
     let status = run_ui(&dirs, Some(rx), move |deps| {
         #[cfg(target_os = "macos")]
         install_macos_hooks(tx.clone());

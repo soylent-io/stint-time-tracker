@@ -38,7 +38,10 @@ pub enum Phase {
     #[default]
     Checking,
     UpToDate,
+    /// The package was upgraded while the app runs.
+    Replaced,
     Unavailable,
+    CheckFailed(String),
     Offer(Update),
     /// With the percentage.
     Downloading(Update, u8),
@@ -106,6 +109,16 @@ pub fn window(phase: &Phase, running: bool) -> Element<'_, Message> {
         Phase::UpToDate => (
             format!("{MENU_NAME} is up to date"),
             vec![format!("{VERSION} is the newest version.")],
+            close(),
+        ),
+        Phase::Replaced => (
+            "A new version is installed".to_owned(),
+            vec![format!("Quit {MENU_NAME} and start it again to use it.")],
+            close(),
+        ),
+        Phase::CheckFailed(error) => (
+            "Checking for updates failed".to_owned(),
+            vec![error.clone()],
             close(),
         ),
         Phase::Unavailable => (
@@ -197,6 +210,11 @@ mod tests {
             (Phase::Checking, &[CLOSE][..]),
             (Phase::UpToDate, &[CLOSE]),
             (Phase::Unavailable, &[CLOSE]),
+            (Phase::Replaced, &[CLOSE]),
+            (
+                Phase::CheckFailed("The update server could not be reached".into()),
+                &[CLOSE],
+            ),
             (
                 Phase::Offer(update(InstallKind::Msi)),
                 &[SKIP, LATER, INSTALL],

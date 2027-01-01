@@ -38,6 +38,8 @@ pub struct Update {
 pub enum Checked {
     Newer(Update),
     UpToDate,
+    /// The package was upgraded; this is still the old program.
+    Replaced,
     /// A development build, or one without an update key.
     Unavailable,
 }
@@ -177,8 +179,7 @@ impl App {
     }
 
     pub(super) fn on_update_tick(&mut self) -> Vec<Effect> {
-        // A tick may be queued when checks are switched off. A check also
-        // removes old downloads, so it waits for an update under way.
+        // A tick may be queued when checks are switched off.
         let busy = self.update.phase.is_busy();
         if self.checks_for_updates() && !busy && self.update.is_due(Timestamp::now()) {
             self.update.check()
@@ -223,7 +224,7 @@ impl App {
             Ok(checked) => checked,
             Err(e) => {
                 if waiting && self.update.phase == Phase::Checking {
-                    self.update.phase = Phase::Failed(e);
+                    self.update.phase = Phase::CheckFailed(e);
                 }
                 return vec![];
             }
@@ -231,6 +232,7 @@ impl App {
         let (available, phase) = match checked {
             Checked::Newer(update) => (Some(update.clone()), Phase::Offer(update)),
             Checked::UpToDate => (None, Phase::UpToDate),
+            Checked::Replaced => (None, Phase::Replaced),
             Checked::Unavailable => (None, Phase::Unavailable),
         };
         tracing::info!(newer = ?available.as_ref().map(|u| u.offer.version), "checked for updates");
@@ -308,6 +310,10 @@ impl App {
         &mut self,
         installed: Result<Installed, String>,
     ) -> Vec<Effect> {
+        // The user quit meanwhile: the new version waits for the next start.
+        if self.lifecycle != Lifecycle::Running {
+            return vec![];
+        }
         self.update.phase = match installed {
             Ok(Installed::Quit(after_quit)) => {
                 tracing::info!("update ready, restarting");

@@ -197,7 +197,9 @@ fn manual_check_shows_every_result() {
     for (result, text) in [
         (Ok(Checked::UpToDate), "Stint is up to date"),
         (Ok(Checked::Unavailable), "Updates are not available"),
+        (Ok(Checked::Replaced), "A new version is installed"),
         (Err("No network".to_owned()), "No network"),
+        (Err("No network".to_owned()), "Checking for updates failed"),
     ] {
         let (mut app, _dir) = updating();
         let id = window_with(&mut app, result);
@@ -310,6 +312,25 @@ fn installed_update_starts_as_the_last_step_of_quitting() {
     assert_eq!(
         app.update(Message::Core(worker::Event::Stopped)),
         [Effect::StartAfterQuit(after_quit), Effect::Exit]
+    );
+}
+
+#[test]
+fn quitting_during_the_install_does_not_start_the_app_again() {
+    let (mut app, _dir) = updating();
+    let mut rx = with_core(&mut app);
+    installing(&mut app);
+    app.update(Message::TerminateRequested);
+    assert_eq!(next_command(&mut rx), Command::Quit);
+    let after_quit = AfterQuit {
+        program: "installer".into(),
+        args: vec![],
+    };
+    let installed = Ok(Installed::Quit(after_quit));
+    assert_eq!(app.update(Message::UpdateInstalled(installed)), []);
+    assert_eq!(
+        app.update(Message::Core(worker::Event::Stopped)),
+        [Effect::ReplyTerminate]
     );
 }
 

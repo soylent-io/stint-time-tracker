@@ -31,12 +31,15 @@ jobs:
       - name: Update key
         env:
           HAS_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
+          HAS_PASSWORD: ${{ secrets.UPDATE_SIGNING_KEY_PASSWORD != '' }}
         run: |
           if [[ ! -f packaging/update-signing.pub ]]; then
             echo "::warning::No packaging/update-signing.pub: this release offers no app updates (docs/release.md)"
           elif [[ "$HAS_KEY" != true ]]; then
             echo "::error::packaging/update-signing.pub needs the secret UPDATE_SIGNING_KEY (docs/release.md)"
             exit 1
+          elif [[ "$HAS_PASSWORD" != true ]]; then
+            echo "::warning::UPDATE_SIGNING_KEY_PASSWORD is empty: signing fails unless the key has no password"
           fi
 
   build:

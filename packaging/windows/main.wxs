@@ -10,7 +10,8 @@
     <!-- Set by the app's updater: start the new version when done. -->
     <Property Id="RELAUNCH" Secure="yes" />
     <!-- Same-version upgrades: X.Y.Z-rcN and X.Y.Z share the MSI version X.Y.Z. -->
-    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!-- Scheduled inside the transaction: a failed upgrade brings the old version back. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="stint.ico" SourceFile="$(var.Icon)" />

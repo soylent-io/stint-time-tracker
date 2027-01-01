@@ -82,7 +82,7 @@ scripts/gen-update-key.sh
 
 It asks for a password, keeps the secret key in `~/.config/stint-dev/update-key`, writes `packaging/update-signing.pub` (commit it) and uploads the secrets `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_PASSWORD`. Keep the secret key file and its password in two safe places outside this repository (a password manager, an offline copy): when the key is lost, every user has to install the next version by hand.
 
-To check a release by hand: `minisign -V -p packaging/update-signing.pub -m latest.json -x latest.json.minisig` (minisign 2).
+To check a release by hand: `minisign -V -p packaging/update-signing.pub -m latest.json -x latest.json.minisig` (minisign 2; during a [key change](#update-signing) with `update-signing-old.pub`).
 
 **Changing the key**, while you still have the old one:
 

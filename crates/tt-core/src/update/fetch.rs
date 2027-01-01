@@ -57,19 +57,19 @@ pub fn verify(keys: &[PublicKey], bytes: &[u8], signature: &str) -> Result<(), S
     with_any(keys, |key| key.verify(bytes, &signature, false))
 }
 
-/// The first success of `check`, or else the last error.
+/// The first success of `check`, or else every error.
 fn with_any<'a, T>(
     keys: &'a [PublicKey],
     check: impl Fn(&'a PublicKey) -> Result<T, minisign_verify::Error>,
 ) -> Result<T, String> {
-    let mut error = "no key".to_owned();
+    let mut errors = vec![];
     for key in keys {
         match check(key) {
             Ok(checked) => return Ok(checked),
-            Err(e) => error = e.to_string(),
+            Err(e) => errors.push(e.to_string()),
         }
     }
-    Err(error)
+    Err(errors.join(", "))
 }
 
 /// `None` when there is nothing at `url`.

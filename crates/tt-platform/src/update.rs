@@ -166,6 +166,14 @@ pub fn install_kind(names: &AppNames) -> Option<InstallKind> {
     }
 }
 
+/// Linux: a package upgrade replaced the program while it runs.
+pub fn is_replaced() -> bool {
+    std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().ends_with(DELETED))
+}
+
+/// Linux adds it to the path of a running program whose file is gone.
+const DELETED: &str = " (deleted)";
+
 /// `<x>.app` of `<x>.app/Contents/MacOS/<exe>`.
 fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
@@ -206,9 +214,8 @@ fn is_msi(exe: &Path, folder: &Path) -> bool {
 }
 
 fn package_of(host: &impl Host, exe: &Path, package: &str) -> Option<InstallKind> {
-    // The suffix: the package was upgraded while the app runs.
     let exe = exe.to_str()?;
-    let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
+    let exe = exe.strip_suffix(DELETED).unwrap_or(exe);
     // `stint: /usr/bin/stint`; on multiarch `stint:amd64: …`.
     if let Ok(owner) = host.run("dpkg", &["-S", exe])
         && owner.lines().any(|line| {
@@ -230,11 +237,26 @@ fn staged(bundle: &Path) -> PathBuf {
     bundle.with_file_name(".stint-update.app")
 }
 
-/// Removes what an install left that was cut off by a quit. Not while an
-/// install runs. Blocking.
-pub fn clean(host: &impl Host, kind: &InstallKind) {
-    if let InstallKind::MacBundle(bundle) = kind {
-        host.remove(&staged(bundle));
+/// Where the disk image in the same folder is mounted.
+const MOUNT: &str = "image.mount";
+
+/// Removes what an install left that was cut off by a quit; `downloads` is the
+/// installer's folder. Not while an install runs. Blocking.
+pub fn clean(host: &impl Host, kind: &InstallKind, downloads: &Path) {
+    let InstallKind::MacBundle(bundle) = kind else {
+        return;
+    };
+    let mount = downloads.join(MOUNT);
+    if mount.exists() {
+        detach(host, &mount);
+    }
+    host.remove(&staged(bundle));
+}
+
+fn detach(host: &impl Host, mount: &Path) {
+    let mount = mount.to_string_lossy();
+    if let Err(e) = host.run("/usr/bin/hdiutil", &["detach", "-force", &mount]) {
+        tracing::warn!(error = %e, "the disk image stays mounted");
     }
 }
 
@@ -311,39 +333,31 @@ fn install_bundle(
     names: &AppNames,
 ) -> Result<Installed, InstallError> {
     let folder = bundle.parent().unwrap_or(bundle);
-    let staged = staged(bundle);
-    // An interrupted update may have left a copy; the new one must not mix
-    // with it.
-    if host.can_write(folder) && host.remove(&staged) {
-        let replaced = replace(host, bundle, image, &staged, names);
-        if matches!(replaced, Ok(true)) {
-            let pid = std::process::id();
-            return Ok(Installed::Quit(relaunch(pid, &staged, bundle)));
-        }
-        host.remove(&staged);
-        replaced?;
+    let beside = staged(bundle);
+    // Leftovers of an earlier install must not mix with the new copy.
+    let replaceable = host.can_write(folder) && host.remove(&beside);
+    // Otherwise the copy is only for the check of its signature.
+    let copy = if replaceable {
+        beside
     } else {
         tracing::info!(folder = %folder.display(), "the app cannot be replaced there");
+        image.with_extension("app")
+    };
+    let checked = stage(host, bundle, image, &copy, names);
+    if replaceable && checked.is_ok() {
+        match host.exchange(&copy, bundle) {
+            Ok(()) => {
+                let pid = std::process::id();
+                return Ok(Installed::Quit(relaunch(pid, &copy, bundle)));
+            }
+            Err(e) => tracing::warn!(error = %e, "the app bundle was not replaced"),
+        }
     }
+    host.remove(&copy);
+    checked?;
     host.run("/usr/bin/open", &[text(image)?])
         .map_err(InstallError::Failed)?;
     Ok(Installed::OpenedImage)
-}
-
-/// Puts the app from the disk image in the place of `bundle`, which is then
-/// at `staged`. `false`: the OS refused the exchange.
-fn replace(
-    host: &impl Host,
-    bundle: &Path,
-    image: &Path,
-    staged: &Path,
-    names: &AppNames,
-) -> Result<bool, InstallError> {
-    stage(host, bundle, image, staged, names)?;
-    Ok(host
-        .exchange(staged, bundle)
-        .inspect_err(|e| tracing::warn!(error = %e, "the app bundle was not replaced"))
-        .is_ok())
 }
 
 /// Copies the app out of the disk image to `staged` and checks the copy.
@@ -358,14 +372,10 @@ fn stage(
     let current = host
         .run("/usr/bin/codesign", &["-dv", text(bundle)?])
         .map_err(failed)?;
-    let mount = image.with_extension("mount");
+    let mount = image.with_file_name(MOUNT);
     let mounted = text(&mount)?;
     let app = mount.join(format!("{}.app", names.name));
     let (app, staged) = (text(&app)?, text(staged)?);
-    if mount.exists() {
-        // Left mounted when the app quit during an install.
-        let _ = host.run("/usr/bin/hdiutil", &["detach", "-force", mounted]);
-    }
     host.run(
         "/usr/bin/hdiutil",
         &[
@@ -380,9 +390,7 @@ fn stage(
     )
     .map_err(failed)?;
     let copied = host.run("/usr/bin/ditto", &[app, staged]);
-    if let Err(e) = host.run("/usr/bin/hdiutil", &["detach", "-force", mounted]) {
-        tracing::warn!(error = %e, "the disk image stays mounted");
-    }
+    detach(host, &mount);
     copied.map_err(failed)?;
 
     let requirement = team_id(&current).map(|team| {
@@ -471,8 +479,7 @@ mod tests {
         (result, steps.iter().map(|s| s.replace('\\', "/")).collect())
     }
 
-    const ATTACH: &str =
-        "hdiutil attach -nobrowse -readonly -noautoopen -mountpoint /data/new.mount /data/new.dmg";
+    const ATTACH: &str = "hdiutil attach -nobrowse -readonly -noautoopen -mountpoint /data/image.mount /data/new.dmg";
 
     #[test]
     fn mac_replaces_the_bundle_and_relaunches() {
@@ -487,8 +494,8 @@ mod tests {
                 "remove /Apps/.stint-update.app",
                 "codesign -dv /Apps/Mine.app",
                 ATTACH,
-                "ditto /data/new.mount/My App.app /Apps/.stint-update.app",
-                "hdiutil detach -force /data/new.mount",
+                "ditto /data/image.mount/My App.app /Apps/.stint-update.app",
+                "hdiutil detach -force /data/image.mount",
                 "codesign --verify --deep --strict -R=anchor apple generic and certificate \
                  leaf[subject.OU] = \"ABCDE12345\" and identifier \"com.example.app\" \
                  /Apps/.stint-update.app",
@@ -519,41 +526,48 @@ mod tests {
 
     #[test]
     fn other_signature_stops_the_update() {
-        let host = Fake {
-            team: "ABCDE12345",
-            fails: vec!["codesign --verify"],
-            ..Fake::default()
-        };
-        let (result, steps) = mac(&host);
-        assert!(matches!(result, Err(InstallError::Unverified(_))));
-        assert_eq!(steps.last().unwrap(), "remove /Apps/.stint-update.app");
-        assert!(
-            !steps
-                .iter()
-                .any(|s| s.starts_with("exchange") || s.starts_with("open"))
-        );
+        for (read_only, last) in [
+            (false, "remove /Apps/.stint-update.app"),
+            (true, "remove /data/new.app"),
+        ] {
+            let host = Fake {
+                team: "ABCDE12345",
+                fails: vec!["codesign --verify"],
+                read_only,
+                ..Fake::default()
+            };
+            let (result, steps) = mac(&host);
+            assert!(matches!(result, Err(InstallError::Unverified(_))));
+            assert_eq!(steps.last().unwrap(), last);
+            assert!(
+                !steps
+                    .iter()
+                    .any(|s| s.starts_with("exchange") || s.starts_with("open"))
+            );
+        }
     }
 
     #[test]
-    fn unwritable_or_unreplaceable_bundle_opens_the_image() {
-        let read_only = Fake {
-            read_only: true,
-            ..Fake::default()
-        };
-        let (result, steps) = mac(&read_only);
-        assert_eq!(result, Ok(Installed::OpenedImage));
-        assert_eq!(steps, ["open /data/new.dmg"]);
-
-        let leftovers = Fake {
-            fails: vec!["remove"],
-            ..Fake::default()
-        };
-        let (result, steps) = mac(&leftovers);
-        assert_eq!(result, Ok(Installed::OpenedImage));
-        assert_eq!(
-            steps,
-            ["remove /Apps/.stint-update.app", "open /data/new.dmg"]
-        );
+    fn unwritable_or_unreplaceable_bundle_opens_the_checked_image() {
+        for (read_only, fails) in [(true, vec![]), (false, vec!["remove"])] {
+            let host = Fake {
+                fails,
+                read_only,
+                ..Fake::default()
+            };
+            let (result, steps) = mac(&host);
+            assert_eq!(result, Ok(Installed::OpenedImage));
+            assert_eq!(
+                steps[steps.len() - 3..],
+                [
+                    "codesign --verify --deep --strict -R=anchor apple generic and certificate \
+                     leaf[subject.OU] = \"\" and identifier \"com.example.app\" /data/new.app",
+                    "remove /data/new.app",
+                    "open /data/new.dmg"
+                ]
+            );
+            assert!(!steps.iter().any(|s| s.starts_with("exchange")));
+        }
 
         let refused = Fake {
             fails: vec!["exchange"],
@@ -578,7 +592,7 @@ mod tests {
         assert_eq!(
             steps[steps.len() - 2..],
             [
-                "hdiutil detach -force /data/new.mount",
+                "hdiutil detach -force /data/image.mount",
                 "remove /Apps/.stint-update.app"
             ]
         );
@@ -587,14 +601,24 @@ mod tests {
     #[test]
     fn leftovers_of_an_install_are_removed() {
         let host = Fake::default();
-        clean(&host, &InstallKind::Msi);
+        let downloads = tempfile::tempdir().unwrap();
+        let kind = InstallKind::MacBundle("/Apps/Mine.app".into());
+        let removed = |step: &String| step.replace('\\', "/") == "remove /Apps/.stint-update.app";
+        clean(&host, &InstallKind::Msi, downloads.path());
         assert!(host.steps.borrow().is_empty());
-        clean(&host, &InstallKind::MacBundle("/Apps/Mine.app".into()));
+        clean(&host, &kind, downloads.path());
+        let steps = host.steps.take();
+        assert!(matches!(&steps[..], [s] if removed(s)), "{steps:?}");
+
+        let mount = downloads.path().join(MOUNT);
+        std::fs::create_dir(&mount).unwrap();
+        clean(&host, &kind, downloads.path());
         let steps = host.steps.take();
         assert_eq!(
-            steps[0].replace('\\', "/"),
-            "remove /Apps/.stint-update.app"
+            steps[0],
+            format!("hdiutil detach -force {}", mount.display())
         );
+        assert!(removed(&steps[1]));
     }
 
     #[test]
@@ -668,6 +692,12 @@ mod tests {
         };
         let deb = ("dpkg", "stint: /usr/bin/stint\n");
         assert_eq!(kind(&[deb], &["rpm"]), Some(InstallKind::Deb));
+        let host = Fake {
+            owners: vec![deb],
+            ..Fake::default()
+        };
+        let upgraded = package_of(&host, Path::new("/usr/bin/stint (deleted)"), "stint");
+        assert_eq!(upgraded, Some(InstallKind::Deb));
         let multiarch = ("dpkg", "stint:amd64: /usr/bin/stint\n");
         assert_eq!(kind(&[multiarch], &["rpm"]), Some(InstallKind::Deb));
         assert_eq!(kind(&[("rpm", "stint")], &["dpkg"]), Some(InstallKind::Rpm));

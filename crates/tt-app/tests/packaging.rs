@@ -117,6 +117,7 @@ fn msi_supports_the_updater() {
             .find(|l| l.contains(id))
             .unwrap_or_else(|| panic!("main.wxs lacks {id}"))
     };
+    assert!(line("<MajorUpgrade").contains("Schedule=\"afterInstallInitialize\""));
     let folder = line(&format!("Name=\"{MSI_FOLDER}\""));
     assert!(folder.contains(&format!("Root=\"HKCU\" Key=\"{MSI_KEY}\"")));
     assert!(folder.contains("Value=\"[INSTALLFOLDER]\""));
