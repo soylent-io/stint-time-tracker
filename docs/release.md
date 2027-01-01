@@ -87,8 +87,8 @@ To check a release by hand: `minisign -V -p packaging/update-signing.pub -m late
 **Changing the key**, while you still have the old one:
 
 1. Move the old key folder away and keep the old public key next to the new one: `git mv packaging/update-signing.pub packaging/update-signing-old.pub`. Run `scripts/gen-update-key.sh --no-upload` and commit both files.
-2. Make a final release. It contains the new key but is still signed with the old one, the only one installed apps know; the workflow sees this from `update-signing-old.pub`.
-3. Delete `update-signing-old.pub` and upload the new key and its password as the secrets (`gh secret set UPDATE_SIGNING_KEY < <key file>`, `gh secret set UPDATE_SIGNING_KEY_PASSWORD`). Later releases use them. An app that skipped the release of step 2 has to be updated by hand.
+2. Make a final release. Its apps accept both keys, but it is still signed with the old one, the only one installed apps know; the workflow sees this from `update-signing-old.pub`.
+3. Delete `update-signing-old.pub` and upload the new key and its password as the secrets (`gh secret set UPDATE_SIGNING_KEY < <key file>`, `gh secret set UPDATE_SIGNING_KEY_PASSWORD`). Later releases are signed with the new key and accept only that one. An app that skipped the release of step 2 has to be updated by hand.
 
 If the key is stolen, whoever has it can sign an update that installed apps accept. Make a new key at once, without step 2, and tell users to install the new version by hand.
 

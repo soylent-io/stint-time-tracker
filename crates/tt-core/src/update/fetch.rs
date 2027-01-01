@@ -50,11 +50,26 @@ pub fn public_key(text: &str) -> Result<PublicKey, String> {
     PublicKey::from_base64(key).map_err(|e| format!("unreadable update key: {e}"))
 }
 
-/// Checks `bytes` against the text of a minisign signature file.
-pub fn verify(key: &PublicKey, bytes: &[u8], signature: &str) -> Result<(), String> {
-    Signature::decode(signature)
-        .and_then(|signature| key.verify(bytes, &signature, false))
-        .map_err(|e| e.to_string())
+/// Checks `bytes` against the text of a minisign signature file, made with
+/// any of `keys`.
+pub fn verify(keys: &[PublicKey], bytes: &[u8], signature: &str) -> Result<(), String> {
+    let signature = Signature::decode(signature).map_err(|e| e.to_string())?;
+    with_any(keys, |key| key.verify(bytes, &signature, false))
+}
+
+/// The first success of `check`, or else the last error.
+fn with_any<'a, T>(
+    keys: &'a [PublicKey],
+    check: impl Fn(&'a PublicKey) -> Result<T, minisign_verify::Error>,
+) -> Result<T, String> {
+    let mut error = "no key".to_owned();
+    for key in keys {
+        match check(key) {
+            Ok(checked) => return Ok(checked),
+            Err(e) => error = e.to_string(),
+        }
+    }
+    Err(error)
 }
 
 /// `None` when there is nothing at `url`.
@@ -101,7 +116,7 @@ async fn small_file(client: &Client, url: &str) -> Result<Option<Vec<u8>>, Error
 pub async fn manifest(
     client: &Client,
     url: &str,
-    key: &PublicKey,
+    keys: &[PublicKey],
 ) -> Result<Option<Manifest>, Error> {
     let Some(bytes) = small_file(client, url).await? else {
         return Ok(None);
@@ -109,7 +124,7 @@ pub async fn manifest(
     let signature = small_file(client, &format!("{url}{SIGNATURE_SUFFIX}"))
         .await?
         .ok_or_else(|| unverified(MANIFEST, "no signature"))?;
-    verify(key, &bytes, &String::from_utf8_lossy(&signature))
+    verify(keys, &bytes, &String::from_utf8_lossy(&signature))
         .map_err(|e| unverified(MANIFEST, e))?;
     serde_json::from_slice(&bytes)
         .map(Some)
@@ -131,7 +146,7 @@ pub fn clean(dir: &Path) {
 pub async fn download(
     client: &Client,
     offer: &Offer,
-    key: &PublicKey,
+    keys: &[PublicKey],
     dir: &Path,
     extension: &str,
     mut progress: impl FnMut(u64),
@@ -142,8 +157,8 @@ pub async fn download(
         signature,
     } = &offer.artifact;
     let signature = Signature::decode(signature).map_err(|e| unverified("signature", e))?;
-    let mut verifier = key
-        .verify_stream(&signature)
+    // Refuses a signature with the id of another key.
+    let mut verifier = with_any(keys, |key| key.verify_stream(&signature))
         .map_err(|e| unverified("signature", e))?;
     clean(dir);
     std::fs::create_dir_all(dir).map_err(|e| file_error(&e))?;
@@ -205,7 +220,12 @@ mod tests {
 
     async fn fetch(server: &MockServer, key: &PublicKey) -> Result<Option<Manifest>, Error> {
         let url = format!("{}/latest.json", server.uri());
-        manifest(&crate::http::download_client(), &url, key).await
+        manifest(
+            &crate::http::download_client(),
+            &url,
+            std::slice::from_ref(key),
+        )
+        .await
     }
 
     #[test]
@@ -221,7 +241,7 @@ mod tests {
                 include_str!("../../tests/fixtures/update/slh-dsa.minisig"),
             ),
         ] {
-            let key = public_key(key).unwrap();
+            let key = [public_key(key).unwrap()];
             assert_eq!(verify(&key, b"stint", signature), Ok(()));
             assert!(verify(&key, b"stinT", signature).is_err());
         }
@@ -307,7 +327,7 @@ mod tests {
         body: &'static [u8],
         size: u64,
         signature: String,
-        key: &PublicKey,
+        keys: &[PublicKey],
     ) -> (Result<PathBuf, Error>, Vec<u64>, tempfile::TempDir) {
         let server = MockServer::start().await;
         serve(&server, "/app.dmg", body).await;
@@ -326,7 +346,7 @@ mod tests {
         std::fs::write(updates.join("stint-1.9.0.dmg"), "old").unwrap();
         let mut seen = vec![];
         let client = crate::http::download_client();
-        let result = download(&client, &offer, key, &updates, "dmg", |n| seen.push(n)).await;
+        let result = download(&client, &offer, keys, &updates, "dmg", |n| seen.push(n)).await;
         (result, seen, dir)
     }
 
@@ -334,13 +354,30 @@ mod tests {
     async fn good_installer_is_kept_alone() {
         let pair = key_pair();
         let (file, seen, dir) =
-            try_download(b"image", 5, sign(&pair, b"image"), &public(&pair)).await;
+            try_download(b"image", 5, sign(&pair, b"image"), &[public(&pair)]).await;
         let file = file.unwrap();
         assert_eq!(file, dir.path().join("updates/stint-2.0.0.dmg"));
         assert_eq!(std::fs::read(&file).unwrap(), b"image");
         assert_eq!(seen.last(), Some(&5));
         let files = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
         assert_eq!(files, 1, "the old one is gone");
+    }
+
+    /// As in the release that brings a new key.
+    #[tokio::test]
+    async fn any_of_the_keys_verifies() {
+        let (new, old) = (key_pair(), key_pair());
+        let keys = [public(&new), public(&old)];
+        for pair in [&new, &old] {
+            let signature = sign(pair, b"image");
+            assert_eq!(verify(&keys, b"image", &signature), Ok(()));
+            assert!(verify(&keys, b"imagE", &signature).is_err());
+            let (file, _, _dir) = try_download(b"image", 5, signature, &keys).await;
+            file.unwrap();
+        }
+        let other = sign(&key_pair(), b"image");
+        assert!(verify(&keys, b"image", &other).is_err());
+        assert!(verify(&[], b"image", &other).is_err());
     }
 
     #[tokio::test]
@@ -354,7 +391,7 @@ mod tests {
             ("other key", 5, good, public(&key_pair())),
             ("no signature", 5, String::new(), public(&pair)),
         ] {
-            let (result, _, dir) = try_download(b"image", size, signature, &key).await;
+            let (result, _, dir) = try_download(b"image", size, signature, &[key]).await;
             let error = result.unwrap_err();
             assert!(matches!(error, Error::Unverified(_)), "{what}: {error:?}");
             assert_eq!(error.to_string(), UNVERIFIED);

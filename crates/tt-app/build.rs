@@ -1,14 +1,16 @@
 //! On Windows, embeds the app icon and version info in `stint.exe`, so shortcuts that
 //! point at the exe (Scoop's Start-menu entry, pinned taskbar items, Explorer) show it.
-//! Everywhere, embeds the public key for updates.
+//! Everywhere, embeds the public keys for updates.
 
 const ICON: &str = "../../packaging/icons/stint.ico";
 
 /// Checks updates; see docs/release.md.
 const UPDATE_KEY: &str = "../../packaging/update-signing.pub";
+/// While the key changes: signs the release that brings the new key.
+const OLD_UPDATE_KEY: &str = "../../packaging/update-signing-old.pub";
 
 fn main() {
-    embed_update_key();
+    embed_update_keys();
     // Cargo.toml: [package.metadata.winresource] holds the version-info names.
     println!("cargo::rerun-if-changed={ICON}");
     println!("cargo::rerun-if-changed=Cargo.toml");
@@ -21,27 +23,29 @@ fn main() {
     }
 }
 
-/// `STINT_UPDATE_KEY`: the key line of the minisign public key file. Without
-/// the file it is empty and the app offers no updates.
-fn embed_update_key() {
-    let file = std::path::Path::new(UPDATE_KEY);
-    // Watching a missing file would rebuild the app every time.
-    let watch = if file.exists() {
-        file
-    } else {
-        file.parent().unwrap()
+/// `STINT_UPDATE_KEYS`: the key lines of the minisign public key files, with
+/// a space between them. Without [`UPDATE_KEY`] it is empty and the app offers
+/// no updates.
+fn embed_update_keys() {
+    // The folder, as watching a missing file would rebuild the app every time.
+    println!("cargo::rerun-if-changed=../../packaging");
+    let keys: Vec<_> = update_key(UPDATE_KEY)
+        .into_iter()
+        .flat_map(|key| [Some(key), update_key(OLD_UPDATE_KEY)])
+        .flatten()
+        .collect();
+    println!("cargo::rustc-env=STINT_UPDATE_KEYS={}", keys.join(" "));
+}
+
+fn update_key(file: &str) -> Option<String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => panic!("{file}: {e}"),
     };
-    println!("cargo::rerun-if-changed={}", watch.display());
-    let key = match std::fs::read_to_string(file) {
-        Ok(text) => {
-            let key = text.lines().last().unwrap_or_default().trim().to_owned();
-            if let Err(e) = minisign_verify::PublicKey::from_base64(&key) {
-                panic!("{UPDATE_KEY} is not a minisign public key: {e}");
-            }
-            key
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => panic!("{UPDATE_KEY}: {e}"),
-    };
-    println!("cargo::rustc-env=STINT_UPDATE_KEY={key}");
+    let key = text.lines().last().unwrap_or_default().trim();
+    if let Err(e) = minisign_verify::PublicKey::from_base64(key) {
+        panic!("{file} is not a minisign public key: {e}");
+    }
+    Some(key.to_owned())
 }

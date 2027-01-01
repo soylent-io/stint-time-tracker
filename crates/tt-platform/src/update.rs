@@ -53,13 +53,17 @@ pub struct AfterQuit {
 impl AfterQuit {
     /// Starts it without waiting; it outlives this process.
     pub fn spawn(&self) -> io::Result<()> {
-        Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        command
             .args(&self.args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(drop)
+            .stderr(Stdio::null());
+        // launchd, which starts the app at login, ends the app's process group
+        // with the app.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command.spawn().map(drop)
     }
 }
 
@@ -670,6 +674,31 @@ mod tests {
         assert_eq!(kind(&[], &["dpkg", "rpm"]), None);
         let other = ("dpkg", "other: /usr/bin/stint\n");
         assert_eq!(kind(&[other], &["rpm"]), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn starts_in_its_own_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("group");
+        let script = r#"echo $$ $(/bin/ps -o pgid= -p $$) > "$1.new"; mv "$1.new" "$1""#;
+        let after = AfterQuit {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                script.into(),
+                "x".into(),
+                file.display().to_string(),
+            ],
+        };
+        after.spawn().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !file.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let (pid, group) = text.trim().split_once(' ').unwrap();
+        assert_eq!(pid, group);
     }
 
     /// The real script, with a process that ends and `open` replaced.

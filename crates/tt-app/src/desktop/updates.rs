@@ -14,8 +14,8 @@ use tt_platform::update::{
 use crate::app::{Checked, Update, Updates};
 use crate::ui::{APP_NAME, SHORT_NAME};
 
-/// From `packaging/update-signing.pub` (build.rs); empty without the file.
-const KEY: &str = env!("STINT_UPDATE_KEY");
+/// From `packaging/update-signing*.pub` (build.rs); empty without the files.
+const KEYS: &str = env!("STINT_UPDATE_KEYS");
 /// The newest release that is not a pre-release.
 const RELEASE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest/download/");
 const NAMES: AppNames = AppNames {
@@ -30,7 +30,8 @@ pub struct Desktop {
     url: String,
     /// Set with another `url`: for tests between release candidates.
     prereleases: bool,
-    key: Option<fetch::PublicKey>,
+    /// A signature by any of them counts.
+    keys: Vec<fetch::PublicKey>,
     /// Emptied before each check and download.
     dir: PathBuf,
 }
@@ -41,17 +42,20 @@ impl Desktop {
         Self {
             prereleases: url.is_some(),
             url: url.unwrap_or_else(|| format!("{RELEASE}{MANIFEST}")),
-            key: (!KEY.is_empty()).then(|| fetch::public_key(KEY).expect("checked by build.rs")),
+            keys: KEYS
+                .split_whitespace()
+                .map(|key| fetch::public_key(key).expect("checked by build.rs"))
+                .collect(),
             dir: dirs.data_dir.join("updates"),
         }
     }
 
     /// Checks for the app installed as `kind`; `None`: not by an installer.
     async fn check_for(self, kind: Option<InstallKind>) -> Result<Checked, String> {
-        let (Some(kind), Some(key)) = (kind, self.key) else {
+        let Some(kind) = kind.filter(|_| !self.keys.is_empty()) else {
             return Ok(Checked::Unavailable);
         };
-        let manifest = fetch::manifest(&download_client(), &self.url, &key)
+        let manifest = fetch::manifest(&download_client(), &self.url, &self.keys)
             .await
             .map_err(|e| logged(&e))?;
         let Some(manifest) = manifest else {
@@ -99,7 +103,6 @@ impl Updates for Desktop {
     ) -> BoxFuture<'static, Result<PathBuf, String>> {
         let this = self.clone();
         async move {
-            let key = this.key.ok_or(NOT_INSTALLED)?;
             let size = offer.artifact.size.max(1);
             let mut shown = 0;
             let progress = move |bytes: u64| {
@@ -112,7 +115,7 @@ impl Updates for Desktop {
             fetch::download(
                 &download_client(),
                 &offer,
-                &key,
+                &this.keys,
                 &this.dir,
                 kind.extension(),
                 progress,
@@ -164,7 +167,10 @@ mod tests {
         let key = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
         let check = |key: Option<&str>, kind| {
             Desktop {
-                key: key.map(|key| fetch::public_key(key).unwrap()),
+                keys: key
+                    .iter()
+                    .map(|key| fetch::public_key(key).unwrap())
+                    .collect(),
                 // Port 9 (discard): any request fails.
                 ..Desktop::new(
                     &AppDirs::in_profile("/nowhere".as_ref()),

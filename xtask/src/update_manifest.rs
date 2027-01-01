@@ -72,7 +72,7 @@ fn write(dir: &Path, tag: &str, key: &SecretKey, public: &str) -> Result<(), Str
         .strip_prefix('v')
         .ok_or_else(|| format!("{tag} is not v<version>"))?
         .parse()?;
-    let public = fetch::public_key(public)?;
+    let public = [fetch::public_key(public)?];
     let sign = |name: &str, bytes: &[u8]| {
         let comment = format!("Stint {version} {name}");
         let signature = minisign::sign(None, key, bytes, Some(&comment), None)
@@ -152,7 +152,7 @@ mod tests {
         let (key, public) = key_pair();
         write(dir.path(), "v26.12.1", &key, &public).unwrap();
 
-        let public = fetch::public_key(&public).unwrap();
+        let public = [fetch::public_key(&public).unwrap()];
         let text = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
         let json = text("latest.json");
         fetch::verify(&public, json.as_bytes(), &text("latest.json.minisig")).unwrap();
