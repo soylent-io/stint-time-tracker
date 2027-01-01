@@ -8,7 +8,7 @@
 # - Public key is written to packaging/update-signing.pub (committed; embedded in the app).
 # - Unless --no-upload: uploads the secret key and its password as GitHub Actions secrets
 #   UPDATE_SIGNING_KEY and UPDATE_SIGNING_KEY_PASSWORD (gh prompts for the password; nothing is printed).
-# - The key is SLH-DSA (post-quantum), minisign's default since 2.0.
+# - The key is Ed25519; minisign 2 makes SLH-DSA keys by default.
 # Requires: minisign 2 (brew install minisign, or https://github.com/jedisct1/minisign/releases),
 # gh (authenticated).
 set -euo pipefail
@@ -48,7 +48,7 @@ fi
 mkdir -p "$KEY_DIR"
 chmod 700 "$KEY_DIR"
 echo "Generating key pair in $KEY_DIR (minisign asks for a password twice)."
-minisign -G -p "$PUBLIC" -s "$SECRET"
+minisign -G -E -p "$PUBLIC" -s "$SECRET"
 chmod 600 "$SECRET"
 
 mkdir -p "$(dirname "$REPO_PUBLIC")"
