@@ -6,8 +6,8 @@
 - [x] 1.2 `cargo xtask update-manifest`: find the installers, sign, write and check `latest.json`; unit tests with a throwaway key for names with and without `-unsigned`, a missing installer and a wrong public key
 - [x] 1.3 `release.yml`: fail early when the key file is there but the secret is not, sign in `publish`, upload the manifest
 - [x] 1.4 `scripts/gen-update-key.sh`: require minisign 2; document key storage, backup and rotation in `docs/release.md`; verify the rotation against test key pairs
-- [ ] 1.5 Maintainer: generate the real key pair, upload the secrets and commit `packaging/update-signing.pub`
-- [ ] 1.6 Verify on a real pre-release tag that the draft contains a manifest that verifies for every installer
+- [x] 1.5 Maintainer: generate the real key pair, upload the secrets and commit `packaging/update-signing.pub`
+- [x] 1.6 Verify on a real pre-release tag that the draft contains a manifest that verifies for every installer. Done with v26.12.0-rc14: the manifest and all five installers verify.
 
 ## 2. Check logic
 
