@@ -41,13 +41,14 @@ fn secret_key(text: &str, password: String) -> Result<SecretKey, String> {
     }
     // The cause could quote the key.
     let unreadable = |_| "UPDATE_SIGNING_KEY cannot be read with this password".to_owned();
-    let key = SecretKeyBox::from_string(text).map_err(unreadable)?;
-    if password.is_empty() {
-        key.into_unencrypted_secret_key()
-    } else {
-        key.into_secret_key(Some(password))
+    let key = || SecretKeyBox::from_string(text).map_err(unreadable);
+    if password.is_empty()
+        && let Ok(key) = key()?.into_unencrypted_secret_key()
+    {
+        return Ok(key);
     }
-    .map_err(unreadable)
+    // Also with an empty password: minisign encrypts a key with that too.
+    key()?.into_secret_key(Some(password)).map_err(unreadable)
 }
 
 /// The public key that installed apps check this release with.
@@ -228,6 +229,18 @@ mod tests {
         fs::remove_file(root.path().join(OLD_PUBLIC_KEY)).unwrap();
         sign(&new_key).unwrap();
         sign(&old_key).unwrap_err();
+    }
+
+    /// Made by pressing Enter at minisign's password prompts.
+    #[test]
+    fn key_encrypted_with_an_empty_password_signs() {
+        let pair = KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, Some(String::new()))
+            .unwrap();
+        let text = pair.sk.to_box(None).unwrap().into_string();
+        let public = pair.pk.to_box().unwrap().into_string();
+        let key = secret_key(&text, String::new()).unwrap();
+        write(release().path(), "v26.12.1", &key, &public).unwrap();
+        assert!(secret_key(&text, "other".into()).is_err());
     }
 
     #[test]
