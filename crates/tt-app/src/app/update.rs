@@ -75,7 +75,7 @@ pub(super) struct State {
     pub(super) checked: Option<Timestamp>,
     /// Stops the running download.
     pub(super) download: Option<iced::task::Handle>,
-    after_quit: Option<AfterQuit>,
+    pub(super) after_quit: Option<AfterQuit>,
 }
 
 impl State {
@@ -241,7 +241,11 @@ impl App {
         let skipped = self.settings.skipped_version;
         self.update.available = available.filter(|u| skipped != Some(u.offer.version));
         self.refresh_tray();
-        if waiting {
+        let other_offer = match (&self.update.phase, &self.update.available) {
+            (Phase::Offer(shown), Some(found)) => shown.offer.version != found.offer.version,
+            _ => false,
+        };
+        if waiting && !other_offer {
             self.update.phase = phase;
             return vec![];
         }
@@ -258,7 +262,7 @@ impl App {
             effects.extend(self.show(WindowKind::Update));
         } else if matches!(
             self.update.phase,
-            Phase::UpToDate | Phase::CheckFailed(_) | Phase::Replaced
+            Phase::UpToDate | Phase::CheckFailed(_) | Phase::Replaced | Phase::Offer(_)
         ) {
             // A window left open since an earlier check.
             self.update.phase = phase;

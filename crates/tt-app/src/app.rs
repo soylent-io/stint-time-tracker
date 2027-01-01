@@ -781,7 +781,7 @@ impl App {
                 if self.lifecycle == Lifecycle::Done {
                     vec![Effect::ReplyTerminate]
                 } else {
-                    self.quit()
+                    self.quit_by_user()
                 }
             }
             Message::WindowOpened(_, id) if self.lifecycle != Lifecycle::Running => {
@@ -842,7 +842,7 @@ impl App {
                 self.save_settings();
                 vec![]
             }
-            Message::Quit => self.quit(),
+            Message::Quit => self.quit_by_user(),
             Message::QuitTimedOut => {
                 if self.lifecycle == Lifecycle::Quitting {
                     tracing::warn!("core worker did not stop in time; exiting anyway");
@@ -1485,7 +1485,7 @@ impl App {
             MenuAction::Update => self.show_update(),
             MenuAction::OpenWindow => self.show(WindowKind::Main),
             MenuAction::Settings => self.show(WindowKind::Settings),
-            MenuAction::Quit => self.quit(),
+            MenuAction::Quit => self.quit_by_user(),
         }
     }
 
@@ -1611,6 +1611,12 @@ impl App {
             .core
             .as_ref()
             .is_none_or(|tx| tx.send(command).is_err());
+    }
+
+    /// Also while the app already quits for an update: then it stays closed.
+    fn quit_by_user(&mut self) -> Vec<Effect> {
+        self.update.after_quit = None;
+        self.quit()
     }
 
     fn quit(&mut self) -> Vec<Effect> {
@@ -1776,6 +1782,8 @@ impl App {
                 Effect::StartAfterQuit(after_quit) => {
                     if let Err(e) = after_quit.spawn() {
                         tracing::error!(error = %e, "starting the new version failed");
+                        let notice = ui::update::not_started();
+                        tt_platform::notify::show(ui::APP_NAME, &notice.title, &notice.body);
                     }
                     Task::none()
                 }

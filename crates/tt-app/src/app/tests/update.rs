@@ -220,6 +220,11 @@ fn open_window_shows_what_a_later_check_found() {
     let notice = ui::update::notice(version("99.1.0"), true);
     assert_eq!(checked(&mut app, Ok(newer("99.1.0"))), [notice.into()]);
     assert!(find(&app, id, "Stint 99.1.0 is available"));
+
+    assert_eq!(checked(&mut app, Ok(newer("99.1.0"))), [], "already shown");
+    let notice = ui::update::notice(version("99.2.0"), true);
+    assert_eq!(checked(&mut app, Ok(newer("99.2.0"))), [notice.into()]);
+    assert!(find(&app, id, "Stint 99.2.0 is available"));
 }
 
 #[test]
@@ -345,11 +350,24 @@ fn quitting_during_the_install_does_not_start_the_app_again() {
         args: vec![],
     };
     let installed = Ok(Installed::Quit(after_quit));
-    assert_eq!(app.update(Message::UpdateInstalled(installed)), []);
+    assert_eq!(app.update(Message::UpdateInstalled(installed.clone())), []);
     assert_eq!(
         app.update(Message::Core(worker::Event::Stopped)),
         [Effect::ReplyTerminate]
     );
+
+    // The app already quits for the update.
+    for (quit, last) in [
+        (Message::TerminateRequested, Effect::ReplyTerminate),
+        (Message::Quit, Effect::Exit),
+    ] {
+        let (mut app, _dir) = updating();
+        let _rx = with_core(&mut app);
+        installing(&mut app);
+        app.update(Message::UpdateInstalled(installed.clone()));
+        assert_eq!(app.update(quit), []);
+        assert_eq!(app.update(Message::Core(worker::Event::Stopped)), [last]);
+    }
 }
 
 #[test]

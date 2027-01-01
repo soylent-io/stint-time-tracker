@@ -77,6 +77,14 @@ pub fn notice(version: Version, in_menu: bool) -> Notice {
     }
 }
 
+/// The notification when the installer or the new version did not start.
+pub fn not_started() -> Notice {
+    Notice {
+        title: "The update was not finished".to_owned(),
+        body: format!("Start {MENU_NAME} again by hand. The log has the details."),
+    }
+}
+
 const LINES_ID: &str = "update-lines";
 const WIDTH: f32 = 440.0;
 /// Room for lines of small text, as the longest message needs.

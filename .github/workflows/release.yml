@@ -33,7 +33,10 @@ jobs:
           HAS_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
           HAS_PASSWORD: ${{ secrets.UPDATE_SIGNING_KEY_PASSWORD != '' }}
         run: |
-          if [[ ! -f packaging/update-signing.pub ]]; then
+          if [[ -f packaging/update-signing-old.pub && ! -f packaging/update-signing.pub ]]; then
+            echo "::error::packaging/update-signing-old.pub without the new key (docs/release.md)"
+            exit 1
+          elif [[ ! -f packaging/update-signing.pub ]]; then
             echo "::warning::No packaging/update-signing.pub: this release offers no app updates (docs/release.md)"
           elif [[ "$HAS_KEY" != true ]]; then
             echo "::error::packaging/update-signing.pub needs the secret UPDATE_SIGNING_KEY (docs/release.md)"
@@ -163,6 +166,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the job builds the signer's dependencies
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist

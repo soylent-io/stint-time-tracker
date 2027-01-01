@@ -29,6 +29,12 @@ fn main() {
 fn embed_update_keys() {
     // The folder, as watching a missing file would rebuild the app every time.
     println!("cargo::rerun-if-changed=../../packaging");
+    // A half-finished key change would ship apps that cannot update.
+    let exists = |file| std::path::Path::new(file).exists();
+    assert!(
+        exists(UPDATE_KEY) || !exists(OLD_UPDATE_KEY),
+        "{OLD_UPDATE_KEY} without {UPDATE_KEY}"
+    );
     let keys: Vec<_> = update_key(UPDATE_KEY)
         .into_iter()
         .flat_map(|key| [Some(key), update_key(OLD_UPDATE_KEY)])
