@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use futures::FutureExt;
+use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use tt_core::dirs::{APP_ID, AppDirs};
 use tt_core::http::download_client;
@@ -47,7 +48,7 @@ impl Desktop {
                 .split_whitespace()
                 .map(|key| fetch::public_key(key).expect("checked by build.rs"))
                 .collect(),
-            dir: dirs.data_dir.join("updates"),
+            dir: dirs.updates_dir.clone(),
         }
     }
 
@@ -148,17 +149,25 @@ impl Updates for Desktop {
         file: PathBuf,
     ) -> BoxFuture<'static, Result<Installed, String>> {
         async move {
-            tokio::task::spawn_blocking(move || {
-                update::install(&ThisComputer, &kind, &file, &NAMES).map_err(|e| {
+            // Not a task of the runtime, which would wait for it when the user
+            // quits; the next start cleans up.
+            let (done, installed) = oneshot::channel();
+            std::thread::spawn(move || {
+                let result = update::install(&ThisComputer, &kind, &file, &NAMES).map_err(|e| {
                     tracing::error!(error = ?e, "installing the update failed");
                     match e {
                         InstallError::Failed(_) => NOT_INSTALLED.to_owned(),
                         InstallError::Unverified(_) => fetch::UNVERIFIED.to_owned(),
+                        InstallError::OldSystem(needed) => {
+                            format!("The new version needs macOS {needed} or newer.")
+                        }
                     }
-                })
-            })
-            .await
-            .map_err(|e| e.to_string())?
+                });
+                let _ = done.send(result);
+            });
+            installed
+                .await
+                .unwrap_or_else(|_| Err(NOT_INSTALLED.to_owned()))
         }
         .boxed()
     }

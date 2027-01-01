@@ -6,8 +6,8 @@ use tt_app::logging;
 fn creates_log_file_in_data_dir() {
     let data_dir = tempfile::tempdir().unwrap();
     let dirs = tt_core::dirs::AppDirs {
-        config_dir: data_dir.path().join("config"),
         data_dir: data_dir.path().to_path_buf(),
+        ..tt_core::dirs::AppDirs::in_profile(data_dir.path())
     };
     logging::init(&dirs.log_dir()).unwrap();
     // A relaunched Android activity starts again in the same process.

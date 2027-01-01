@@ -317,6 +317,28 @@ impl App {
         }
     }
 
+    /// Quits for an installed update, but not while an entry stopped for time
+    /// away may still come back: the restart would forget it.
+    pub(super) fn restart_if_ready(&mut self) -> Vec<Effect> {
+        if self.update.after_quit.is_none()
+            || self.lifecycle != Lifecycle::Running
+            || self.idle.is_pending()
+        {
+            return vec![];
+        }
+        tracing::info!("restarting for the update");
+        let mut effects = vec![];
+        // An entry that just came back is not in the snapshot yet, so `quit`
+        // would not record that Stint ran until now.
+        if self.core_state.running.is_none()
+            && let Some(file) = &self.idle_tick_file
+        {
+            effects.push(Effect::RecordTick(file.clone(), Timestamp::now()));
+        }
+        effects.extend(self.quit());
+        effects
+    }
+
     pub(super) fn on_update_installed(
         &mut self,
         installed: Result<Installed, String>,
@@ -327,9 +349,9 @@ impl App {
         }
         self.update.phase = match installed {
             Ok(Installed::Quit(after_quit)) => {
-                tracing::info!("update ready, restarting");
+                tracing::info!("update ready");
                 self.update.after_quit = Some(after_quit);
-                return self.quit();
+                return vec![];
             }
             Ok(Installed::OpenedImage) => Phase::OpenedImage,
             Err(e) => Phase::Failed(e),

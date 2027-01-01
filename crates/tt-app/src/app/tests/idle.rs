@@ -205,6 +205,50 @@ fn ask_assign_creates_the_idle_entry_then_resumes() {
     }
 }
 
+/// The update is installed while the user is away.
+#[test]
+fn update_restarts_only_after_the_return() {
+    use tt_platform::update::{AfterQuit, Installed};
+    let after_quit = AfterQuit {
+        program: "new".into(),
+        args: vec![],
+    };
+    let installed = || Message::UpdateInstalled(Ok(Installed::Quit(after_quit.clone())));
+    let restarts = |effects: &[Effect]| {
+        effects.contains(&Effect::StartQuitTimer)
+            && effects.iter().any(|e| matches!(e, Effect::RecordTick(..)))
+    };
+
+    let mut i = idle_app(actions(CONTINUE));
+    read(&mut i.app, "10:20", "10:12");
+    commands(&mut i.rx);
+    core_state(&mut i.app, AppState::default());
+    assert_eq!(i.app.update(installed()), []);
+    assert!(restarts(&read(&mut i.app, "10:59", "10:59")));
+    assert_eq!(
+        commands(&mut i.rx),
+        [copy(Some(ts("10:59"))), Command::Quit],
+        "the entry is back first"
+    );
+
+    let mut i = idle_app(actions(ASK));
+    away_and_back(&mut i);
+    let id = open_kind(&mut i.app, WindowKind::Idle);
+    assert_eq!(i.app.update(installed()), []);
+    assert!(restarts(&click(&mut i.app, id, idle_prompt::RESUME)));
+    assert_eq!(commands(&mut i.rx), [copy(None), Command::Quit]);
+
+    // The user quits instead: no restart.
+    let mut i = idle_app(actions(ASK));
+    away_and_back(&mut i);
+    i.app.update(installed());
+    i.app.update(Message::Quit);
+    assert_eq!(
+        i.app.update(Message::Core(worker::Event::Stopped)),
+        [Effect::Exit]
+    );
+}
+
 #[test]
 fn closing_the_prompt_leaves_the_entry_ended() {
     let mut i = idle_app(actions(ASK));

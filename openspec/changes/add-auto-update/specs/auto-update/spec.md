@@ -88,6 +88,10 @@ The application SHALL install an update only after the user confirms. A running 
 - **WHEN** a time entry is running and the user confirms installing an update
 - **THEN** after the application restarts the same entry is still running with its original start time
 
+#### Scenario: Away when the update is ready
+- **WHEN** idle detection stopped the entry and the user is still away, or has not answered the prompt, when the update is installed
+- **THEN** the application restarts only after the entry came back or the prompt was answered
+
 #### Scenario: Quit during the install
 - **WHEN** the user quits the application while the update is being installed
 - **THEN** the application does not start again by itself

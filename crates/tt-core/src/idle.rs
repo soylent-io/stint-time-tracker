@@ -365,6 +365,15 @@ impl Machine {
         }
     }
 
+    /// An entry was stopped for time away, and its return or the answer is
+    /// still to come. Only this machine knows of it.
+    pub fn is_pending(&self) -> bool {
+        matches!(
+            self.state,
+            State::Idle { .. } | State::AwaitingDecision { .. }
+        )
+    }
+
     /// Since when the user is away by inactivity or screen lock (not sleep:
     /// the wall clock runs on there), also while that trigger is ignored.
     pub fn away(&self) -> Option<Timestamp> {

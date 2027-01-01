@@ -758,7 +758,8 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         tracing::debug!(?message, "update");
-        let effects = self.handle(message);
+        let mut effects = self.handle(message);
+        effects.extend(self.restart_if_ready());
         if self.main_covered() {
             // The rows are covered: no editor stays open under it.
             self.inline = None;

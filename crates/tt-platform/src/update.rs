@@ -81,6 +81,8 @@ pub enum InstallError {
     Failed(String),
     /// The new app is not signed like this one; for the log.
     Unverified(String),
+    /// The new app needs this version of the OS.
+    OldSystem(String),
 }
 
 /// What installing needs from the OS.
@@ -390,6 +392,10 @@ fn stage(
     let mounted = text(&mount)?;
     let app = mount.join(format!("{}.app", names.name));
     let (app, staged) = (text(&app)?, text(staged)?);
+    if mount.exists() {
+        // Left by an install whose detach failed.
+        detach(host, &mount);
+    }
     host.run(
         "/usr/bin/hdiutil",
         &[
@@ -417,8 +423,29 @@ fn stage(
     args.extend(requirement.as_deref());
     args.push(staged);
     host.run("/usr/bin/codesign", &args)
-        .map(drop)
-        .map_err(InstallError::Unverified)
+        .map_err(InstallError::Unverified)?;
+    check_system(host, staged)
+}
+
+/// Refuses an app that this macOS would not open.
+fn check_system(host: &impl Host, app: &str) -> Result<(), InstallError> {
+    let plist = format!("{app}/Contents/Info.plist");
+    let args = ["-extract", "LSMinimumSystemVersion", "raw", &plist];
+    // It fails without the key.
+    let Ok(needed) = host.run("/usr/bin/plutil", &args) else {
+        return Ok(());
+    };
+    let system = host
+        .run("/usr/bin/sw_vers", &["-productVersion"])
+        .map_err(InstallError::Failed)?;
+    let numbers = |version: &str| -> Vec<u32> {
+        let parts = version.trim().split('.');
+        parts.map_while(|part| part.parse().ok()).collect()
+    };
+    if numbers(&system) < numbers(&needed) {
+        return Err(InstallError::OldSystem(needed.trim().to_owned()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -500,6 +527,36 @@ mod tests {
 
     const ATTACH: &str = "hdiutil attach -nobrowse -readonly -noautoopen -mountpoint /data/image.mount /data/new.dmg";
 
+    const MINIMUM: &str =
+        "plutil -extract LSMinimumSystemVersion raw /Apps/.stint-update.app/Contents/Info.plist";
+
+    #[test]
+    fn app_for_a_newer_system_is_refused() {
+        for (needed, system, fits) in [
+            ("14.0\n", "13.6.1\n", false),
+            ("14.0\n", "14.0\n", true),
+            ("9.1\n", "14.0\n", true),
+            ("14\n", "26.5\n", true),
+        ] {
+            let host = Fake {
+                owners: vec![("plutil", needed), ("sw_vers", system)],
+                ..Fake::default()
+            };
+            let (result, steps) = mac(&host);
+            if fits {
+                assert!(matches!(result, Ok(Installed::Quit(_))), "{result:?}");
+            } else {
+                assert_eq!(result, Err(InstallError::OldSystem("14.0".into())));
+                assert_eq!(steps.last().unwrap(), "remove /Apps/.stint-update.app");
+            }
+        }
+        let without = Fake {
+            fails: vec!["plutil"],
+            ..Fake::default()
+        };
+        assert!(mac(&without).0.is_ok());
+    }
+
     #[test]
     fn mac_replaces_the_bundle_and_relaunches() {
         let host = Fake {
@@ -518,6 +575,8 @@ mod tests {
                 "codesign --verify --deep --strict -R=anchor apple generic and certificate \
                  leaf[subject.OU] = \"ABCDE12345\" and identifier \"com.example.app\" \
                  /Apps/.stint-update.app",
+                MINIMUM,
+                "sw_vers -productVersion",
                 "exchange /Apps/.stint-update.app /Apps/Mine.app",
             ]
         );
@@ -582,10 +641,12 @@ mod tests {
             let (result, steps) = mac(&host);
             assert_eq!(result, Ok(Installed::OpenedImage));
             assert_eq!(
-                steps[steps.len() - 3..],
+                steps[steps.len() - 5..],
                 [
                     "codesign --verify --deep --strict -R=anchor apple generic and certificate \
                      leaf[subject.OU] = \"\" and identifier \"com.example.app\" /data/new.app",
+                    "plutil -extract LSMinimumSystemVersion raw /data/new.app/Contents/Info.plist",
+                    "sw_vers -productVersion",
                     "remove /data/new.app",
                     "open /data/new.dmg"
                 ]

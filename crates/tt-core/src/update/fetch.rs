@@ -118,6 +118,23 @@ pub async fn manifest(
     url: &str,
     keys: &[PublicKey],
 ) -> Result<Option<Manifest>, Error> {
+    let mut signed = signed_file(client, url, keys).await;
+    if matches!(signed, Err(Error::Unverified(_))) {
+        // A release published between the two requests mixes its files with
+        // those of the one before.
+        signed = signed_file(client, url, keys).await;
+    }
+    signed?
+        .map(|bytes| serde_json::from_slice(&bytes))
+        .transpose()
+        .map_err(|e| Error::Failed(format!("Unreadable update manifest: {e}")))
+}
+
+async fn signed_file(
+    client: &Client,
+    url: &str,
+    keys: &[PublicKey],
+) -> Result<Option<Vec<u8>>, Error> {
     let Some(bytes) = small_file(client, url).await? else {
         return Ok(None);
     };
@@ -126,9 +143,7 @@ pub async fn manifest(
         .ok_or_else(|| unverified(MANIFEST, "no signature"))?;
     verify(keys, &bytes, &String::from_utf8_lossy(&signature))
         .map_err(|e| unverified(MANIFEST, e))?;
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|e| Error::Failed(format!("Unreadable update manifest: {e}")))
+    Ok(Some(bytes))
 }
 
 /// Removes what earlier downloads left in `dir`.
@@ -307,6 +322,21 @@ mod tests {
             matches!(tampered, Err(Error::Unverified(_))),
             "{tampered:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn release_published_during_a_check_is_read_again() {
+        let (server, pair) = (MockServer::start().await, key_pair());
+        // The first answer is still the release before.
+        Mock::given(path("/latest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("old"))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        serve(&server, "/latest.json", JSON).await;
+        let signature = sign(&pair, JSON.as_bytes());
+        serve(&server, "/latest.json.minisig", signature).await;
+        assert!(fetch(&server, &public(&pair)).await.unwrap().is_some());
     }
 
     #[tokio::test]

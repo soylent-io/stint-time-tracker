@@ -14,17 +14,20 @@ const APP: &str = "stint";
 pub struct AppDirs {
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
+    /// For downloaded updates; on Windows not in the roaming profile.
+    pub updates_dir: PathBuf,
 }
 
 impl AppDirs {
     /// Resolves the directories for the current user from the OS base directories.
     pub fn system() -> Option<Self> {
         let base = directories::BaseDirs::new()?;
-        Some(Self::from_base(
-            Os::current(),
-            base.config_dir(),
-            base.data_dir(),
-        ))
+        let dirs = Self::from_base(Os::current(), base.config_dir(), base.data_dir());
+        let local = Self::from_base(Os::current(), base.config_dir(), base.data_local_dir());
+        Some(Self {
+            updates_dir: local.updates_dir,
+            ..dirs
+        })
     }
 
     /// Builds the app directories from the OS base config and data directories
@@ -34,27 +37,27 @@ impl AppDirs {
     ///
     /// Matches the layout of `directories::ProjectDirs::from("io", ORG, APP)`.
     pub fn from_base(os: Os, config_base: &Path, data_base: &Path) -> Self {
-        match os {
-            Os::MacOs | Os::Ios => Self {
-                config_dir: config_base.join(APP_ID),
-                data_dir: data_base.join(APP_ID),
-            },
-            Os::Windows => Self {
-                config_dir: config_base.join(ORG).join(APP).join("config"),
-                data_dir: data_base.join(ORG).join(APP).join("data"),
-            },
-            Os::Linux | Os::Android => Self {
-                config_dir: config_base.join(APP),
-                data_dir: data_base.join(APP),
-            },
-        }
+        let (config_dir, data_dir) = match os {
+            Os::MacOs | Os::Ios => (config_base.join(APP_ID), data_base.join(APP_ID)),
+            Os::Windows => (
+                config_base.join(ORG).join(APP).join("config"),
+                data_base.join(ORG).join(APP).join("data"),
+            ),
+            Os::Linux | Os::Android => (config_base.join(APP), data_base.join(APP)),
+        };
+        Self::new(config_dir, data_dir)
     }
 
     /// Directories inside a single profile directory (`config/`, `data/`).
     pub fn in_profile(dir: &Path) -> Self {
+        Self::new(dir.join("config"), dir.join("data"))
+    }
+
+    fn new(config_dir: PathBuf, data_dir: PathBuf) -> Self {
         Self {
-            config_dir: dir.join("config"),
-            data_dir: dir.join("data"),
+            updates_dir: data_dir.join("updates"),
+            config_dir,
+            data_dir,
         }
     }
 
@@ -139,5 +142,7 @@ mod tests {
         let project = directories::ProjectDirs::from("io", ORG, APP).unwrap();
         assert_eq!(dirs.config_dir, project.config_dir());
         assert_eq!(dirs.data_dir, project.data_dir());
+        let local = project.data_local_dir().join("updates");
+        assert_eq!(dirs.updates_dir, local);
     }
 }
