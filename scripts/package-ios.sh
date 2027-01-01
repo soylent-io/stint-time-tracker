@@ -33,8 +33,7 @@ fi
 [[ -d "$ARCHIVE" ]] || { echo "no archive at $ARCHIVE: run scripts/package-ios.sh first" >&2; exit 1; }
 SIGNING_VARS=(APPLE_TEAM_ID APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_API_KEY_P8)
 signing_load "${SIGNING_VARS[@]}"
-signing_complete "${SIGNING_VARS[@]}" ||
-  { echo "the upload needs ${SIGNING_VARS[*]} (docs/release.md)" >&2; exit 1; }
+signing_require "${SIGNING_VARS[@]}"
 build="$(plutil -extract ApplicationProperties.CFBundleVersion raw "$ARCHIVE/Info.plist")"
 [[ "$build" == "$APP_BUILD_NUMBER" ]] ||
   { echo "the archive is build $build, not $APP_BUILD_NUMBER: build it again" >&2; exit 1; }

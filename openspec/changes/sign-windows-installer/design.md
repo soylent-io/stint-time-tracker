@@ -4,7 +4,7 @@
 
 Already in place from add-installers (do not re-implement):
 - `scripts/package-windows.sh` selects Artifact Signing when all six `AZURE_*` variables are set (signtool + pinned `Microsoft.ArtifactSigning.Client` dlib 1.0.151, metadata JSON, timestamp `http://timestamp.acs.microsoft.com`), else `.pfx` when `WINDOWS_PFX_BASE64`/`WINDOWS_PFX_PASSWORD` are set (timestamp DigiCert), else unsigned with `-unsigned`. It signs `stint.exe` before WiX packs it and then the `.msi`, with `-fd SHA256 -td SHA256`.
-- Variables come from the environment or the main clone's `.env` (`signing_load`, `signing_complete` in `scripts/lib/package.sh`, which warns by name when a set is incomplete).
+- Variables come from the environment or the main clone's `.env` (`signing_load`, `signing_complete` in `scripts/lib/signing.sh`, which warns by name when a set is incomplete).
 - `release.yml` passes all eight names as GitHub secrets; `scripts/push-ci-settings.sh` pushes them as secrets; `dot.env` lists them; `docs/release.md` has a secrets table.
 
 Missing: real credentials, any check that a signature is valid and timestamped, a release gate, expiry handling for the Entra client secret, and setup docs. Nothing in this change runs on macOS or Linux: macOS signing is sign-macos-installer (change 23); Linux packages stay unsigned (add-installers).
@@ -30,7 +30,7 @@ Artifact Signing (Basic, about $9.99/month, 5,000 signatures/month) issues short
 The `.pfx` path stays: it is the fallback when Artifact Signing is not available to the maintainer, and the smoke job uses it with a throwaway certificate. Caveat recorded in `docs/release.md`: since June 2023 publicly trusted OV/EV code-signing keys must live on certified hardware, so a newly bought OV certificate usually cannot be exported to a `.pfx`; the fallback works only with an existing exportable certificate. Alternative considered: a cloud-HSM vendor (e.g. a CA's remote signing service) — rejected for now, each needs its own client tool.
 
 ### Release gate: `--require-signed`
-`package-windows.sh --require-signed` checks credentials right after loading them and exits with an error naming the missing variables (names only) before WiX or cargo runs. `release.yml` adds the flag when the tag has no `-` (same expression that already sets `--prerelease`): `vX.Y.Z` requires signing, `vX.Y.Z-rcN` does not. The rc build still signs whenever credentials exist. Logic lives in `scripts/lib/windows-signing.sh` as pure functions (`windows_signing_mode` → `azure|pfx|none`, `windows_require_signed MODE`), sourced by the script and tested from `cargo test` (below).
+`package-windows.sh --require-signed` checks credentials right after loading them and exits with an error naming the missing variables (names only) before WiX or cargo runs. `release.yml` adds the flag when the tag has no `-` (same expression that already sets `--prerelease`): `vX.Y.Z` requires signing, `vX.Y.Z-rcN` does not. The rc build still signs whenever credentials exist. Logic lives in `scripts/lib/windows-signing.sh` as a pure function (`windows_signing_mode` → `azure|pfx|none`) and in the shared `signing_require` and `signing_expected` of `scripts/lib/signing.sh`, sourced by the script and tested from `cargo test` (below).
 
 ### Verification: `scripts/verify-windows.sh MSI [--require-signed]`
 Runs in Git Bash on Windows, locally and as a release step after packaging:

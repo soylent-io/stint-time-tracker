@@ -6,8 +6,8 @@
 # APP_BUILD_NUMBER (of the mobile apps, see version.sh) and
 # APP_PKG_VERSION (26.11.0~rc1; sorts before 26.11.0 in dpkg and rpm, which reject or misorder "-").
 
-# shellcheck source-path=SCRIPTDIR source=dotenv.sh
-. "$(dirname "${BASH_SOURCE[0]}")/dotenv.sh"
+# shellcheck source-path=SCRIPTDIR source=signing.sh
+. "$(dirname "${BASH_SOURCE[0]}")/signing.sh"
 # shellcheck source-path=SCRIPTDIR source=version.sh
 . "$(dirname "${BASH_SOURCE[0]}")/version.sh"
 # OUT (output dir) stays relative to the caller's directory.
@@ -46,21 +46,4 @@ APP_BUILD_NUMBER="$(build_number "$APP_VERSION")" || exit 1
 # artifact_name OS ARCH SUFFIX EXT -> stint_<version>_<os>_<arch><suffix>.<ext>
 artifact_name() {
   printf '%s_%s_%s_%s%s.%s' "$APP_SHORT_NAME" "$APP_VERSION" "$1" "$2" "$3" "$4"
-}
-
-# signing_load NAME...: takes unset signing variables from the main clone's .env.
-signing_load() {
-  dotenv_export "$(dotenv_main_file "$ROOT")" "$@"
-}
-
-# signing_complete NAME...: true when every variable is non-empty. Warns (names only)
-# when some are set and others missing, so a typo does not silently mean unsigned.
-signing_complete() {
-  local name set=() missing=()
-  for name in "$@"; do
-    if [[ -n "${!name:-}" ]]; then set+=("$name"); else missing+=("$name"); fi
-  done
-  [[ ${#missing[@]} -eq 0 ]] && return 0
-  [[ ${#set[@]} -eq 0 ]] || echo "warning: signing variables missing: ${missing[*]}" >&2
-  return 1
 }

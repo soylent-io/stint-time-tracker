@@ -2,7 +2,7 @@
 
 ## Why
 
-add-installers (change 3) implemented Developer ID signing and notarization in `scripts/package-macos.sh`, but it has never run with real credentials, only the `.dmg` is stapled (the `.app` copied out of it is not), nothing checks the result with Gatekeeper, and a release without credentials silently ships `-unsigned` disk images. Before the first final release (`v26.11.0`, after `v26.11.0-rc1` ships unsigned), macOS users need an app that opens without Gatekeeper warnings, also offline, and add-auto-update (change 13) needs a known Team ID to check update bundles against.
+add-installers (change 3) implemented Developer ID signing and notarization in `scripts/package-macos.sh`, and release candidates are signed with real credentials (first checked with `v26.12.0-rc13`). But only the `.dmg` is stapled (the `.app` copied out of it is not), nothing checks the result with Gatekeeper, and a release without credentials silently ships `-unsigned` disk images. Before the first final release, macOS users need an app that opens without Gatekeeper warnings, also offline.
 
 ## What Changes
 
@@ -11,7 +11,7 @@ add-installers (change 3) implemented Developer ID signing and notarization in `
 - Notarization and stapling of the `.app` as well as the `.dmg`.
 - Signing robustness: the Developer ID G2 intermediate is imported into the temporary keychain, which is added to the keychain search list for the run.
 - Verification after packaging, locally and in CI: `codesign --verify --deep --strict`, hardened runtime, timestamp, Team ID, no entitlements, `spctl` (`exec` for the app, `open` for the disk image) reporting a notarized Developer ID, and `xcrun stapler validate` for both.
-- Team ID as a committed, public value (`packaging/macos/team-id`), used for signing and verification and available to add-auto-update; `APPLE_TEAM_ID` is no longer a secret.
+- The Team ID stays in the repository variable `APPLE_TEAM_ID` (maintainer decision); signing uses only that team's identity and verification requires it.
 - Certificate expiry warning (60 days) and failure (expired) when signing, with a rotation guide.
 - Docs: Apple setup, renewal and rotation in `docs/release.md`; how users check the signature in `docs/install.md`.
 
@@ -27,8 +27,8 @@ None.
 
 ## Impact
 
-- `scripts/package-macos.sh`, new `scripts/lib/macos-signing.sh` (pure helpers), new `scripts/verify-macos.sh`.
-- New committed files: `packaging/macos/team-id`, `packaging/macos/DeveloperIDG2CA.cer` (public Apple intermediate).
-- `.github/workflows/release.yml` (`--require-signed` on final tags, verification step, `APPLE_TEAM_ID` secret removed), `scripts/push-ci-settings.sh`, `dot.env`, `docs/release.md`, `docs/install.md`.
-- Tests: `crates/tt-app/tests/macos_signing_script.rs` runs the bash helpers on Unix runners; `crates/tt-app/tests/packaging.rs` checks the Team ID file format.
+- `scripts/package-macos.sh`, new `scripts/lib/macos-signing.sh` (helpers without side effects), new `scripts/lib/signing.sh` (checks of the signing variables, moved from `package.sh`), new `scripts/verify-macos.sh`.
+- New committed file: `packaging/macos/DeveloperIDG2CA.cer` (public Apple intermediate).
+- `.github/workflows/release.yml` (`--require-signed` on final tags, verification step), `docs/release.md`, `docs/install.md`.
+- Tests: `crates/tt-app/tests/signing_scripts.rs` runs the bash helpers on Unix runners.
 - Cost: Apple Developer Program, $99/year, paid by the maintainer. Shared decisions: `openspec/references/architecture.md` and the add-installers design.

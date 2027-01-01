@@ -18,7 +18,21 @@ Settings and logs live in your user data folders and are kept on uninstall, exce
 2. Open the `.dmg` and drag **Stint - Time Tracker** onto **Applications**.
 3. Start it from Applications or Launchpad. From then on it [updates itself](updates.md).
 
-**Unsigned build (`-unsigned.dmg`):** macOS blocks the first launch ("cannot be opened because Apple cannot check it for malicious software"). In Finder, right-click (or Control-click) the app in Applications, choose **Open**, then **Open** again. On macOS 15 and later, if there is no Open button: try to open the app once, then go to **System Settings → Privacy & Security**, click **Open Anyway** next to the message about Stint, and confirm. This is needed only once.
+**Unsigned build (`-unsigned.dmg`, only for release candidates):** macOS blocks the first launch ("cannot be opened because Apple cannot check it for malicious software"). In Finder, right-click (or Control-click) the app in Applications, choose **Open**, then **Open** again. On macOS 15 and later, if there is no Open button: try to open the app once, then go to **System Settings → Privacy & Security**, click **Open Anyway** next to the message about Stint, and confirm. This is needed only once.
+
+**Check the signature (optional):** files without `-unsigned` are signed and notarized by Apple, and so is the app, which also starts offline. In Terminal:
+
+```bash
+spctl -a -vv "/Applications/Stint - Time Tracker.app"
+```
+
+It prints `accepted`, `source=Notarized Developer ID` and, at the end of the `origin` line, the developer's Team ID in brackets. An unsigned build is `rejected`.
+
+```bash
+codesign -dv "/Applications/Stint - Time Tracker.app"
+```
+
+It shows the same Team ID as `TeamIdentifier`; an unsigned build has `Signature=adhoc`. The Team ID is the same in every version.
 
 **Uninstall:** quit the app and move it from Applications to the Trash.
 

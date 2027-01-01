@@ -50,7 +50,7 @@ Each lane session implements its changes in order, commits each finished change 
 | 33 | ✅ | [start-inline-in-main-window](../changes/archive/2026-12-08-start-inline-in-main-window/proposal.md) | "Start…" shows the new entry in the main window's top row, in the running entry's layout and editable in place, with Start and Cancel instead of Stop and "Stop at…"; no Start dialog | 32 |  |
 | 34 | ✅ | [windows-app-icon](../changes/archive/2026-12-08-windows-app-icon/proposal.md) | Windows (PR 5): `stint.exe` embeds the app icon and version info; windows get big and small icons at their DPI | 3 |  |
 | 22 | ⬜ | [sign-windows-installer](../changes/sign-windows-installer/proposal.md) | Real Windows signing: Azure Artifact Signing setup (`.pfx` fallback), signature + timestamp verification in CI, final tags fail unsigned, secret-expiry check, PR smoke job | 3 | ↗ |
-| 23 | ⬜ | [sign-macos-installer](../changes/sign-macos-installer/proposal.md) | Real macOS signing: Developer ID setup, notarized and stapled `.app` and `.dmg`, Gatekeeper checks in CI, final tags fail unsigned, published Team ID, certificate expiry | 3 | ↗ |
+| 23 | ⏳ | [sign-macos-installer](../changes/sign-macos-installer/proposal.md) | Real macOS signing: Developer ID setup, notarized and stapled `.app` and `.dmg`, Gatekeeper checks in CI, final tags fail unsigned, Team ID check, certificate expiry | 3 | ↗ |
 | 35 | ✅ | [add-mobile-targets](../changes/archive/2026-12-27-add-mobile-targets/proposal.md) | Workspace compiles for iOS and Android: `wgpu` on mobile, desktop-only parts stubbed, CI lint for five targets | 1 |  |
 | 36 | ✅ | [add-mobile-app-projects](../changes/archive/2026-12-27-add-mobile-app-projects/proposal.md) | Xcode and Gradle projects, mobile start-up, data in app storage, first run on simulator and emulator, CI debug builds | 35 |  |
 | 37 | ✅ | [add-mobile-navigation](../changes/archive/2026-12-27-add-mobile-navigation/proposal.md) | One window: Settings, About and Welcome as screens, Android Back, desktop-only settings hidden | 36 |  |
@@ -73,7 +73,7 @@ Ported together with the ↗ change that introduces or uses them (common infra):
 - **10 Tray status:** status text/icon rendering and the aligned ticker; time-tracking text replaced by a sample counter.
 - **11 Idle detection:** OS idle sources and sleep/lock events with their tests; actions on time entries are not ported.
 - **13 Auto-update:** updater module, manifest signing in `release.yml`, `scripts/gen-update-key.sh`.
-- **22/23 Signing:** `scripts/lib/{windows,macos}-signing.sh`, `scripts/verify-{windows,macos}.sh`, the `--require-signed` gate and verification steps in `release.yml`, `packaging.yml` smoke job, `cargo xtask secret-expiry`, signing setup guides in `docs/release.md` (Lurky's own Team ID file, no Stint identity).
+- **22/23 Signing:** `scripts/lib/{windows,macos}-signing.sh`, `scripts/verify-{windows,macos}.sh`, the `--require-signed` gate and verification steps in `release.yml`, `packaging.yml` smoke job, `cargo xtask secret-expiry`, signing setup guides in `docs/release.md` (Lurky's own settings, no Stint identity).
 - Not ported: anything provider-, time-tracking- or Stint-specific.
 
 ## Parallel lanes

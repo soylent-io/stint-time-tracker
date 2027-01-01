@@ -30,5 +30,5 @@ None.
 - `.github/workflows/release.yml` (`--require-signed` on final tags, verification step, variables instead of secrets), new `.github/workflows/packaging.yml` (smoke job).
 - `xtask`: `secret-expiry` command (pure date logic, unit-tested; uses the workspace `jiff`).
 - `scripts/push-ci-settings.sh`, `dot.env`, `docs/release.md`, `docs/install.md`.
-- Tests: `crates/tt-app/tests/windows_signing_script.rs` runs the bash helpers on Unix runners.
+- Tests: `crates/tt-app/tests/signing_scripts.rs` runs the bash helpers on Unix runners.
 - Cost: Azure Artifact Signing Basic, about $9.99/month, paid by the maintainer. Shared decisions (identity, artifact names, release workflow): `openspec/references/architecture.md` and the add-installers design.

@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Final macOS releases are signed and notarized
-For a final release tag `vX.Y.Z`, the release workflow MUST fail each macOS build before compiling when the Apple signing credentials or the Team ID are missing, and MUST NOT create a release containing an `-unsigned` macOS artifact.
+For a final release tag `vX.Y.Z`, the release workflow MUST fail each macOS build before compiling when an Apple signing setting, including the Team ID, is missing, and MUST NOT create a release containing an `-unsigned` macOS artifact.
 
 #### Scenario: Final tag without Apple credentials
 - **WHEN** a maintainer pushes `v1.2.0` and an Apple signing credential or the Team ID is missing
@@ -21,26 +21,26 @@ A signed macOS build SHALL carry a stapled notarization ticket on the `.app` ins
 - **THEN** Gatekeeper accepts it as a notarized Developer ID app
 
 ### Requirement: macOS signatures verified
-Every signed macOS release artifact SHALL be verified in the run that produced it: the `.app` MUST pass a deep strict code-signature check with hardened runtime, a secure timestamp, no entitlements and the project's Team ID; Gatekeeper MUST assess the `.app` and the `.dmg` as notarized Developer ID; both stapled tickets MUST validate. A failed check MUST fail the build.
+Every signed macOS release artifact SHALL be verified in the run that produced it: the `.app` MUST pass a deep strict code-signature check with hardened runtime, a secure timestamp, no entitlements and the configured Team ID; Gatekeeper MUST assess the `.app` and the `.dmg` as notarized Developer ID; both stapled tickets MUST validate. A failed check MUST fail the build.
 
 #### Scenario: Valid signed build
 - **WHEN** a signed `.dmg` is built
 - **THEN** every check passes and the signing authority, Team ID, timestamp and notarization source are written to the job summary
 
 #### Scenario: Wrong team
-- **WHEN** the app is signed by a Team ID other than the project's published Team ID
+- **WHEN** the app is signed by a Team ID other than the configured one
 - **THEN** verification fails and no release is created
 
 #### Scenario: Unsigned artifact name matches content
 - **WHEN** a `.dmg` named `-unsigned` is verified
 - **THEN** verification passes only if the app inside carries an ad-hoc signature
 
-### Requirement: Published Team ID
-The project SHALL publish its Apple Team ID in the repository, and macOS signing SHALL use only that team's Developer ID identity; a differing Team ID supplied through the environment MUST fail the build.
+### Requirement: Signing identity of the configured team
+macOS signing SHALL use only the Developer ID Application identity of the Team ID in the signing settings, and MUST fail the build before signing when the certificate belongs to another team.
 
-#### Scenario: Conflicting Team ID
-- **WHEN** a signing build runs with a Team ID in the environment that differs from the published one
-- **THEN** the build fails before signing and names both Team IDs
+#### Scenario: Certificate of another team
+- **WHEN** a signing build runs with a certificate whose Team ID differs from the configured one
+- **THEN** the build fails before signing and names the configured Team ID
 
 ### Requirement: Developer ID certificate expiry warning
 When signing, the build SHALL warn when the Developer ID Application certificate expires within 60 days and SHALL fail with a rotation hint once it has expired.
