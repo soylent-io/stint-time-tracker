@@ -88,8 +88,8 @@ pub trait Host {
     fn can_write(&self, folder: &Path) -> bool;
     /// Exchanges two folders in one step.
     fn exchange(&self, a: &Path, b: &Path) -> io::Result<()>;
-    /// Removes a folder, if it exists.
-    fn remove(&self, folder: &Path);
+    /// Removes a folder, if it exists; `false` if some of it is left.
+    fn remove(&self, folder: &Path) -> bool;
 }
 
 /// This computer.
@@ -126,11 +126,13 @@ impl Host for ThisComputer {
         Err(io::ErrorKind::Unsupported.into())
     }
 
-    fn remove(&self, folder: &Path) {
-        if let Err(e) = std::fs::remove_dir_all(folder)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(folder = %folder.display(), error = %e, "not removed");
+    fn remove(&self, folder: &Path) -> bool {
+        match std::fs::remove_dir_all(folder) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!(folder = %folder.display(), error = %e, "not removed");
+                false
+            }
+            _ => true,
         }
     }
 }
@@ -200,7 +202,9 @@ fn is_msi(exe: &Path, folder: &Path) -> bool {
 }
 
 fn package_of(host: &impl Host, exe: &Path, package: &str) -> Option<InstallKind> {
+    // The suffix: the package was upgraded while the app runs.
     let exe = exe.to_str()?;
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
     // `stint: /usr/bin/stint`; on multiarch `stint:amd64: …`.
     if let Ok(owner) = host.run("dpkg", &["-S", exe])
         && owner.lines().any(|line| {
@@ -291,9 +295,9 @@ fn install_bundle(
 ) -> Result<Installed, InstallError> {
     let folder = bundle.parent().unwrap_or(bundle);
     let staged = folder.join(".stint-update.app");
-    if host.can_write(folder) {
-        // Left by an update that was interrupted.
-        host.remove(&staged);
+    // An interrupted update may have left a copy; the new one must not mix
+    // with it.
+    if host.can_write(folder) && host.remove(&staged) {
         let replaced = replace(host, bundle, image, &staged, names);
         if matches!(replaced, Ok(true)) {
             let pid = std::process::id();
@@ -302,7 +306,7 @@ fn install_bundle(
         host.remove(&staged);
         replaced?;
     } else {
-        tracing::info!(folder = %folder.display(), "the app's folder is not writable");
+        tracing::info!(folder = %folder.display(), "the app cannot be replaced there");
     }
     host.run("/usr/bin/open", &[text(image)?])
         .map_err(InstallError::Failed)?;
@@ -341,6 +345,10 @@ fn stage(
     let mounted = text(&mount)?;
     let app = mount.join(format!("{}.app", names.name));
     let (app, staged) = (text(&app)?, text(staged)?);
+    if mount.exists() {
+        // Left mounted when the app quit during an install.
+        let _ = host.run("/usr/bin/hdiutil", &["detach", "-force", mounted]);
+    }
     host.run(
         "/usr/bin/hdiutil",
         &[
@@ -430,9 +438,10 @@ mod tests {
             Ok(())
         }
 
-        fn remove(&self, folder: &Path) {
+        fn remove(&self, folder: &Path) -> bool {
             let step = format!("remove {}", folder.display());
             self.steps.borrow_mut().push(step);
+            !self.fails.contains(&"remove")
         }
     }
 
@@ -517,6 +526,17 @@ mod tests {
         let (result, steps) = mac(&read_only);
         assert_eq!(result, Ok(Installed::OpenedImage));
         assert_eq!(steps, ["open /data/new.dmg"]);
+
+        let leftovers = Fake {
+            fails: vec!["remove"],
+            ..Fake::default()
+        };
+        let (result, steps) = mac(&leftovers);
+        assert_eq!(result, Ok(Installed::OpenedImage));
+        assert_eq!(
+            steps,
+            ["remove /Apps/.stint-update.app", "open /data/new.dmg"]
+        );
 
         let refused = Fake {
             fails: vec!["exchange"],

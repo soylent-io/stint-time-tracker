@@ -40,6 +40,11 @@ if [[ -e "$SECRET" ]]; then
   exit 1
 fi
 
+if [[ -e "$REPO_PUBLIC" ]]; then
+  echo "packaging/update-signing.pub exists; installed apps trust that key. To change it, see docs/release.md." >&2
+  exit 1
+fi
+
 mkdir -p "$KEY_DIR"
 chmod 700 "$KEY_DIR"
 echo "Generating key pair in $KEY_DIR (minisign asks for a password twice)."

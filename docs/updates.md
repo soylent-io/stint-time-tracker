@@ -13,7 +13,7 @@ To look yourself: **Check for Updates…** in the tray menu, in Settings, or on 
 
 Closing the window during the download cancels it. A running entry keeps running, with its start time, while Stint restarts.
 
-Settings → **Check for updates automatically** (on by default) turns the daily check off. A check downloads one small file from the GitHub release page and sends nothing about you or your entries.
+Settings → **Check for updates automatically** (on by default) turns the daily check off. A check downloads two small files from the GitHub release page and sends nothing about you or your entries.
 
 ## Per system
 
