@@ -67,8 +67,11 @@ pub fn run() -> ExitCode {
             .ok()
     });
     #[cfg(target_os = "macos")]
-    if launch.background {
-        tt_platform::macos::remember_frontmost_app();
+    {
+        tt_platform::macos::set_process_name(ui::MENU_NAME);
+        if launch.background {
+            tt_platform::macos::remember_frontmost_app();
+        }
     }
 
     let idle_tick_file = dirs.data_dir.join("idle-tick");

@@ -31,6 +31,10 @@ The application SHALL provide a Quit action (application menu on macOS, window m
 - **WHEN** the user chooses Quit
 - **THEN** pending settings writes complete and the process exits with code 0
 
+#### Scenario: App menu on macOS
+- **WHEN** a window of the app is in front on macOS
+- **THEN** the app menu is titled "Stint" and offers "About Stint", "Hide Stint" and "Quit Stint"
+
 ### Requirement: Single instance
 Only one instance SHALL run per user session. A second launch SHALL activate the running instance and exit.
 

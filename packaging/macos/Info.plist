@@ -15,8 +15,9 @@
 	<string>@ID@</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<!-- The title of the app menu. -->
 	<key>CFBundleName</key>
-	<string>@SHORT_NAME@</string>
+	<string>Stint</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

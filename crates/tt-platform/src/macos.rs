@@ -18,6 +18,7 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
     NSRunningApplication, NSWorkspace,
 };
+use objc2_foundation::{NSProcessInfo, NSString};
 
 /// Events forwarded from the application delegate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +123,12 @@ pub fn reply_to_terminate() {
         return;
     };
     NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(true);
+}
+
+/// Names the app in "About", "Hide" and "Quit" of the app menu, otherwise
+/// called like the executable. Call before the event loop builds the menu.
+pub fn set_process_name(name: &str) {
+    NSProcessInfo::processInfo().setProcessName(&NSString::from_str(name));
 }
 
 static PREVIOUS_APP: AtomicI32 = AtomicI32::new(0);

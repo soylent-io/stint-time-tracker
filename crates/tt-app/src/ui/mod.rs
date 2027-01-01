@@ -177,6 +177,8 @@ where
 pub const APP_NAME: &str = "Stint - Time Tracker";
 /// Short name where space is tight.
 pub const SHORT_NAME: &str = "stint";
+/// The name in the macOS app menu and under the icon on phones.
+pub const MENU_NAME: &str = "Stint";
 
 /// This month, Settings, About and Quit in the main window's footer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

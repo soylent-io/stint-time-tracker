@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use tt_app::ui::{APP_NAME, SHORT_NAME};
+use tt_app::ui::{APP_NAME, MENU_NAME, SHORT_NAME};
 use tt_core::dirs::{APP_ID, AppDirs};
 use tt_core::os::Os;
 use tt_platform::keychain::ANDROID_FILE;
@@ -88,6 +88,8 @@ fn macos_and_windows_templates_take_identity_from_cargo() {
     for key in ["@NAME@", "@SHORT_NAME@", "@ID@", "@VERSION@"] {
         assert!(plist.contains(key), "Info.plist lacks {key}");
     }
+    let name = format!("<key>CFBundleName</key>\n\t<string>{MENU_NAME}</string>");
+    assert!(plist.contains(&name), "Info.plist lacks {name}");
     let wxs = repo_file("packaging/windows/main.wxs");
     for var in ["Name", "ShortName", "Version", "Binary", "Icon"] {
         assert!(
@@ -104,7 +106,7 @@ fn macos_and_windows_templates_take_identity_from_cargo() {
 /// Both take the version from the workspace when they are built.
 #[test]
 fn mobile_projects_use_identity() {
-    let short_name = "Stint";
+    let short_name = MENU_NAME;
     assert!(APP_NAME.starts_with(short_name));
     for (path, needles) in [
         (
