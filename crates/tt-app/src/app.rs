@@ -95,6 +95,8 @@ pub enum Message {
     CloseKind(WindowKind),
     WindowClosed(window::Id),
     WindowFocused(window::Id),
+    /// macOS.
+    WindowUnfocused(window::Id),
     TimeFormatDetected(ui::TimeFormat),
     /// Windows: the window's DPI changed.
     WindowRescaled(window::Id),
@@ -818,6 +820,10 @@ impl App {
             Message::WindowFocused(id) => {
                 self.origins.focused(id);
                 self.on_focused()
+            }
+            Message::WindowUnfocused(id) => {
+                self.origins.unfocused(id);
+                vec![]
             }
             Message::Suspended => self.on_suspended(),
             Message::Resumed => self.on_resumed(),
@@ -1829,6 +1835,9 @@ impl App {
             window::close_events().map(Message::WindowClosed),
             window::events().filter_map(|(id, event)| match event {
                 window::Event::Focused => Some(Message::WindowFocused(id)),
+                window::Event::Unfocused if cfg!(target_os = "macos") => {
+                    Some(Message::WindowUnfocused(id))
+                }
                 window::Event::Suspended => Some(Message::Suspended),
                 window::Event::Resumed => Some(Message::Resumed),
                 window::Event::Rescaled(_) if cfg!(windows) => Some(Message::WindowRescaled(id)),
