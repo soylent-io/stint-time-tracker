@@ -372,6 +372,40 @@ fn background_launch_never_activates_for_the_dock_icon() {
     );
 }
 
+/// A menu bar click does not make the app active, and with the Dock icon
+/// already shown nothing else does.
+#[test]
+fn windows_opened_from_the_menu_bar_take_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    for (os, background, kind, focused) in [
+        (Os::MacOs, false, WindowKind::About, true),
+        (Os::MacOs, false, WindowKind::Idle, false),
+        (Os::MacOs, true, WindowKind::About, false),
+        (Os::Linux, false, WindowKind::About, false),
+    ] {
+        let (mut app, _) = App::boot(Deps {
+            os,
+            options: Options {
+                background,
+                ..Options::default()
+            },
+            ..deps(&dir)
+        });
+        app.update(Message::WindowOpened(
+            WindowKind::Main,
+            window::Id::unique(),
+        ));
+        app.show(kind);
+        let id = window::Id::unique();
+        let effects = app.update(Message::WindowOpened(kind, id));
+        assert_eq!(
+            effects.contains(&Effect::FocusWindow(id)),
+            focused,
+            "{os:?} {background} {kind:?}"
+        );
+    }
+}
+
 /// Feeds core events into the app until `done` holds.
 async fn pump(
     app: &mut App,

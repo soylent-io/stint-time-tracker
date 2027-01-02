@@ -14,7 +14,7 @@ use tt_core::worker::Command;
 use tt_platform::background::ExtraTime;
 use tt_platform::notify::{Later, Permission};
 
-use super::{App, Effect, Message, WindowState};
+use super::{App, Effect, WindowState};
 
 enum Screen {
     /// Shown since then; the system announced what was due before.
@@ -102,7 +102,7 @@ impl App {
         effects.extend(self.pomodoro_due());
         if self.os == Os::Ios {
             // iOS reports no focus when the app returns.
-            effects.extend(self.handle(Message::WindowFocused));
+            effects.extend(self.on_focused());
         }
         effects
     }

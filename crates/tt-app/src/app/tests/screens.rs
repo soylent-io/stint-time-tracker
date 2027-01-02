@@ -376,7 +376,7 @@ fn returning_to_the_app_rereads_the_clock_format() {
         let mut p = phone_with(os, true);
         yesterday_entries(&mut p.app, 1);
         assert!(find(&p.app, p.id, "08:00"));
-        let effects = p.app.update(Message::WindowFocused);
+        let effects = p.app.update(Message::WindowFocused(window::Id::unique()));
         assert_eq!(
             effects[..2],
             [Effect::DetectTheme, Effect::DetectTimeFormat]

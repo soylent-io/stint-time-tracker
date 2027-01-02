@@ -226,6 +226,25 @@ pub fn restore_frontmost_app() {
     }
 }
 
+/// The process id of the app in front, unless it is this one.
+pub fn other_app_in_front() -> Option<i32> {
+    let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    let pid = app.processIdentifier();
+    (pid > 0 && pid != std::process::id().cast_signed()).then_some(pid)
+}
+
+/// Asks macOS to bring the app with this process id to front; `false` if it
+/// is gone.
+pub fn activate_app(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
+}
+
+/// This app is the active one.
+pub fn is_active() -> bool {
+    NSRunningApplication::currentApplication().isActive()
+}
+
 /// Shows or hides the Dock icon (`Regular` / `Accessory` activation policy).
 /// `activate` brings the app to front, so a window opened next gets focus.
 pub fn set_dock_icon(visible: bool, activate: bool) {

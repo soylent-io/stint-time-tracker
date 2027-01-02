@@ -219,10 +219,13 @@ fn rescaled_window_gets_its_icon_again() {
 #[test]
 fn focus_rereads_os_theme_only_for_system_setting() {
     let (mut app, _dir) = app();
-    assert_eq!(app.update(Message::WindowFocused), [Effect::DetectTheme]);
+    assert_eq!(
+        app.update(Message::WindowFocused(window::Id::unique())),
+        [Effect::DetectTheme]
+    );
     let _rx = with_core(&mut app);
     app.update(Message::ThemeChanged(ThemePreference::Light));
-    assert_eq!(app.update(Message::WindowFocused), []);
+    assert_eq!(app.update(Message::WindowFocused(window::Id::unique())), []);
     let id = window::Id::unique();
     assert_eq!(
         app.update(Message::WindowOpened(WindowKind::Main, id)),

@@ -264,7 +264,7 @@ fn permission_is_asked_for_once_and_a_refusal_shows_in_settings() {
     let effects = update(&mut app, Message::Pomodoro(Msg::Start));
     assert_eq!(effects, [], "asked once");
     // Read again on return, after a visit to the phone's settings.
-    let effects = update(&mut app, Message::WindowFocused);
+    let effects = update(&mut app, Message::WindowFocused(window::Id::unique()));
     assert!(effects.contains(&Effect::CheckNotifications { asked: true }));
     update(&mut app, Message::Notifications(Permission::Granted));
     assert!(!find(&app, id, ui::settings::NOTIFICATIONS_OFF));

@@ -94,7 +94,7 @@ pub enum Message {
     /// window).
     CloseKind(WindowKind),
     WindowClosed(window::Id),
-    WindowFocused,
+    WindowFocused(window::Id),
     TimeFormatDetected(ui::TimeFormat),
     /// Windows: the window's DPI changed.
     WindowRescaled(window::Id),
@@ -480,6 +480,7 @@ pub struct App {
     snapshots: u64,
     /// macOS: Dock icon state last applied; `None` before the first change.
     dock_icon: Option<bool>,
+    origins: focus::Origins,
     os: Os,
     idle: tt_core::idle::Machine,
     idle_prompt: Option<ui::idle_prompt::Prompt>,
@@ -547,6 +548,7 @@ impl App {
             tray_status: None,
             snapshots: 0,
             dock_icon: None,
+            origins: focus::Origins::default(),
             os: deps.os,
             idle: tt_core::idle::Machine::new(
                 deps.idle_tick_file.as_deref().and_then(idle::read_tick),
@@ -803,19 +805,19 @@ impl App {
                 }
                 if self.options.background {
                     effects.push(Effect::ReturnFocus);
+                } else if self.os == Os::MacOs && kind != WindowKind::Idle {
+                    // Opened from the menu bar, it is behind the active app. The
+                    // away prompt opens by itself and takes no focus.
+                    effects.push(Effect::FocusWindow(id));
                 }
                 effects
             }
             Message::CloseRequested(id) => self.close_window(id),
             Message::CloseKind(kind) => self.close_kind(kind),
             Message::WindowClosed(id) => self.forget_window(id, true),
-            Message::WindowFocused => {
-                let mut effects = self.detect_theme();
-                if self.os.is_mobile() {
-                    effects.push(Effect::DetectTimeFormat);
-                    effects.push(self.check_notifications());
-                }
-                effects
+            Message::WindowFocused(id) => {
+                self.origins.focused(id);
+                self.on_focused()
             }
             Message::Suspended => self.on_suspended(),
             Message::Resumed => self.on_resumed(),
@@ -1439,6 +1441,16 @@ impl App {
             .or_else(|| self.core_state.running.as_ref().map(|e| e.start))
     }
 
+    /// Re-reads what the user may have changed in the system's settings.
+    fn on_focused(&mut self) -> Vec<Effect> {
+        let mut effects = self.detect_theme();
+        if self.os.is_mobile() {
+            effects.push(Effect::DetectTimeFormat);
+            effects.push(self.check_notifications());
+        }
+        effects
+    }
+
     fn on_tray(&mut self, event: &TrayEvent) -> Vec<Effect> {
         let action = match event {
             TrayEvent::Activate => Some(MenuAction::OpenWindow),
@@ -1693,12 +1705,21 @@ impl App {
                         settings.size = ui::month::size(self.settings.experimental.this_month_goal);
                     }
                     let (id, open) = window::open(settings);
+                    self.origins.shown(id, focus::front_app());
                     self.window_requested(kind, id);
                     open.map(move |id| Message::WindowOpened(kind, id))
                 }
                 Effect::SetWindowIcon(id) => set_window_icon(id),
-                Effect::FocusWindow(id) => window::gain_focus(id),
-                Effect::CloseWindow(id) => window::close(id),
+                Effect::FocusWindow(id) => {
+                    self.origins.shown(id, focus::front_app());
+                    window::gain_focus(id)
+                }
+                Effect::CloseWindow(id) => match self.origins.take(id) {
+                    Some(app) if self.windows.any() => Task::future(focus::go_back(app))
+                        .discard()
+                        .chain(window::close(id)),
+                    _ => window::close(id),
+                },
                 Effect::ResizeWindow(id, size) => window::resize(id, size),
                 // iced knows the phone's theme.
                 Effect::DetectTheme if self.os.is_mobile() => iced::system::theme()
@@ -1807,7 +1828,7 @@ impl App {
             window::close_requests().map(Message::CloseRequested),
             window::close_events().map(Message::WindowClosed),
             window::events().filter_map(|(id, event)| match event {
-                window::Event::Focused => Some(Message::WindowFocused),
+                window::Event::Focused => Some(Message::WindowFocused(id)),
                 window::Event::Suspended => Some(Message::Suspended),
                 window::Event::Resumed => Some(Message::Resumed),
                 window::Event::Rescaled(_) if cfg!(windows) => Some(Message::WindowRescaled(id)),
@@ -2097,6 +2118,7 @@ pub fn is_quit_shortcut(
 }
 
 mod background;
+mod focus;
 mod idle;
 mod pomodoro;
 mod screens;
